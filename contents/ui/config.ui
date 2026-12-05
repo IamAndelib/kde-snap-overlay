@@ -22,39 +22,98 @@
       </widget>
      </item>
      <item>
-      <widget class="QCheckBox" name="kcfg_layoutColumns">
-       <property name="text"><string>Columns (left / right)</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="kcfg_layoutRows">
-       <property name="text"><string>Rows (top / bottom)</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="kcfg_layoutQuadrants">
-       <property name="text"><string>Quadrants</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="kcfg_layoutLeftHalfRightQuarters">
-       <property name="text"><string>Left half + right quarters</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="kcfg_layoutRightHalfLeftQuarters">
-       <property name="text"><string>Right half + left quarters</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="kcfg_layoutTopHalfBottomQuarters">
-       <property name="text"><string>Top half + bottom quarters</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="kcfg_layoutBottomHalfTopQuarters">
-       <property name="text"><string>Bottom half + top quarters</string></property>
-      </widget>
+      <layout class="QGridLayout" name="cardsGrid">
+       <item row="0" column="0">
+        <widget class="QLabel" name="cardPicture_columns">
+         <property name="toolTip"><string>Columns (left / right)</string></property>
+         <property name="text"><string>&lt;img src=&quot;data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSIyNyIgdmlld0JveD0iMCAwIDQ4IDI3Ij48cmVjdCB4PSIxLjUiIHk9IjEuNSIgd2lkdGg9IjIxIiBoZWlnaHQ9IjI0IiByeD0iMi41IiBmaWxsPSIjOGE4Zjk4IiBmaWxsLW9wYWNpdHk9IjAuNTUiIHN0cm9rZT0iIzhhOGY5OCIgc3Ryb2tlLXdpZHRoPSIxIi8+PHJlY3QgeD0iMjUuNSIgeT0iMS41IiB3aWR0aD0iMjEiIGhlaWdodD0iMjQiIHJ4PSIyLjUiIGZpbGw9IiM4YThmOTgiIGZpbGwtb3BhY2l0eT0iMC41NSIgc3Ryb2tlPSIjOGE4Zjk4IiBzdHJva2Utd2lkdGg9IjEiLz48L3N2Zz4=&quot;/&gt;</string></property>
+         <property name="textFormat"><enum>Qt::RichText</enum></property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QCheckBox" name="kcfg_layoutColumns">
+         <property name="text"><string>Columns (left / right)</string></property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="cardPicture_rows">
+         <property name="toolTip"><string>Rows (top / bottom)</string></property>
+         <property name="text"><string>&lt;img src=&quot;data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSIyNyIgdmlld0JveD0iMCAwIDQ4IDI3Ij48cmVjdCB4PSIxLjUiIHk9IjEuNSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjEwLjUiIHJ4PSIyLjUiIGZpbGw9IiM4YThmOTgiIGZpbGwtb3BhY2l0eT0iMC41NSIgc3Ryb2tlPSIjOGE4Zjk4IiBzdHJva2Utd2lkdGg9IjEiLz48cmVjdCB4PSIxLjUiIHk9IjE1IiB3aWR0aD0iNDUiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjwvc3ZnPg==&quot;/&gt;</string></property>
+         <property name="textFormat"><enum>Qt::RichText</enum></property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QCheckBox" name="kcfg_layoutRows">
+         <property name="text"><string>Rows (top / bottom)</string></property>
+        </widget>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="cardPicture_quadrants">
+         <property name="toolTip"><string>Quadrants</string></property>
+         <property name="text"><string>&lt;img src=&quot;data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSIyNyIgdmlld0JveD0iMCAwIDQ4IDI3Ij48cmVjdCB4PSIxLjUiIHk9IjEuNSIgd2lkdGg9IjIxIiBoZWlnaHQ9IjEwLjUiIHJ4PSIyLjUiIGZpbGw9IiM4YThmOTgiIGZpbGwtb3BhY2l0eT0iMC41NSIgc3Ryb2tlPSIjOGE4Zjk4IiBzdHJva2Utd2lkdGg9IjEiLz48cmVjdCB4PSIyNS41IiB5PSIxLjUiIHdpZHRoPSIyMSIgaGVpZ2h0PSIxMC41IiByeD0iMi41IiBmaWxsPSIjOGE4Zjk4IiBmaWxsLW9wYWNpdHk9IjAuNTUiIHN0cm9rZT0iIzhhOGY5OCIgc3Ryb2tlLXdpZHRoPSIxIi8+PHJlY3QgeD0iMS41IiB5PSIxNSIgd2lkdGg9IjIxIiBoZWlnaHQ9IjEwLjUiIHJ4PSIyLjUiIGZpbGw9IiM4YThmOTgiIGZpbGwtb3BhY2l0eT0iMC41NSIgc3Ryb2tlPSIjOGE4Zjk4IiBzdHJva2Utd2lkdGg9IjEiLz48cmVjdCB4PSIyNS41IiB5PSIxNSIgd2lkdGg9IjIxIiBoZWlnaHQ9IjEwLjUiIHJ4PSIyLjUiIGZpbGw9IiM4YThmOTgiIGZpbGwtb3BhY2l0eT0iMC41NSIgc3Ryb2tlPSIjOGE4Zjk4IiBzdHJva2Utd2lkdGg9IjEiLz48L3N2Zz4=&quot;/&gt;</string></property>
+         <property name="textFormat"><enum>Qt::RichText</enum></property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QCheckBox" name="kcfg_layoutQuadrants">
+         <property name="text"><string>Quadrants</string></property>
+        </widget>
+       </item>
+       <item row="3" column="0">
+        <widget class="QLabel" name="cardPicture_leftHalfRightQuarters">
+         <property name="toolTip"><string>Left half + right quarters</string></property>
+         <property name="text"><string>&lt;img src=&quot;data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSIyNyIgdmlld0JveD0iMCAwIDQ4IDI3Ij48cmVjdCB4PSIxLjUiIHk9IjEuNSIgd2lkdGg9IjIxIiBoZWlnaHQ9IjI0IiByeD0iMi41IiBmaWxsPSIjOGE4Zjk4IiBmaWxsLW9wYWNpdHk9IjAuNTUiIHN0cm9rZT0iIzhhOGY5OCIgc3Ryb2tlLXdpZHRoPSIxIi8+PHJlY3QgeD0iMjUuNSIgeT0iMS41IiB3aWR0aD0iMjEiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjxyZWN0IHg9IjI1LjUiIHk9IjE1IiB3aWR0aD0iMjEiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjwvc3ZnPg==&quot;/&gt;</string></property>
+         <property name="textFormat"><enum>Qt::RichText</enum></property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <widget class="QCheckBox" name="kcfg_layoutLeftHalfRightQuarters">
+         <property name="text"><string>Left half + right quarters</string></property>
+        </widget>
+       </item>
+       <item row="4" column="0">
+        <widget class="QLabel" name="cardPicture_rightHalfLeftQuarters">
+         <property name="toolTip"><string>Right half + left quarters</string></property>
+         <property name="text"><string>&lt;img src=&quot;data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSIyNyIgdmlld0JveD0iMCAwIDQ4IDI3Ij48cmVjdCB4PSIyNS41IiB5PSIxLjUiIHdpZHRoPSIyMSIgaGVpZ2h0PSIyNCIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjxyZWN0IHg9IjEuNSIgeT0iMS41IiB3aWR0aD0iMjEiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjxyZWN0IHg9IjEuNSIgeT0iMTUiIHdpZHRoPSIyMSIgaGVpZ2h0PSIxMC41IiByeD0iMi41IiBmaWxsPSIjOGE4Zjk4IiBmaWxsLW9wYWNpdHk9IjAuNTUiIHN0cm9rZT0iIzhhOGY5OCIgc3Ryb2tlLXdpZHRoPSIxIi8+PC9zdmc+&quot;/&gt;</string></property>
+         <property name="textFormat"><enum>Qt::RichText</enum></property>
+        </widget>
+       </item>
+       <item row="4" column="1">
+        <widget class="QCheckBox" name="kcfg_layoutRightHalfLeftQuarters">
+         <property name="text"><string>Right half + left quarters</string></property>
+        </widget>
+       </item>
+       <item row="5" column="0">
+        <widget class="QLabel" name="cardPicture_topHalfBottomQuarters">
+         <property name="toolTip"><string>Top half + bottom quarters</string></property>
+         <property name="text"><string>&lt;img src=&quot;data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSIyNyIgdmlld0JveD0iMCAwIDQ4IDI3Ij48cmVjdCB4PSIxLjUiIHk9IjEuNSIgd2lkdGg9IjQ1IiBoZWlnaHQ9IjEwLjUiIHJ4PSIyLjUiIGZpbGw9IiM4YThmOTgiIGZpbGwtb3BhY2l0eT0iMC41NSIgc3Ryb2tlPSIjOGE4Zjk4IiBzdHJva2Utd2lkdGg9IjEiLz48cmVjdCB4PSIxLjUiIHk9IjE1IiB3aWR0aD0iMjEiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjxyZWN0IHg9IjI1LjUiIHk9IjE1IiB3aWR0aD0iMjEiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjwvc3ZnPg==&quot;/&gt;</string></property>
+         <property name="textFormat"><enum>Qt::RichText</enum></property>
+        </widget>
+       </item>
+       <item row="5" column="1">
+        <widget class="QCheckBox" name="kcfg_layoutTopHalfBottomQuarters">
+         <property name="text"><string>Top half + bottom quarters</string></property>
+        </widget>
+       </item>
+       <item row="6" column="0">
+        <widget class="QLabel" name="cardPicture_bottomHalfTopQuarters">
+         <property name="toolTip"><string>Bottom half + top quarters</string></property>
+         <property name="text"><string>&lt;img src=&quot;data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0OCIgaGVpZ2h0PSIyNyIgdmlld0JveD0iMCAwIDQ4IDI3Ij48cmVjdCB4PSIxLjUiIHk9IjE1IiB3aWR0aD0iNDUiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjxyZWN0IHg9IjEuNSIgeT0iMS41IiB3aWR0aD0iMjEiIGhlaWdodD0iMTAuNSIgcng9IjIuNSIgZmlsbD0iIzhhOGY5OCIgZmlsbC1vcGFjaXR5PSIwLjU1IiBzdHJva2U9IiM4YThmOTgiIHN0cm9rZS13aWR0aD0iMSIvPjxyZWN0IHg9IjI1LjUiIHk9IjEuNSIgd2lkdGg9IjIxIiBoZWlnaHQ9IjEwLjUiIHJ4PSIyLjUiIGZpbGw9IiM4YThmOTgiIGZpbGwtb3BhY2l0eT0iMC41NSIgc3Ryb2tlPSIjOGE4Zjk4IiBzdHJva2Utd2lkdGg9IjEiLz48L3N2Zz4=&quot;/&gt;</string></property>
+         <property name="textFormat"><enum>Qt::RichText</enum></property>
+        </widget>
+       </item>
+       <item row="6" column="1">
+        <widget class="QCheckBox" name="kcfg_layoutBottomHalfTopQuarters">
+         <property name="text"><string>Bottom half + top quarters</string></property>
+        </widget>
+       </item>
+       <item row="0" column="2">
+        <spacer name="cardsGridSpacer">
+         <property name="orientation"><enum>Qt::Horizontal</enum></property>
+         <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+        </spacer>
+       </item>
+      </layout>
      </item>
     </layout>
    </widget>
@@ -65,13 +124,14 @@
     <layout class="QFormLayout" name="popupGroupLayout">
      <item row="0" column="0">
       <widget class="QLabel" name="label_activationDistance">
+       <property name="toolTip"><string>How far down from the top of the screen, in pixels, a dragged window's cursor can be for the popup to start appearing.</string></property>
        <property name="text"><string>Reveal band height</string></property>
        <property name="buddy"><cstring>kcfg_activationDistance</cstring></property>
       </widget>
      </item>
      <item row="0" column="1">
       <widget class="QSpinBox" name="kcfg_activationDistance">
-       <property name="toolTip"><string>How far below the top edge the popup can wake up.</string></property>
+       <property name="toolTip"><string>How far down from the top of the screen, in pixels, a dragged window's cursor can be for the popup to start appearing.</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>100</number></property>
        <property name="maximum"><number>400</number></property>
@@ -80,13 +140,14 @@
      </item>
      <item row="1" column="0">
       <widget class="QLabel" name="label_activationMargin">
+       <property name="toolTip"><string>How far to the left and right of the popup, in pixels, the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.</string></property>
        <property name="text"><string>Band reach beside the popup</string></property>
        <property name="buddy"><cstring>kcfg_activationMargin</cstring></property>
       </widget>
      </item>
      <item row="1" column="1">
       <widget class="QSpinBox" name="kcfg_activationMargin">
-       <property name="toolTip"><string>How far the reveal band reaches past each side of the popup. 0 keeps it to the popup itself.</string></property>
+       <property name="toolTip"><string>How far to the left and right of the popup, in pixels, the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>500</number></property>
@@ -95,13 +156,14 @@
      </item>
      <item row="2" column="0">
       <widget class="QLabel" name="label_showDistance">
+       <property name="toolTip"><string>When the cursor is this close to the top of the screen, in pixels, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.</string></property>
        <property name="text"><string>Full reveal within</string></property>
        <property name="buddy"><cstring>kcfg_showDistance</cstring></property>
       </widget>
      </item>
      <item row="2" column="1">
       <widget class="QSpinBox" name="kcfg_showDistance">
-       <property name="toolTip"><string>The popup drops fully when the cursor is this close to the top edge; farther out, only a sliver shows. The script keeps this within limits set by the gap and the band height.</string></property>
+       <property name="toolTip"><string>When the cursor is this close to the top of the screen, in pixels, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>10</number></property>
        <property name="maximum"><number>390</number></property>
@@ -110,13 +172,14 @@
      </item>
      <item row="3" column="0">
       <widget class="QLabel" name="label_topGap">
+       <property name="toolTip"><string>The space, in pixels, between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.</string></property>
        <property name="text"><string>Gap above the popup</string></property>
        <property name="buddy"><cstring>kcfg_topGap</cstring></property>
       </widget>
      </item>
      <item row="3" column="1">
       <widget class="QSpinBox" name="kcfg_topGap">
-       <property name="toolTip"><string>Space between the top edge and the popup. The script keeps this within a limit set by the band height, so the cards stay inside the band.</string></property>
+       <property name="toolTip"><string>The space, in pixels, between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>316</number></property>
@@ -125,13 +188,14 @@
      </item>
      <item row="4" column="0">
       <widget class="QLabel" name="label_peekHeight">
+       <property name="toolTip"><string>How much of the popup, in pixels, shows while it's only peeking, before it drops down fully.</string></property>
        <property name="text"><string>Peek height</string></property>
        <property name="buddy"><cstring>kcfg_peekHeight</cstring></property>
       </widget>
      </item>
      <item row="4" column="1">
       <widget class="QSpinBox" name="kcfg_peekHeight">
-       <property name="toolTip"><string>How much of the popup shows while it only peeks.</string></property>
+       <property name="toolTip"><string>How much of the popup, in pixels, shows while it's only peeking, before it drops down fully.</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>10</number></property>
        <property name="maximum"><number>78</number></property>
@@ -147,13 +211,14 @@
     <layout class="QFormLayout" name="overlayGroupLayout">
      <item row="0" column="0">
       <widget class="QLabel" name="label_highlightDelay">
+       <property name="toolTip"><string>How long, in milliseconds, the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.</string></property>
        <property name="text"><string>Delay before the overlay</string></property>
        <property name="buddy"><cstring>kcfg_highlightDelay</cstring></property>
       </widget>
      </item>
      <item row="0" column="1">
       <widget class="QSpinBox" name="kcfg_highlightDelay">
-       <property name="toolTip"><string>How long the cursor rests on a zone before the screen overlay shows. 0 shows it at once.</string></property>
+       <property name="toolTip"><string>How long, in milliseconds, the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.</string></property>
        <property name="suffix"><string> ms</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>500</number></property>
@@ -162,13 +227,14 @@
      </item>
      <item row="1" column="0">
       <widget class="QLabel" name="label_overlayFadeIn">
+       <property name="toolTip"><string>How long, in milliseconds, that full-screen preview takes to fade in. 0 shows it at once.</string></property>
        <property name="text"><string>Fade-in</string></property>
        <property name="buddy"><cstring>kcfg_overlayFadeIn</cstring></property>
       </widget>
      </item>
      <item row="1" column="1">
       <widget class="QSpinBox" name="kcfg_overlayFadeIn">
-       <property name="toolTip"><string>How long the overlay takes to fade in.</string></property>
+       <property name="toolTip"><string>How long, in milliseconds, that full-screen preview takes to fade in. 0 shows it at once.</string></property>
        <property name="suffix"><string> ms</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>1000</number></property>
@@ -177,13 +243,14 @@
      </item>
      <item row="2" column="0">
       <widget class="QLabel" name="label_highlightOpacity">
+       <property name="toolTip"><string>How strongly the full-screen preview is coloured: 5 % is barely visible, 100 % is solid.</string></property>
        <property name="text"><string>Fill opacity</string></property>
        <property name="buddy"><cstring>kcfg_highlightOpacity</cstring></property>
       </widget>
      </item>
      <item row="2" column="1">
       <widget class="QSpinBox" name="kcfg_highlightOpacity">
-       <property name="toolTip"><string>How solid the overlay's colour fill is.</string></property>
+       <property name="toolTip"><string>How strongly the full-screen preview is coloured: 5 % is barely visible, 100 % is solid.</string></property>
        <property name="suffix"><string> %</string></property>
        <property name="minimum"><number>5</number></property>
        <property name="maximum"><number>100</number></property>

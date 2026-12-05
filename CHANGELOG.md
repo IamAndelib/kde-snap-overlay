@@ -7,7 +7,7 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 A settings page, four more layout cards, and rows for screens too narrow for all of them. Settings changes now really apply on a KWin reconfigure.
 
 **Changes**
-- **Settings page.** System Settings → Window Management → KWin Scripts → KDE Snap Overlay → Configure now opens a page for every setting, in four groups: layout cards, popup, zone overlay and troubleshooting. Existing keys and defaults are unchanged, so nothing changes until you open it.
+- **Settings page.** System Settings → Window Management → KWin Scripts → KDE Snap Overlay → Configure now opens a page for every setting, in four groups: layout cards, popup, zone overlay and troubleshooting. Existing keys and defaults are unchanged, so nothing changes until you open it. Each layout card has a small picture beside its check box, and every setting has a tooltip. The script's description in the KWin Scripts list is now short, so its About and Configure buttons stay visible.
 - **Seven layout cards.** Besides columns, rows and quadrants (the defaults), you can show left half + right quarters, right half + left quarters, top half + bottom quarters and bottom half + top quarters, with the new `layoutColumns`, `layoutRows`, `layoutQuadrants`, `layoutLeftHalfRightQuarters`, `layoutRightHalfLeftQuarters`, `layoutTopHalfBottomQuarters` and `layoutBottomHalfTopQuarters` keys. With none on, the first three show. A zone is lit only on the card you are over.
 - **Rows on narrow screens.** When the chosen cards don't fit one row, they wrap into balanced rows (seven that fit six become 4 + 3); the popup stays centred and a shorter last row is centred. The trigger band now includes the popup itself, so a second row stays reachable.
 
@@ -16,7 +16,7 @@ A settings page, four more layout cards, and rows for screens too narrow for all
 
 **Under the hood**
 - `contents/config/main.xml` and `contents/ui/config.ui` for KWin's generic scripted config module; `Logic.enabledLayouts`, `cardGrid` and `cardOrigin` in `main.js` give one source of card positions for drawing and hit testing.
-- Unit suites: 77 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
+- Unit suites: 80 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
 - `tests/kwin`: 28 scenarios, with new ones for the half + quarters card, the band with seven cards, rows on a narrow screen and settings applying on reconfigure.
 
 ## [1.9.0] - 2026-11-14

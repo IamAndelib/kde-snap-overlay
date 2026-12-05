@@ -1,6 +1,7 @@
 """Loads contents/ui/config.ui the way KWin's script settings dialog does
 (QUiLoader) and checks that every <entry> in contents/config/main.xml has its
-kcfg_<name> widget. Container only (needs PySide6):
+kcfg_<name> widget and every card its cardPicture_<id> label. Container only
+(needs PySide6):
 
     QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py
 
@@ -12,8 +13,10 @@ import sys
 
 from PySide6.QtCore import QFile, QIODevice
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
+CARD_IDS = ["columns", "rows", "quadrants", "leftHalfRightQuarters",
+            "rightHalfLeftQuarters", "topHalfBottomQuarters", "bottomHalfTopQuarters"]
 ROOT = os.environ.get("KSO_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -43,11 +46,14 @@ def main():
         for key in keys:
             if form.findChild(QWidget, "kcfg_" + key) is None:
                 problems.append("no widget named kcfg_" + key)
+        for card in CARD_IDS:
+            if form.findChild(QLabel, "cardPicture_" + card) is None:
+                problems.append("no label named cardPicture_" + card)
 
     for p in problems:
         print("FAIL:", p)
     if not problems:
-        print("OK: config.ui loads, %d kcfg_ widgets found" % len(keys))
+        print("OK: config.ui loads, %d kcfg_ widgets and %d card pictures found" % (len(keys), len(CARD_IDS)))
     return 1 if problems else 0
 
 
