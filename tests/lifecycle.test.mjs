@@ -79,7 +79,8 @@ const logicNames = [...logicSrc.matchAll(/^(?:function|var) (\w+)/gm)].map((m) =
 for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'refreshScreenArea', 'connectWindow',
     'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearSelection', 'clearZoneState', 'onTick', 'resetDrag',
     'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'zoneRect', 'tileEdge', 'desktopFor',
-    'moveToScreen', 'onSnap', 'openAssist', 'refreshAssist', 'placeInZone', 'endAssist', 'onTileRequested']) {
+    'moveToScreen', 'onSnap', 'openAssist', 'refreshAssist', 'placeInZone', 'endAssist', 'onTileRequested',
+    'fillsTile', 'onAssistArrival']) {
     assert.ok(fns[n], 'harness drift: main.qml no longer defines ' + n)
 }
 
@@ -94,7 +95,7 @@ const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, heig
 const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'assistActive', 'assistScreen',
     'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
-    'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile']
+    'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
@@ -157,7 +158,9 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     // under a parentless root (QuickRootTile), reached from a script only
     // through a tiled window's tile.parent. Tile.manage refuses a window
     // that cannot be tiled (marked `unmanageable` here) and neither
-    // activates nor raises.
+    // activates nor raises. The window then takes the tile's geometry at
+    // once (frameGeometryChanged), unless marked `deferGeometry`: on
+    // Wayland it follows the client's ack (ack() below).
     const FRACS = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5],
         topLeft: [0, 0, 0.5, 0.5], topRight: [0.5, 0, 0.5, 0.5], bottomLeft: [0, 0.5, 0.5, 0.5],
         bottomRight: [0.5, 0.5, 0.5, 0.5] }
@@ -176,6 +179,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                         manages.push({ zone, window: w })
                         if (w.unmanageable) return false
                         placeInTile(w, tile)
+                        if (!w.deferGeometry) applyTile(w)
                         return true
                     } }
                 root.tiles.push(tile)
@@ -193,6 +197,12 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         w.tile = tile
         if (tile) tile.windows = tile.windows.concat([w])
         w.requestedTileChanged.emit()
+    }
+    // The window takes its tile's geometry (Wayland: the client acked).
+    function applyTile(w) {
+        Object.assign(w, { x: w.tile.absoluteGeometry.x, y: w.tile.absoluteGeometry.y,
+            width: w.tile.absoluteGeometry.width, height: w.tile.absoluteGeometry.height })
+        w.frameGeometryChanged.emit()
     }
     // KWin's slots tile the *active* window (Workspace::quickTileWindow),
     // on its output and that output's current desktop, unless Tile::manage
@@ -231,11 +241,12 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
+        var assistArriving = null, assistArrivingZone = "";
         var snapWindow = null, snapSource = "", snapCardZones = [], dragStartTile = null;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
-        var assistTimer = timers.assist;
+        var assistTimer = timers.assist, assistArriveTimer = timers.arrive;
         // Selector.qml's size: the card grid (grid.cols x grid.rows cards,
         // placed with Logic.cardOrigin), its padding, and extraLeft. Its
         // global origin follows the reveal state the way main.qml's y
@@ -258,12 +269,12 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                  desktopFor: desktopFor, onSettingsChanged: onSettingsChanged };
         }
     `)
-    const timers = { poll: timer(), commit: timer(), dwell: timer(), hide: timer(), assist: timer() }
+    const timers = { poll: timer(), commit: timer(), dwell: timer(), hide: timer(), assist: timer(), arrive: timer() }
     const readConfig = (k, d) => (k in config ? config[k] : d)
     const rt = env.call({}, Workspace, { MaximizeArea: 2, readConfig },
         { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
         { info: (...a) => logs.push(a.join(' ')) }, timers)
-    return { rt, Workspace, calls, logs, timers, config, manages, raises, placeInTile,
+    return { rt, Workspace, calls, logs, timers, config, manages, raises, placeInTile, applyTile,
         tilesOf: (output) => tilesFor(output, desktopOf(output)) }
 }
 
@@ -275,7 +286,7 @@ function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desk
         onAllDesktops: !desktops, desktops: desktops || [],
         get frameGeometry() { return { x: this.x, y: this.y, width: this.width, height: this.height } },
         interactiveMoveResizeStarted: signal(), interactiveMoveResizeFinished: signal(),
-        requestedTileChanged: signal(), maximizedAboutToChange: signal() }
+        requestedTileChanged: signal(), maximizedAboutToChange: signal(), frameGeometryChanged: signal() }
     W.stackingOrder.push(w)
     return w
 }
@@ -1368,6 +1379,61 @@ test('filling the last zone activates the last window placed', () => {
     assert.equal(st(one, 'assistActive'), false)
     assert.equal(one.Workspace.activeWindow, y)
     assert.ok(assistEnds(one).at(-1).includes('done'))
+})
+
+// On Wayland a placed window takes its tile's geometry only once the client
+// acks; until then the window behind it shows there. Under focus follows
+// mouse the pointer, resting on the card just clicked, would land on that
+// window (tests/kwin: s_assist_ffm_cross_to_cards).
+test('a placed window\'s zone stays lit until KWin has applied its tile', () => {
+    const { env, a, b, c, d } = openOnQuarters()
+    c.deferGeometry = true
+    assert.equal(call(env, 'placeInZone', c, 'topRight'), true)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'still lit before the ack')
+    assert.equal(call(env, 'placeInZone', d, 'bottomLeft'), false, 'no second pick meanwhile')
+    assert.equal(env.manages.length, 1)
+    c.x += 10
+    c.frameGeometryChanged.emit()
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'a geometry short of the tile')
+    env.applyTile(c)
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'moved on at the ack')
+    assert.deepEqual(st(env, 'assistWindows'), [d, b])
+    assert.equal(env.timers.arrive.running, false)
+    // One that never fills its tile (a maximum size): moved on at the timeout.
+    d.deferGeometry = true
+    call(env, 'placeInZone', d, 'bottomLeft')
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'])
+    assert.equal(env.timers.arrive.running, true)
+    env.timers.arrive.running = false
+    call(env, 'onAssistArrival', true)
+    assert.deepEqual(emptyIds(env), ['bottomRight'])
+    // The last placement: done (and the activation) at the ack.
+    b.deferGeometry = true
+    call(env, 'placeInZone', b, 'bottomRight')
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated before the ack')
+    env.applyTile(b)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.equal(env.Workspace.activeWindow, b)
+    // Ended meanwhile: the wait goes with it.
+    const other = openOnQuarters()
+    other.c.deferGeometry = true
+    call(other.env, 'placeInZone', other.c, 'topRight')
+    other.env.Workspace.activeWindow = other.d
+    assert.equal(st(other.env, 'assistActive'), false)
+    assert.equal(other.env.timers.arrive.running, false)
+    assert.equal(st(other.env, 'assistArriving'), null)
+    other.env.applyTile(other.c)
+    assert.equal(other.env.Workspace.activeWindow, other.d, 'a late ack activates nothing')
+    // Closed meanwhile: moved on.
+    const closing = openOnQuarters()
+    closing.c.deferGeometry = true
+    call(closing.env, 'placeInZone', closing.c, 'topRight')
+    closing.c.tile.windows = closing.c.tile.windows.filter((x) => x !== closing.c)
+    closing.env.Workspace.stackingOrder = closing.env.Workspace.stackingOrder.filter((x) => x !== closing.c)
+    closing.env.Workspace.windowRemoved.emit(closing.c)
+    assert.deepEqual(emptyIds(closing.env), ['topRight', 'bottomLeft', 'bottomRight'])
+    assert.equal(st(closing.env, 'assistArriving'), null)
 })
 
 test('a focus change to another window ends it with nothing activated', () => {
