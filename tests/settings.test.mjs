@@ -138,6 +138,8 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         const m = /^<table width="300"><tr><td>(.+)<\/td><\/tr><\/table>$/.exec(unescapeXml(raw.trim()))
         assert.ok(m, `${what} tooltip is wrapped in a 300 px table`)
         assert.ok(m[1].trim(), `${what} tooltip text`)
+        // The spin boxes already show px, ms or %, so the text doesn't repeat the unit.
+        assert.doesNotMatch(m[1], /\bin (pixels|milliseconds|percent)\b/, `${what} tooltip names no unit`)
         return m[1]
     }
     let checked = 0
