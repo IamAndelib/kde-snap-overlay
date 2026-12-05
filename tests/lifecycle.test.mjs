@@ -825,18 +825,75 @@ test('a zone on the second row keeps the popup up and snaps', () => {
     assert.deepEqual(env.calls, [{ slot: 'BottomLeft', window: w }])
 })
 
-test('the popup holds only inside its rect plus the leave margin', () => {
+// A two-row popup: seven cards on a 960 px screen, fully shown with the
+// cursor on card 5's bottomLeft zone (second row, below the band).
+function twoRowPopupUp() {
     const env = setup({ screens: [mkOutput('A', 0, 0, 960, 1080)], config: ALL_CARDS })
-    const w = addWindow(env)
+    const w = addWindow(env, { width: 200 })   // its centre stays on the screen
     hoverCard(env, w, 5, 'bottomLeft')
-    const g = env.rt.get('zoneSelector').mapToGlobal()
-    const h = env.rt.get('zoneSelector').height
-    env.Workspace.cursorPos = { x: g.x + 50, y: g.y + h + 5 }
-    env.rt.onTick()
-    assert.equal(env.rt.get('retracted'), false, '5 px below the popup is still in reach')
+    assert.deepEqual(env.rt.get('grid'), { cols: 4, rows: 2 })
+    assert.equal(env.rt.get('highlightedLayout'), 5, 'setup: card 5 selected')
+    return { env, w }
+}
+
+test('a two-row popup stays fully shown inside its leave margin, below the band', () => {
+    const { env } = twoRowPopupUp()
+    const sel = env.rt.get('zoneSelector')
+    const [g, h] = [sel.mapToGlobal(), sel.height]
+    for (const [pt, where] of [[{ x: g.x + 50, y: g.y + h + 5 }, '5 px below the popup'],
+        [{ x: g.x - 4, y: g.y + h - 20 }, '4 px left of the second row'],
+        [{ x: g.x + sel.width + 4, y: g.y + h - 20 }, '4 px right of the second row']]) {
+        assert.ok(pt.y > env.rt.get('activationDistance'), 'setup: ' + where + ' is below the band')
+        env.Workspace.cursorPos = pt
+        env.rt.onTick()
+        assert.equal(env.rt.get('fullZone'), true, where + ': fully shown')
+        // The popup has not slid away from under the cursor.
+        env.rt.onTick()
+        assert.equal(env.rt.get('retracted'), false, where + ': still up on the next tick')
+        assert.equal(env.rt.get('fullZone'), true, where + ': still fully shown on the next tick')
+        assert.equal(env.rt.get('highlightedZone'), '', where + ': off the cards, nothing selected')
+    }
     env.Workspace.cursorPos = { x: g.x + 50, y: g.y + h + 8 }
     env.rt.onTick()
     assert.equal(env.rt.get('retracted'), true, 'past the margin, below the band: retracted')
+})
+
+test('defaults: beside or below the one-row popup, past showDistance, it peeks as it always has', () => {
+    const env = setup()
+    const w = addWindow(env)
+    dragOntoCard(env, w)
+    const sel = env.rt.get('zoneSelector')
+    const g = sel.mapToGlobal()
+    for (const [pt, where] of [[{ x: g.x - 3, y: 100 }, '3 px left of the popup'],
+        [{ x: g.x + sel.width + 3, y: 100 }, '3 px right of the popup'],
+        [{ x: g.x + 50, y: g.y + sel.height + 3 }, '3 px below the popup']]) {
+        hoverAt(env, overTopRight(env.rt))
+        assert.equal(env.rt.get('fullZone'), true, 'setup: fully shown')
+        assert.ok(pt.y - 0 >= env.rt.get('showDistance') && pt.y <= env.rt.get('activationDistance'),
+            'setup: ' + where + ' is in the band, past showDistance')
+        env.Workspace.cursorPos = pt
+        env.rt.onTick()
+        assert.equal(env.rt.get('retracted'), false, where + ': in the band')
+        assert.equal(env.rt.get('fullZone'), false, where + ': off the popup, past showDistance: the peek')
+    }
+})
+
+test('only a fully shown popup extends the band: one on its way out is not caught', () => {
+    const { env } = twoRowPopupUp()
+    const sel = env.rt.get('zoneSelector')
+    const g = sel.mapToGlobal()
+    // Out sideways, beyond the band: the popup flies up.
+    env.Workspace.cursorPos = { x: 50, y: 200 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('retracted'), true, 'setup: outside the band, retracted')
+    // The harness's slide is instant; the real one takes 150 ms, and for
+    // those the popup passes through here, 40 px short of its rest.
+    sel.mapToGlobal = () => ({ x: g.x, y: g.y - 40 })
+    const pt = { x: g.x + 50, y: g.y - 40 + sel.height + 3 }
+    assert.ok(pt.y > env.rt.get('activationDistance'), 'setup: below the band')
+    env.Workspace.cursorPos = pt
+    env.rt.onTick()
+    assert.equal(env.rt.get('retracted'), true, 'the leaving popup does not come back under the cursor')
 })
 
 // A 44 px top panel: the work area starts below the screen's top edge.

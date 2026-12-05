@@ -491,9 +491,10 @@ def s_seven_cards_band(sb_factory):
 
 def s_rows_on_narrow_screen(sb_factory):
     """Seven cards on a 960 px (200 % scale) output wrap to two rows. The
-    popup stays within the output, and a card on the second row, below the
-    150 px trigger band, is still reachable: the popup stays up and the drop
-    tiles bottom-left."""
+    popup stays within the output; just below its card panel, inside the
+    6 px leave margin and below the 150 px trigger band, it stays fully
+    shown; and a card on the second row, below the band, is still
+    reachable: the popup stays up and the drop tiles bottom-left."""
     cfg = {k: "true" for k in ("layoutLeftHalfRightQuarters", "layoutRightHalfLeftQuarters",
                                "layoutTopHalfBottomQuarters", "layoutBottomHalfTopQuarters")}
     with sb_factory(outputs=1, script_config=cfg) as sb:
@@ -510,6 +511,15 @@ def s_rows_on_narrow_screen(sb_factory):
         px, py, pw, ph = rect(p["geo"])
         check(px >= g[0] and px + pw <= g[0] + g[2] and py >= g[1] and py + ph <= g[1] + g[3],
               "the popup %s is not within the output %s" % (p["geo"], g))
+        # The frame's last pixel row: Breeze's 4 px bottom frame puts it
+        # 3 px below the card panel (outside it, inside its leave margin).
+        below = (mid, py + ph - 1)
+        check(below[1] - g[1] > 150, "setup: below the popup is not below the band (y=%s)" % (below[1] - g[1]))
+        sb.hover(*below, ms=450)
+        p = popup(sb)
+        check(p is not None and p["geo"]["y"] == g[1] + TOP_GAP,
+              "3 px below the card panel (inside the leave margin) the popup slid away: %s"
+              % (p and p["geo"]))
         pt = zone_point(p, "bottomLeft", layout_index=5, cards=7)
         check(pt[1] - g[1] > 150, "setup: card 5 is not below the 150 px band (y=%s)" % (pt[1] - g[1]))
         sb.hover(*pt, ms=450)
