@@ -124,14 +124,14 @@
     <layout class="QFormLayout" name="popupGroupLayout">
      <item row="0" column="0">
       <widget class="QLabel" name="label_activationDistance">
-       <property name="toolTip"><string>How far down from the top of the screen, in pixels, a dragged window's cursor can be for the popup to start appearing.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far down from the top of the screen, in pixels, a dragged window's cursor can be for the popup to start appearing.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Reveal band height</string></property>
        <property name="buddy"><cstring>kcfg_activationDistance</cstring></property>
       </widget>
      </item>
      <item row="0" column="1">
       <widget class="QSpinBox" name="kcfg_activationDistance">
-       <property name="toolTip"><string>How far down from the top of the screen, in pixels, a dragged window's cursor can be for the popup to start appearing.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far down from the top of the screen, in pixels, a dragged window's cursor can be for the popup to start appearing.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>100</number></property>
        <property name="maximum"><number>400</number></property>
@@ -140,14 +140,14 @@
      </item>
      <item row="1" column="0">
       <widget class="QLabel" name="label_activationMargin">
-       <property name="toolTip"><string>How far to the left and right of the popup, in pixels, the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far to the left and right of the popup, in pixels, the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Band reach beside the popup</string></property>
        <property name="buddy"><cstring>kcfg_activationMargin</cstring></property>
       </widget>
      </item>
      <item row="1" column="1">
       <widget class="QSpinBox" name="kcfg_activationMargin">
-       <property name="toolTip"><string>How far to the left and right of the popup, in pixels, the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far to the left and right of the popup, in pixels, the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>500</number></property>
@@ -156,14 +156,14 @@
      </item>
      <item row="2" column="0">
       <widget class="QLabel" name="label_showDistance">
-       <property name="toolTip"><string>When the cursor is this close to the top of the screen, in pixels, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When the cursor is this close to the top of the screen, in pixels, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Full reveal within</string></property>
        <property name="buddy"><cstring>kcfg_showDistance</cstring></property>
       </widget>
      </item>
      <item row="2" column="1">
       <widget class="QSpinBox" name="kcfg_showDistance">
-       <property name="toolTip"><string>When the cursor is this close to the top of the screen, in pixels, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When the cursor is this close to the top of the screen, in pixels, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>10</number></property>
        <property name="maximum"><number>390</number></property>
@@ -172,14 +172,14 @@
      </item>
      <item row="3" column="0">
       <widget class="QLabel" name="label_topGap">
-       <property name="toolTip"><string>The space, in pixels, between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The space, in pixels, between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Gap above the popup</string></property>
        <property name="buddy"><cstring>kcfg_topGap</cstring></property>
       </widget>
      </item>
      <item row="3" column="1">
       <widget class="QSpinBox" name="kcfg_topGap">
-       <property name="toolTip"><string>The space, in pixels, between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The space, in pixels, between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>316</number></property>
@@ -188,14 +188,14 @@
      </item>
      <item row="4" column="0">
       <widget class="QLabel" name="label_peekHeight">
-       <property name="toolTip"><string>How much of the popup, in pixels, shows while it's only peeking, before it drops down fully.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How much of the popup, in pixels, shows while it's only peeking, before it drops down fully.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Peek height</string></property>
        <property name="buddy"><cstring>kcfg_peekHeight</cstring></property>
       </widget>
      </item>
      <item row="4" column="1">
       <widget class="QSpinBox" name="kcfg_peekHeight">
-       <property name="toolTip"><string>How much of the popup, in pixels, shows while it's only peeking, before it drops down fully.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How much of the popup, in pixels, shows while it's only peeking, before it drops down fully.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>10</number></property>
        <property name="maximum"><number>78</number></property>
@@ -211,14 +211,14 @@
     <layout class="QFormLayout" name="overlayGroupLayout">
      <item row="0" column="0">
       <widget class="QLabel" name="label_highlightDelay">
-       <property name="toolTip"><string>How long, in milliseconds, the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long, in milliseconds, the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Delay before the overlay</string></property>
        <property name="buddy"><cstring>kcfg_highlightDelay</cstring></property>
       </widget>
      </item>
      <item row="0" column="1">
       <widget class="QSpinBox" name="kcfg_highlightDelay">
-       <property name="toolTip"><string>How long, in milliseconds, the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long, in milliseconds, the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> ms</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>500</number></property>
@@ -227,14 +227,14 @@
      </item>
      <item row="1" column="0">
       <widget class="QLabel" name="label_overlayFadeIn">
-       <property name="toolTip"><string>How long, in milliseconds, that full-screen preview takes to fade in. 0 shows it at once.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long, in milliseconds, that full-screen preview takes to fade in. 0 shows it at once.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Fade-in</string></property>
        <property name="buddy"><cstring>kcfg_overlayFadeIn</cstring></property>
       </widget>
      </item>
      <item row="1" column="1">
       <widget class="QSpinBox" name="kcfg_overlayFadeIn">
-       <property name="toolTip"><string>How long, in milliseconds, that full-screen preview takes to fade in. 0 shows it at once.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long, in milliseconds, that full-screen preview takes to fade in. 0 shows it at once.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> ms</string></property>
        <property name="minimum"><number>0</number></property>
        <property name="maximum"><number>1000</number></property>
@@ -243,14 +243,14 @@
      </item>
      <item row="2" column="0">
       <widget class="QLabel" name="label_highlightOpacity">
-       <property name="toolTip"><string>How strongly the full-screen preview is coloured: 5 % is barely visible, 100 % is solid.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How strongly the full-screen preview is coloured: 5 % is barely visible, 100 % is solid.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="text"><string>Fill opacity</string></property>
        <property name="buddy"><cstring>kcfg_highlightOpacity</cstring></property>
       </widget>
      </item>
      <item row="2" column="1">
       <widget class="QSpinBox" name="kcfg_highlightOpacity">
-       <property name="toolTip"><string>How strongly the full-screen preview is coloured: 5 % is barely visible, 100 % is solid.</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How strongly the full-screen preview is coloured: 5 % is barely visible, 100 % is solid.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
        <property name="suffix"><string> %</string></property>
        <property name="minimum"><number>5</number></property>
        <property name="maximum"><number>100</number></property>
@@ -267,7 +267,7 @@
      <item>
       <widget class="QCheckBox" name="kcfg_debugLog">
        <property name="text"><string>Log diagnostics to the journal</string></property>
-       <property name="toolTip"><string>Read the log with: journalctl --user -b | grep kde-snap-overlay</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Read the log with: journalctl --user -b | grep kde-snap-overlay&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
       </widget>
      </item>
     </layout>
