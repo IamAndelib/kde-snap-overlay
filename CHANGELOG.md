@@ -4,20 +4,20 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 ## [Unreleased]
 
-A settings page, four more layout cards, and rows for screens too narrow for all of them. Settings changes now really apply on a KWin reconfigure.
+A settings page, four more layout cards in the order you choose, and rows for screens too narrow for all of them. Settings changes now really apply on a KWin reconfigure.
 
 **Changes**
-- **Settings page.** System Settings → Window Management → KWin Scripts → KDE Snap Overlay → Configure now opens a page for every setting, in four groups: layout cards, popup, zone overlay and troubleshooting. Existing keys and defaults are unchanged, so nothing changes until you open it. Each layout card has a small picture beside its check box, and every setting has a tooltip. The script's description in the KWin Scripts list is now short, so its About and Configure buttons stay visible.
-- **Seven layout cards.** Besides columns, rows and quadrants (the defaults), you can show left half + right quarters, right half + left quarters, top half + bottom quarters and bottom half + top quarters, with the new `layoutColumns`, `layoutRows`, `layoutQuadrants`, `layoutLeftHalfRightQuarters`, `layoutRightHalfLeftQuarters`, `layoutTopHalfBottomQuarters` and `layoutBottomHalfTopQuarters` keys. With none on, the first three show. A zone is lit only on the card you are over.
+- **Settings page.** System Settings → Window Management → KWin Scripts → KDE Snap Overlay → Configure now opens a page for every setting, in four groups: layout cards, popup, zone overlay and troubleshooting. Existing keys and defaults are unchanged, so nothing changes until you open it. The layout cards are shown as small pictures with their names, and every setting has a tooltip. The note at the top of the page just says changes take effect at your next login; the README has the command that applies them right away. The script's description in the KWin Scripts list is now short, so its About and Configure buttons stay visible.
+- **Seven layout cards, in your order.** Besides columns, rows and quadrants (the defaults), you can show left half + right quarters, right half + left quarters, top half + bottom quarters and bottom half + top quarters, in any order: the page has seven drop-downs, *1st card* to *7th card*, whose top-to-bottom order is the popup's left-to-right order (the new `layoutSlot1` … `layoutSlot7` keys: 0 None, 1–7 a card). A None position is skipped and the cards close up, a card chosen twice shows once, and with every position None the first three show. A zone is lit only on the card you are over.
 - **Rows on narrow screens.** When the chosen cards don't fit one row, they wrap into balanced rows (seven that fit six become 4 + 3); the popup stays centred and a shorter last row is centred. The trigger band now includes the popup itself, so a second row stays reachable.
 
 **Fixes**
 - **Settings apply on a KWin reconfigure.** The README said `qdbus6 org.kde.KWin /KWin reconfigure` applied changed settings, but the script only read them once at load. It now re-reads every setting when KWin reconfigures (`Options.configChanged`). KWin's settings dialog never triggers that itself, so changes made on the page apply at the next login, or right after the reconfigure command (`qdbus-qt6` on Fedora).
 
 **Under the hood**
-- `contents/config/main.xml` and `contents/ui/config.ui` for KWin's generic scripted config module; `Logic.enabledLayouts`, `cardGrid` and `cardOrigin` in `main.js` give one source of card positions for drawing and hit testing.
-- Unit suites: 80 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
-- `tests/kwin`: 28 scenarios, with new ones for the half + quarters card, the band with seven cards, rows on a narrow screen and settings applying on reconfigure.
+- `contents/config/main.xml` and `contents/ui/config.ui` for KWin's generic scripted config module; `Logic.slotLayouts`, `cardGrid` and `cardOrigin` in `main.js` give one source of card positions for drawing and hit testing.
+- Unit suites: 91 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
+- `tests/kwin`: 29 scenarios, with new ones for the half + quarters card, the band with seven cards, rows on a narrow screen, settings applying on reconfigure and the card order.
 
 ## [1.9.0] - 2026-11-14
 

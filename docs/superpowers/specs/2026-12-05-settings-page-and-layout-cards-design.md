@@ -72,17 +72,17 @@ All verified in KWin's `Plasma/6.8` source (to be recorded in `docs/kwin-notes.m
 - `contents/ui/config.ui`: the form.
 - Both are shipped by `package.sh` (it zips all of `contents/`) and installed by `install.sh` and the KDE Store.
 
-**Entries** (keys and defaults are today's; ranges in `main.xml` are the outer bounds from the README; the script keeps its own clamps, including the dynamic ones, so a hand-edited value can never break it)
+**Entries** (the seven card positions replace the seven `layout<Card>` switches first planned here: see *Revision (2026-12-06): card order*; the other keys and defaults are today's; ranges in `main.xml` are the outer bounds from the README; the script keeps its own clamps, including the dynamic ones, so a hand-edited value can never break it)
 
 | Key | Type | Default | Range | Section | Label |
 | --- | --- | --- | --- | --- | --- |
-| `layoutColumns` | Bool | true | | Layout cards | Columns (left / right) |
-| `layoutRows` | Bool | true | | Layout cards | Rows (top / bottom) |
-| `layoutQuadrants` | Bool | true | | Layout cards | Quadrants |
-| `layoutLeftHalfRightQuarters` | Bool | false | | Layout cards | Left half + right quarters |
-| `layoutRightHalfLeftQuarters` | Bool | false | | Layout cards | Right half + left quarters |
-| `layoutTopHalfBottomQuarters` | Bool | false | | Layout cards | Top half + bottom quarters |
-| `layoutBottomHalfTopQuarters` | Bool | false | | Layout cards | Bottom half + top quarters |
+| `layoutSlot1` | Int | 1 | 0–7 | Layout cards | 1st card |
+| `layoutSlot2` | Int | 2 | 0–7 | Layout cards | 2nd card |
+| `layoutSlot3` | Int | 3 | 0–7 | Layout cards | 3rd card |
+| `layoutSlot4` | Int | 0 | 0–7 | Layout cards | 4th card |
+| `layoutSlot5` | Int | 0 | 0–7 | Layout cards | 5th card |
+| `layoutSlot6` | Int | 0 | 0–7 | Layout cards | 6th card |
+| `layoutSlot7` | Int | 0 | 0–7 | Layout cards | 7th card |
 | `activationDistance` | Int | 150 | 100–400 | Popup | Reveal band height (px) |
 | `activationMargin` | Int | 60 | 0–500 | Popup | Band reach beside the popup (px) |
 | `showDistance` | Int | 75 | 10–390 | Popup | Full reveal within (px of the top) |
@@ -96,11 +96,11 @@ All verified in KWin's `Plasma/6.8` source (to be recorded in `docs/kwin-notes.m
 The `showDistance` and `topGap` outer bounds follow from the other ranges (`topGap` at most `activationDistance` − 84; `showDistance` from `topGap` + 10 to `activationDistance` − 10); the exact limits stay with the script's clamps, and each spin box's tooltip says the value is limited by the others.
 
 **Form layout** (Qt widgets, `kcfg_` names = keys)
-- **Layout cards** group: the seven check boxes in catalogue order, with a line: "The popup shows the checked cards, in this order. If none is checked, it shows the first three."
+- **Layout cards** group: the seven check boxes in catalogue order, with a line: "The popup shows the checked cards, in this order. If none is checked, it shows the first three." (Superseded by the card-order revision: a legend and seven position drop-downs.)
 - **Popup** group: spin boxes with " px" suffixes.
 - **Zone overlay** group: spin boxes with " ms" / " %" suffixes.
 - **Troubleshooting** group: the debug check box, with the `journalctl` command in its tooltip.
-- A note at the top: "Changes take effect at your next login, or right away after running `qdbus6 org.kde.KWin /KWin reconfigure` (`qdbus-qt6` on Fedora)."
+- A note at the top: "Changes take effect at your next login, or right away after running `qdbus6 org.kde.KWin /KWin reconfigure` (`qdbus-qt6` on Fedora)." (Shortened by the card-order revision to "Changes take effect at your next login."; the command lives in the README.)
 
 **Live apply.** `main.qml` keeps every setting as a `readonly property` built from `KWin.readConfig` and `Logic.clampNumber`, but reads through one helper that depends on a revision counter:
 
@@ -127,7 +127,7 @@ The unit harness (`tests/lifecycle.test.mjs`) currently rewrites `KWin.readConfi
 
 Each card's zones never overlap and together cover the screen, and every zone is one of the eight quick tiles, drawn with the live splits (`zoneRectFrac`) as today.
 
-**Choosing cards.** A pure function `Logic.enabledLayouts(flags)` takes the seven booleans (in catalogue order) and returns the enabled cards; if none is enabled it returns the first three. `main.qml` exposes the result as `readonly property var layouts` (re-evaluated on config changes) and hands it to the Selector instead of `Logic.LAYOUTS`.
+**Choosing cards.** (Replaced by `Logic.slotLayouts` in the card-order revision.) A pure function `Logic.enabledLayouts(flags)` takes the seven booleans (in catalogue order) and returns the enabled cards; if none is enabled it returns the first three. `main.qml` exposes the result as `readonly property var layouts` (re-evaluated on config changes) and hands it to the Selector instead of `Logic.LAYOUTS`.
 
 **Selection becomes (card, zone).**
 - `main.js`: zone geometry and slots stay keyed by zone id (`zoneRectFrac`, `zoneSlot`, the quick-tile functions). The card-dependent functions take the card list and a card index: `zoneRectInPopup(layouts, layoutIndex, zoneId, …)` and `hitTestZones(layouts, …)` returning `{ layout: index, zone: id }` or null. `ZONES`' `layout`/`index` fields and `zoneIndexInLayout` go, or become card-relative helpers.
@@ -155,7 +155,7 @@ Each card's zones never overlap and together cover the screen, and every zone is
 
 ## Testing
 
-- **Unit (Node):** the catalogue (zones valid, non-overlapping, covering; slots exist); `enabledLayouts` (defaults, any subset, none → first three); the row layout (`maxCols` from the screen width, balanced rows, a centred last row, `cardOrigin` for every index); hit-testing with the same zone on several cards and on a second row (returns the card under the cursor); `zoneRectInPopup` per card index; the popup size for n cards and r rows; the band including the popup.
+- **Unit (Node):** the catalogue (zones valid, non-overlapping, covering; slots exist); `enabledLayouts` (defaults, any subset, none → first three; now `slotLayouts`, see the card-order revision); the row layout (`maxCols` from the screen width, balanced rows, a centred last row, `cardOrigin` for every index); hit-testing with the same zone on several cards and on a second row (returns the card under the cursor); `zoneRectInPopup` per card index; the popup size for n cards and r rows; the band including the popup.
 - **Lifecycle harness:** drag and drop on each new card snaps with the right slot; the highlight lights only the hovered card; settings re-evaluate after `configChanged`; config defaults and fallbacks for the seven new keys.
 - **Consistency test (Node, new):** the keys, types and defaults in `main.xml`, the `kcfg_` widgets in `config.ui`, the `readSetting` calls in `main.qml` and the README table all agree; every `main.xml` entry has a widget and vice versa.
 - **Form load test (container, PySide6 from `/opt/kso-tools`):** `QUiLoader` loads `config.ui` without errors and finds every `kcfg_` widget. Runs in the container (CI does not install PySide6).
@@ -182,6 +182,20 @@ Each card's zones never overlap and together cover the screen, and every zone is
 - Rows are balanced (4 + 3, not 6 + 1) and the last row is centred; there is no "cards per row" setting.
 - The band includes the popup (needed for a second row; no effect on one row).
 - The Meta+T layout card is left out of this stage.
+
+## Revision (2026-12-06): card order
+
+**Decision (owner).** The owner chooses the order of the cards in the popup, left to right, as well as which cards show. The settings page's top-to-bottom order is the popup's left-to-right order, and the page says so. The seven `layout<Card>` switches never shipped (they existed only on this branch), so they are replaced outright, with no migration.
+
+**Why not drag and drop.** KWin 6.8's generic settings dialog runs no script code: `GenericScriptedConfig::createUi` (`src/kcms/common/genericscriptedconfig.cpp`) only loads `contents/ui/config.ui` with `QUiLoader`, builds a `KConfigLoader` from `main.xml` and binds the `kcfg_` widgets with `addConfig` (KConfigDialogManager). No stock Qt widget exposes a list's order as a property KConfigDialogManager could store, so a reorderable list is impossible without a C++ module. The owner chose position pickers: seven drop-downs. A non-editable `QComboBox` is stored by `currentIndex` (KConfigDialogManager's built-in QComboBox handling; an editable one would store its text).
+
+**Rules.**
+- Seven Int settings `layoutSlot1` … `layoutSlot7`, range 0–7: 0 is None, 1–7 the card at that catalogue position (1 columns, 2 rows, 3 quadrants, 4 left half + right quarters, 5 right half + left quarters, 6 top half + bottom quarters, 7 bottom half + top quarters). Defaults 1, 2, 3, 0, 0, 0, 0: a user who never opens the page sees today's three cards in today's order.
+- The popup shows the chosen cards left to right in slot order (with rows on a narrow screen, the balanced rows fill row by row in that order). None slots are skipped and the cards close up; a card chosen in more than one slot shows once, at its first slot; if no slot holds a card, the popup shows columns, rows and quadrants.
+- A hand-edited value: a missing key is the slot's default; an integer 0–7, as a number or a numeric string, is used; anything else is None. (KWin reads the key with an Int default, and KConfig turns a value it cannot convert into that default before the script sees it, so in a real session non-numeric text gives the slot's default: see `docs/kwin-notes.md`.)
+- `Logic.slotLayouts(values)` implements this, with `SLOT_KEYS` and `SLOT_DEFAULTS`; `main.qml`'s `layouts` reads the seven slots through `readSetting`.
+
+**Page.** In the Layout cards group: the explanation ("The popup shows these cards from left to right, in this order (top to bottom). Choose None to leave a position empty. A card chosen twice is shown once. If every position is None, the popup shows the first three cards."), a legend of the seven card pictures each with its name (two per row, catalogue order), and a form of seven rows *1st card* … *7th card*, each a drop-down of None and the seven card names. The note at the top is shortened to "Changes take effect at your next login."; the reconfigure command is in the README only.
 
 ## Later stages: decisions already made
 
