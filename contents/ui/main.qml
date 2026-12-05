@@ -748,7 +748,7 @@ PlasmaCore.Dialog {
             cardH: popup.cardH
             extraTop: popup.compensateTop
             extraLeft: popup.compensateLeft
-            layouts: Logic.LAYOUTS
+            layouts: Logic.LAYOUTS.slice(0, Logic.DEFAULT_LAYOUT_COUNT)
             highlightedZone: popup.highlightedZone
             hSplit: popup.hSplit
             vSplit: popup.vSplit
