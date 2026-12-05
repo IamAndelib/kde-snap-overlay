@@ -85,8 +85,7 @@ test('metadata.json declares the generic scripted config module', () => {
     assert.equal(meta['X-KDE-ConfigModule'], 'kwin/effects/configs/kcm_kwin4_genericscripted')
 })
 
-// Task 6 rewrites the README table (new keys, defaults) and turns this on.
-test('the README settings table lists every key with its default', { todo: true }, () => {
+test('the README settings table lists every key with its default', () => {
     for (const [k, e] of Object.entries(entries)) {
         const row = new RegExp('^\\|\\s*`' + k + '`\\s*\\|\\s*([^|]*?)\\s*\\|', 'm').exec(readme)
         assert.ok(row, `${k} not in the README table`)
