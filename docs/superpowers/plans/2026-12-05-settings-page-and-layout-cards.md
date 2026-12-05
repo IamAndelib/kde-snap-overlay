@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** A settings page in KWin's own script settings dialog, settings that re-apply when KWin reconfigures, and seven native layout cards that wrap into balanced rows on narrow screens, released as 1.10.0.
+**Goal:** A settings page in KWin's own script settings dialog, settings that re-apply when KWin reconfigures, and seven native layout cards that wrap into balanced rows on narrow screens, delivered to the owner as a preview build (the 1.10.0 release waits until the owner asks; owner's instruction 2026-12-05).
 
 **Architecture:** Pure logic stays in `contents/code/main.js` (card catalogue, flag parsing, card grid, card origins, per-card hit testing), JSDoc-typed and type-checked; `contents/ui/main.qml` wires it (settings read through one revision-aware helper, selection tracked as card + zone, the band including the popup); `Selector.qml` places cards with the same origin function the hit test uses. The settings page is KWin's generic scripted config: `metadata.json` key, `contents/config/main.xml`, `contents/ui/config.ui`.
 
@@ -222,7 +222,7 @@ Skills: superpowers:verification-before-completion, superpowers:requesting-code-
 
 Skills: superpowers:verification-before-completion.
 
-- [ ] **Step 1: With the owner's go-ahead, run `dev/preview.sh` on the host** (tests in the container, then installs `1.9.0-preview.<commit>`); confirm with `dev/preview.sh --status`.
+- [ ] **Step 1: Run `dev/preview.sh` on the host** (standing approval: the owner asked for a preview install at the end of every stage) (tests in the container, then installs `1.9.0-preview.<commit>`); confirm with `dev/preview.sh --status`.
 - [ ] **Step 2: Hand the owner this checklist** (after logging out and back in):
   1. System Settings › Window Management › KWin Scripts › KDE Snap Overlay › Configure opens the page with four groups and the note; values match current settings.
   2. Change `activationMargin`, press OK, run `qdbus-qt6 org.kde.KWin /KWin reconfigure`: the new reach applies without logging out.
@@ -233,7 +233,9 @@ Skills: superpowers:verification-before-completion.
 
 ---
 
-## Milestone 6: release 1.10.0 (only after the owner's sign-off)
+## Milestone 6: release 1.10.0 (deferred: only when the owner explicitly asks)
+
+Owner's instruction (2026-12-05): stages end with a preview installed on the owner's system, not a public release. This task runs only when the owner asks for the release.
 
 ### Task 9: Release
 
