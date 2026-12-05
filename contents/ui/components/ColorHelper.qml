@@ -28,9 +28,11 @@ Item {
     // with a stronger accent border, over the Kirigami highlight color.
     // fillAlpha and borderAlpha are set by the overlay's caller from
     // main.js (OVERLAY_FILL_ALPHA, OVERLAY_BORDER_ALPHA), so the look has one
-    // source; the border stays near-opaque so the zone reads crisply.
-    property real fillAlpha: 0.32
-    property real borderAlpha: 0.85
+    // source; the border stays near-opaque so the zone reads crisply. The
+    // defaults equal those constants, so a ColorHelper used without them
+    // draws the same look.
+    property real fillAlpha: 0.5     // same as OVERLAY_FILL_ALPHA
+    property real borderAlpha: 0.85  // same as OVERLAY_BORDER_ALPHA
     property var highColor: Kirigami.Theme.highlightColor
     property var overlayFill: withAlpha(highColor, fillAlpha)
     property var overlayBorder: withAlpha(highColor, borderAlpha)
