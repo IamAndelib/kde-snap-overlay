@@ -132,7 +132,7 @@ If `topGap` is raised too high it is clamped so the popup's card row always land
 When you drag a window to a screen edge, KWin shows its own tiling highlight. This script ships a replacement that is drawn like the zone overlay (the same accent colour at 50 % fill, rounded corners and a border), so the popup's preview and the edge preview look alike.
 
 - **What it changes.** Only that highlight. KWin loads it from a separate file, `~/.local/share/kwin/outline/plasma/outline.qml`, which the installer places for you (no setting is written to `kwinrc`). The change shows after your next login. The paths here assume the usual data folder, `~/.local/share`; if you have set `$XDG_DATA_HOME`, the file lives in that folder instead (`install.sh` follows it), so use that folder in the commands below.
-- **It stays when you uninstall the script from System Settings or the KDE Store.** Those tools remove only the script, not this file, so the new highlight remains. To get KWin's default back, run this, then log out and back in:
+- **Removing the script brings KWin's own highlight back.** The file draws the new look from the script's own files, so once the script is removed (from System Settings, the KDE Store or `./install.sh --uninstall`), KWin's default returns at your next login, even though System Settings and the Store leave the file itself in place. Only turning the script off (unticking it) keeps the new look. The new look also needs the script installed for your user (`~/.local/share/kwin/scripts`, where all three install it); with a system-wide copy you get KWin's default. To remove the file itself, run this, then log out and back in:
 
   ```sh
   f=~/.local/share/kwin/outline/plasma/outline.qml; [ ! -L "$f" ] && grep -qs 'kde-snap-overlay outline' "$f" && rm "$f"
@@ -154,7 +154,7 @@ When you drag a window to a screen edge, KWin shows its own tiling highlight. Th
 ./install.sh --uninstall
 ```
 
-This also removes the edge-tiling highlight file (when it is ours). If you uninstall from System Settings or the KDE Store instead, see [Edge-tiling highlight](#edge-tiling-highlight) to restore KWin's default.
+This also removes the edge-tiling highlight file (when it is ours). If you uninstall from System Settings or the KDE Store instead, the file stays but KWin's own highlight comes back at your next login (see [Edge-tiling highlight](#edge-tiling-highlight)).
 
 or manually:
 

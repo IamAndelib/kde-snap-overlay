@@ -26,7 +26,8 @@ highlight (`src/qml/outline/plasma/outline.qml`, Plasma 6.8), Copyright 2014
 Martin Gräßlin and 2017 Kai Uwe Broulik, licensed
 `GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL`; it keeps that
 SPDX line and those copyright lines and is distributed under GPL-3.0 here.
-Only the drawn item (a Rectangle instead of an SVG frame) differs.
+It draws the frame with `contents/outline/Frame.qml` (original to this project) and
+keeps KWin's SVG frame as the fallback when the script is not installed.
 
 In accordance with GPL-3.0, this project is distributed under
 GPL-3.0-or-later as a combined work. See `LICENSE`.

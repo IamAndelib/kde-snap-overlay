@@ -174,7 +174,7 @@ class Wayland:
 
 class Sandbox:
     def __init__(self, outputs=2, width=1920, height=1080, script_config=None,
-                 windows_config=None, desktops=1, outline=False, plugins=None, keep=False):
+                 windows_config=None, desktops=1, outline=False, plugins=None, script=True, keep=False):
         self.outputs = outputs
         self.width = width
         self.height = height
@@ -188,6 +188,9 @@ class Sandbox:
         # Extra kwinrc [Plugins] keys, e.g. {"diminactiveEnabled": "true"}
         # to run with an effect a real desktop may have on.
         self.plugins = plugins or {}
+        # script=False leaves the package out, as after removing the script
+        # in System Settings (our outline.qml may stay behind).
+        self.script = script
         self.keep = keep
         self.procs = []
         self.clients = []
@@ -260,8 +263,9 @@ class Sandbox:
         stage.mkdir()
         shutil.copy(REPO / "metadata.json", stage)
         shutil.copytree(REPO / "contents", stage / "contents")
-        subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(stage)],
-                       env=env, check=True, capture_output=True)
+        if self.script:
+            subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(stage)],
+                           env=env, check=True, capture_output=True)
         if self.outline:
             target = self.root / "data" / "kwin" / "outline" / "plasma"
             target.mkdir(parents=True)
