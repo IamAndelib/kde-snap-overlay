@@ -77,12 +77,15 @@ Item {
         Qt.callLater(function () { assist.dismissed() })
     }
 
+    // dragWindow is set last: it maps the copy and builds its card and
+    // thumbnail, which must see the copy's real size, not 1x1 (a thumbnail
+    // that size has no texture: Qt warns "No QSGTexture provided").
     function dragMove(window, width, height) {
         var c = KWin.Workspace.cursorPos
-        dragWindow = window
         dragSize = Qt.size(Math.round(width * 0.6), Math.round(height * 0.6))
         dragPos = Qt.point(c.x, c.y)
         dragZone = zoneAt(c.x, c.y)
+        dragWindow = window
     }
 
     // A drag ended: dropped on an empty zone, that window goes there;

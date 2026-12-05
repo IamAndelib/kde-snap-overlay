@@ -526,6 +526,17 @@ PlasmaCore.Dialog {
                     onAssistArrival(false)
                 }
             })
+            // Snap Assist: a window offered or placed being minimized or
+            // leaving the desktop or monitor (KWin's Tile.manage would
+            // still tile a minimized one, hidden): worked out again.
+            var assistChanged = function() {
+                if (assistActive && (assistWindows.indexOf(window) >= 0 || assistPlaced.indexOf(window) >= 0)) {
+                    refreshAssist()
+                }
+            }
+            connectSignal(window, "minimizedChanged", assistChanged)
+            connectSignal(window, "desktopsChanged", assistChanged)
+            connectSignal(window, "outputChanged", assistChanged)
         } catch (e) {
             // This window simply gets no popup.
         }
@@ -815,7 +826,7 @@ PlasmaCore.Dialog {
     // A window going away: reset a drag it was the subject of (if its move
     // never finished), and forget a snap still pending for it. Snap Assist:
     // the snapped window closing ends it, an offered one leaves the cards,
-    // a placed one just leaves the bookkeeping.
+    // a placed one leaves its zone empty again.
     function onWindowRemoved(window) {
         if (window === pendingWindow) {
             clearPending()
@@ -840,6 +851,10 @@ PlasmaCore.Dialog {
             assistPlaced = assistPlaced.filter(function (w) { return w !== window })
             if (window === assistArriving) {
                 onAssistArrival(true)
+            } else {
+                // Its zone is empty again (KWin's tiles drop a closing
+                // window before the script hears of it, Tile::unmanage).
+                refreshAssist()
             }
         } else if (assistWindows.indexOf(window) >= 0) {
             assistExcluded = assistExcluded.concat([window])
@@ -1090,9 +1105,12 @@ PlasmaCore.Dialog {
 
     // Work the open assist out again from KWin's tiles. It ends once no
     // empty zone or no window to offer is left: by completion if it placed
-    // a window (which then gets the focus), quietly otherwise.
+    // a window (which then gets the focus), quietly otherwise. Not while a
+    // placed window is still on its way to its tile: it already counts as
+    // in its zone, which would go dark before it arrives; onAssistArrival
+    // works it out then.
     function refreshAssist() {
-        if (!assistActive) {
+        if (!assistActive || assistArriving) {
             return
         }
         var offer = null
@@ -1184,13 +1202,19 @@ PlasmaCore.Dialog {
 
     // Close the assist (assistActive false frees its windows and their
     // thumbnails). Only "done", the zones filled, activates: the last
-    // window placed. State is cleared first, so that activation is no
-    // focus change to react to.
+    // window placed that is still shown there (activating a minimized one
+    // would unminimize it, one on another desktop switch to it). State is
+    // cleared first, so that activation is no focus change to react to.
     function endAssist(reason) {
         if (!assistActive) {
             return
         }
-        var last = reason === "done" && assistPlaced.length > 0 ? assistPlaced[assistPlaced.length - 1] : null
+        var screen = assistScreen
+        var desktop = assistDesktop
+        var shown = reason === "done" ? assistPlaced.filter(function (w) {
+            return !w.minimized && w.output === screen && isOnDesktop(w, desktop)
+        }) : []
+        var last = shown.length > 0 ? shown[shown.length - 1] : null
         assistActive = false
         assistScreen = null
         assistDesktop = null

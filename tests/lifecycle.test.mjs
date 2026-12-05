@@ -286,7 +286,8 @@ function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desk
         onAllDesktops: !desktops, desktops: desktops || [],
         get frameGeometry() { return { x: this.x, y: this.y, width: this.width, height: this.height } },
         interactiveMoveResizeStarted: signal(), interactiveMoveResizeFinished: signal(),
-        requestedTileChanged: signal(), maximizedAboutToChange: signal(), frameGeometryChanged: signal() }
+        requestedTileChanged: signal(), maximizedAboutToChange: signal(), frameGeometryChanged: signal(),
+        minimizedChanged: signal(), desktopsChanged: signal(), outputChanged: signal() }
     W.stackingOrder.push(w)
     return w
 }
@@ -1523,6 +1524,97 @@ test('closing windows mid-assist', () => {
     r.env.Workspace.windowRemoved.emit(r.c)
     assert.equal(st(r.env, 'assistActive'), false)
     assert.equal(r.env.Workspace.activeWindow, r.a)
+})
+
+// KWin's tiles drop a closing window before the script hears of it: each
+// Tile connected to Workspace::windowRemoved first (Tile::unmanage, which
+// requests no tile for it), so the zone it was placed in is empty again.
+test('a placed window closing lights its zone again', () => {
+    const { env, b, c, d } = openOnQuarters()
+    call(env, 'placeInZone', b, 'topRight')
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'setup: topRight filled')
+    env.placeInTile(b, null)
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== b)
+    env.Workspace.windowRemoved.emit(b)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistPlaced'), [])
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'its zone is lit again')
+    assert.deepEqual(st(env, 'assistWindows'), [d, c])
+})
+
+// Tile::manage tiles a minimized window too (hidden), and 'done' would then
+// activate (unminimize) it: a window offered or placed that is minimized or
+// leaves the desktop or monitor is worked out again at once.
+test('an offered or placed window minimized or moved away mid-assist', () => {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B] })
+    const [a, b, c, d, e, f] = [1, 2, 3, 4, 5, 6].map(() => addWindow(env))
+    dropOnCard(env, a, 2, 'topLeft')
+    settle(env)
+    assert.deepEqual(st(env, 'assistWindows'), [f, e, d, c, b], 'setup: five windows offered')
+    f.minimized = true
+    f.minimizedChanged.emit()
+    assert.deepEqual(st(env, 'assistWindows'), [e, d, c, b], 'a minimized one leaves the cards')
+    assert.equal(call(env, 'placeInZone', f, 'topRight'), false, 'and is never placed')
+    assert.deepEqual(env.manages, [])
+    e.onAllDesktops = false
+    e.desktops = [D2]
+    e.desktopsChanged.emit()
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b], 'one sent to another desktop')
+    d.output = B
+    d.outputChanged.emit(A)
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'one sent to another monitor')
+    call(env, 'placeInZone', c, 'topRight')
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'setup: topRight filled')
+    c.minimized = true
+    c.minimizedChanged.emit()
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'a placed one minimized empties its zone')
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
+})
+
+// Completing activates the last window placed; one minimized or sent away
+// since would be unminimized (or its desktop switched to): the last one
+// still shown there gets the focus instead, or none.
+test('completing never activates a placed window minimized meanwhile', () => {
+    const { env, b, c, d } = openOnQuarters()
+    call(env, 'placeInZone', b, 'topRight')
+    call(env, 'placeInZone', c, 'bottomLeft')
+    c.minimized = true
+    c.minimizedChanged.emit()
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'setup: its zone is empty again')
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== d)
+    env.Workspace.windowRemoved.emit(d)
+    assert.equal(st(env, 'assistActive'), false, 'nothing left to offer')
+    assert.ok(assistEnds(env).at(-1).includes('done'))
+    assert.equal(env.Workspace.activeWindow, b, 'the last placed window still shown')
+    // None shown any more: nothing is activated.
+    const q = openOnQuarters()
+    call(q.env, 'placeInZone', q.b, 'topRight')
+    q.b.onAllDesktops = false
+    q.b.desktops = [D2]
+    q.b.desktopsChanged.emit()
+    q.env.Workspace.windowRemoved.emit(q.c)
+    q.env.Workspace.windowRemoved.emit(q.d)
+    assert.equal(st(q.env, 'assistActive'), false)
+    assert.equal(q.env.Workspace.activeWindow, q.a, 'no activation')
+})
+
+// While a placed window is on its way to its tile it already counts as in
+// its zone: a refresh then (another window closing) must not darken that
+// zone early; the arrival works the assist out.
+test('a refresh while a placed window is on its way keeps its zone lit', () => {
+    const { env, b, c, d } = openOnQuarters()
+    c.deferGeometry = true
+    call(env, 'placeInZone', c, 'topRight')
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'setup: still lit before the ack')
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== d)
+    env.Workspace.windowRemoved.emit(d)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'the arriving zone stays lit')
+    assert.equal(st(env, 'assistArriving'), c)
+    env.applyTile(c)
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'moved on at the ack')
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'the closed window\'s card went with it')
 })
 
 test('a refused placement drops the card', () => {
