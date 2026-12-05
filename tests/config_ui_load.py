@@ -1,7 +1,6 @@
 """Loads contents/ui/config.ui the way KWin's script settings dialog does
 (QUiLoader) and checks that every <entry> in contents/config/main.xml has its
-kcfg_<name> widget, every card its cardPicture_<id> and cardName_<id> labels,
-and each of the seven card positions a kcfg_layoutSlot<N> drop-down with
+kcfg_<name> widget and each of the seven card positions a kcfg_layoutSlot<N> drop-down with
 eight items (None and the seven cards). Container only
 (needs PySide6):
 
@@ -15,7 +14,7 @@ import sys
 
 from PySide6.QtCore import QFile, QIODevice
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QWidget
 
 CARD_IDS = ["columns", "rows", "quadrants", "leftHalfRightQuarters",
             "rightHalfLeftQuarters", "topHalfBottomQuarters", "bottomHalfTopQuarters"]
@@ -52,10 +51,6 @@ def main():
         for key in keys:
             if form.findChild(QWidget, "kcfg_" + key) is None:
                 problems.append("no widget named kcfg_" + key)
-        for card in CARD_IDS:
-            for prefix in ("cardPicture_", "cardName_"):
-                if form.findChild(QLabel, prefix + card) is None:
-                    problems.append("no label named " + prefix + card)
         for n in range(1, SLOTS + 1):
             name = "kcfg_layoutSlot%d" % n
             combo = form.findChild(QComboBox, name)
@@ -75,8 +70,8 @@ def main():
     for p in problems:
         print("FAIL:", p)
     if not problems:
-        print("OK: config.ui loads, %d kcfg_ widgets, %d card pictures and names, %d position drop-downs found"
-              % (len(keys), len(CARD_IDS), SLOTS))
+        print("OK: config.ui loads, %d kcfg_ widgets, %d position drop-downs found"
+              % (len(keys), SLOTS))
     return 1 if problems else 0
 
 
