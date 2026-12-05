@@ -88,7 +88,7 @@
             <max>1000</max>
         </entry>
         <entry name="snapAssist" type="Bool">
-            <label>Snap Assist: offer other windows for the empty zones</label>
+            <label>Snap Assist: suggest windows for the empty zones after a snap</label>
             <default>false</default>
         </entry>
         <entry name="debugLog" type="Bool">
