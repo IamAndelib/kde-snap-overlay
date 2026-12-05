@@ -100,7 +100,7 @@ The `showDistance` and `topGap` outer bounds follow from the other ranges (`topG
 - **Popup** group: spin boxes with " px" suffixes.
 - **Zone overlay** group: spin boxes with " ms" / " %" suffixes.
 - **Troubleshooting** group: the debug check box, with the `journalctl` command in its tooltip.
-- A note at the top: "Changes take effect at your next login, or right away after running `qdbus-qt6 org.kde.KWin /KWin reconfigure`."
+- A note at the top: "Changes take effect at your next login, or right away after running `qdbus6 org.kde.KWin /KWin reconfigure` (`qdbus-qt6` on Fedora)."
 
 **Live apply.** `main.qml` keeps every setting as a `readonly property` built from `KWin.readConfig` and `Logic.clampNumber`, but reads through one helper that depends on a revision counter:
 
