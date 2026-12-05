@@ -2,7 +2,11 @@
 // contents/ui/main.qml and drives them against a fake KWin (Workspace,
 // windows with connectable signals, timers, an activation policy). Each
 // scenario guards a behaviour verified against KWin's source; see
-// docs/kwin-notes.md. QML bindings are modelled as plain variables.
+// docs/kwin-notes.md. State properties are plain variables; the settings
+// are taken verbatim from main.qml and cached per configRevision, as QML
+// bindings that read through readSetting are; the Selector's global
+// position follows the reveal state (retracted, peek, fully shown) the way
+// main.qml's y binding places the dialog.
 //
 // KSO_ROOT=/path/to/copy runs the suite against another checkout (handy for
 // mutation-testing a change: break the code, confirm a test fails).
@@ -161,13 +165,21 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
         // Selector.qml's size: the card grid (grid.cols x grid.rows cards,
-        // placed with Logic.cardOrigin), its padding, and extraLeft.
+        // placed with Logic.cardOrigin), its padding, and extraLeft. Its
+        // global origin follows the reveal state the way main.qml's y
+        // binding places the dialog (no frame here, so the Selector is the
+        // dialog): retracted, the peek sliver, or resting topGap below the
+        // work area. The slide is instant: each tick sees the popup where
+        // the previous tick sent it.
         var zoneSelector = {
             get width() { return grid.cols * cardW + (grid.cols - 1) * gap + 2 * pad },
             get implicitWidth() { return this.width + compensateLeft },
             get height() { return grid.rows * cardH + (grid.rows - 1) * gap + 2 * pad },
             mapToGlobal: function () {
-                return { x: screenArea.x + Math.floor((screenArea.width - this.width) / 2), y: screenArea.y + topGap } } };
+                var x = screenArea.x + Math.floor((screenArea.width - this.width) / 2);
+                var r = Logic.revealPositions(screenGeometry, otherScreens, x, this.width, this.height,
+                    peekHeight, shadowClearance);
+                return { x: x, y: retracted ? r.retracted : (fullZone ? screenArea.y + topGap : r.peek) } } };
         ${Object.values(fns).join('\n')}
         return { get: function (k) { return eval(k) }, set: function (k, v) { eval(k + ' = v') },
                  startup: startup, onTick: onTick, onCommit: onCommit,
@@ -197,20 +209,37 @@ function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desk
 // Two side-by-side 1920x1080 screens, A on the left.
 const twoScreens = () => [mkOutput('A', 0, 0, 1920, 1080), mkOutput('B', 1920, 0, 1920, 1080)]
 
+// The Selector's global origin while the popup rests fully shown on the
+// current screen (wherever it is now: a cursor aims at the popup it is
+// reaching for).
+function restingOrigin(rt) {
+    const [area, sel] = [rt.get('screenArea'), rt.get('zoneSelector')]
+    return { x: area.x + Math.floor((area.width - sel.width) / 2), y: area.y + rt.get('topGap') }
+}
+
 // Cursor over the centre of zone `zoneId` on card `layoutIndex` (of the
-// cards main.qml shows), on the popup as it is laid out on the current
-// screen: the Selector places each card with Logic.cardOrigin.
+// cards main.qml shows), on the popup as it rests on the current screen:
+// the Selector places each card with Logic.cardOrigin.
 function overZone(rt, layoutIndex, zoneId) {
     const [pad, cardW, cardH, gap] = [rt.get('pad'), rt.get('cardW'), rt.get('cardH'), rt.get('gap')]
     const [Logic, layouts, grid] = [rt.get('Logic'), rt.get('layouts'), rt.get('grid')]
     assert.ok(layouts[layoutIndex].zones.some((z) => z.id === zoneId), `card ${layoutIndex} has no ${zoneId}`)
-    const g = rt.get('zoneSelector').mapToGlobal()
+    const g = restingOrigin(rt)
     const o = Logic.cardOrigin(layoutIndex, layouts.length, grid.cols, cardW, cardH, gap)
     const f = Logic.zoneRectFrac(zoneId, rt.get('hSplit'), rt.get('vSplit'))
     return { x: g.x + pad + o.x + (f.fx + f.fw / 2) * cardW, y: g.y + pad + o.y + (f.fy + f.fh / 2) * cardH }
 }
 // The topRight zone of the third (quadrants) card, with the default cards.
 const overTopRight = (rt) => overZone(rt, 2, 'topRight')
+
+// Cursor to `pt`, then two poll ticks: the first reveals the popup (it
+// slides into place between ticks), the second hit-tests it where it now
+// rests, as the poll does while the cursor sits there.
+function hoverAt(env, pt) {
+    env.Workspace.cursorPos = pt
+    env.rt.onTick()
+    env.rt.onTick()
+}
 
 // Start dragging `w` and hover the topRight zone. By default the drag
 // starts on screen A and moves the window to (700, 400); with `at`, it
@@ -230,9 +259,7 @@ function dragOntoCard(env, w, { active = true, at = null } = {}) {
         w.x = 700
         w.y = 400
     }
-    Workspace.cursorPos = overTopRight(rt)
-    rt.onTick()
-    rt.onTick()
+    hoverAt(env, overTopRight(rt))
     assert.equal(rt.get('highlightedZone'), 'topRight')
 }
 
@@ -246,8 +273,8 @@ function dropWideWindowOnB(env, w) {
     env.Workspace.cursorPos = { x: 2500, y: 600 }
     env.rt.onTick()
     w.x = 300
-    env.Workspace.cursorPos = overTopRight(env.rt)
-    env.rt.onTick()
+    hoverAt(env, overTopRight(env.rt))
+    assert.equal(env.rt.get('highlightedZone'), 'topRight')
     finish(w)
     fireCommit(env)
 }
@@ -302,8 +329,8 @@ test('Escape cancel of a tiled / maximized window does not snap', () => {
         w.interactiveMoveResizeStarted.emit()
         w[sig].emit() // untile/unmaximize on the first step: move still true, ignored
         w.x = 900     // moved away, so only KWin's restore signal can stop the snap
-        env.Workspace.cursorPos = overTopRight(env.rt)
-        env.rt.onTick()
+        hoverAt(env, overTopRight(env.rt))
+        assert.equal(env.rt.get('highlightedZone'), 'topRight', sig)
         finish(w, () => w[sig].emit()) // cancel restores tile/maximize with move false
         fireCommit(env)
         assert.deepEqual(env.calls, [], sig)
@@ -346,8 +373,7 @@ test('mid-drag untile (move still true) does not suppress a normal drop', () => 
     w.interactiveMoveResizeStarted.emit()
     w.requestedTileChanged.emit()
     w.x = 900
-    env.Workspace.cursorPos = overTopRight(env.rt)
-    env.rt.onTick()
+    hoverAt(env, overTopRight(env.rt))
     finish(w)
     fireCommit(env)
     assert.equal(env.calls.length, 1)
@@ -484,8 +510,7 @@ test('multi-monitor: crossing to another screen retargets it; popup + snap work 
     assert.equal(env.rt.get('dragScreen'), B)
     assert.deepEqual(env.rt.get('screenArea'), B.geometry)
     assert.equal(env.rt.get('highlightedZone'), '', 'old selection cleared on retarget')
-    env.Workspace.cursorPos = overTopRight(env.rt)
-    env.rt.onTick()
+    hoverAt(env, overTopRight(env.rt))
     assert.equal(env.rt.get('highlightedZone'), 'topRight')
     finish(w)
     fireCommit(env)
@@ -522,8 +547,8 @@ test('multi-monitor: drop screen unplugged before the commit: tiled where it is,
     dragOntoCard(env, w)
     env.Workspace.cursorPos = { x: 2500, y: 600 }
     env.rt.onTick()
-    env.Workspace.cursorPos = overTopRight(env.rt)
-    env.rt.onTick()
+    hoverAt(env, overTopRight(env.rt))
+    assert.equal(env.rt.get('highlightedZone'), 'topRight')
     finish(w)
     env.Workspace.screens = [A]
     fireCommit(env)
@@ -654,14 +679,21 @@ test('every config-reading setting goes through readSetting and re-evaluates on 
 // ---- Layout cards: which cards show, and selection per card ----
 
 // Start dragging `w` (moved away from its start, so a drop is no cancel) and
-// hover zone `zoneId` on card `layoutIndex`.
+// hover zone `zoneId` on card `layoutIndex`, the way a real drag gets there:
+// up into the band near the top edge (the popup drops fully), then down
+// onto the card. (A card on a second row lies below the band: the cursor
+// cannot reach it from a retracted popup.)
 function hoverCard(env, w, layoutIndex, zoneId) {
     const { rt, Workspace } = env
     Workspace._active = w
     w.move = true
     w.interactiveMoveResizeStarted.emit()
     w.x = 700
-    Workspace.cursorPos = overZone(rt, layoutIndex, zoneId)
+    const target = overZone(rt, layoutIndex, zoneId)
+    Workspace.cursorPos = { x: target.x, y: rt.get('screenArea').y + 10 }
+    rt.onTick()
+    assert.equal(rt.get('fullZone'), true, 'setup: near the top edge the popup drops fully')
+    Workspace.cursorPos = target
     rt.onTick()
 }
 const ALL_CARDS = { layoutLeftHalfRightQuarters: true, layoutRightHalfLeftQuarters: true,
@@ -769,9 +801,9 @@ test('moving to a narrower screen re-wraps and clears the selection', () => {
     assert.equal(env.rt.get('retracted'), false, 'the cursor is in the band of B')
     assert.equal(env.rt.get('highlightedZone'), '')
     assert.equal(env.rt.get('highlightedLayout'), -1)
-    // A first-row card on the wrapped popup selects and snaps there.
-    env.Workspace.cursorPos = overZone(env.rt, 3, 'left')
-    env.rt.onTick()
+    // A first-row card on the wrapped popup selects and snaps there (once
+    // the popup, peeking on B, has dropped fully under the cursor).
+    hoverAt(env, overZone(env.rt, 3, 'left'))
     assert.equal(env.rt.get('highlightedLayout'), 3)
     finish(w)
     fireCommit(env)
@@ -807,24 +839,34 @@ test('the popup holds only inside its rect plus the leave margin', () => {
     assert.equal(env.rt.get('retracted'), true, 'past the margin, below the band: retracted')
 })
 
+// A 44 px top panel: the work area starts below the screen's top edge.
 test('the band never extends above the work area (a top panel\'s strip)', () => {
-    const env = setup()
+    const env = setup({ config: { topGap: 0 } })
+    env.Workspace.clientArea = (_area, screen) => ({ ...screen.geometry, y: 44, height: 1036 })
     const w = addWindow(env)
     env.Workspace._active = w
     w.move = true
     w.interactiveMoveResizeStarted.emit()
     w.x = 700
-    // A 44 px top panel: the work area starts below the screen's top, and the
-    // popup peeks from the real top edge, so its rect (+ the 6 px margin)
-    // reaches below screenArea.y while the cursor still sits on the panel.
-    env.rt.set('screenArea', { x: 0, y: 44, width: 1920, height: 1036 })
+    assert.equal(env.rt.get('screenArea').y, 44, 'setup: the work area starts below the panel')
     const sel = env.rt.get('zoneSelector')
-    sel.mapToGlobal = () => ({ x: 741, y: 44 - sel.height + 15 })
-    assert.equal(env.rt.get('retracted'), true, 'setup: the popup is parked at the drag start')
-    env.Workspace.cursorPos = { x: 960, y: 30 }
-    const g = sel.mapToGlobal()
-    assert.ok(30 >= g.y - 6 && 30 <= g.y + sel.height + 6, 'setup: the cursor is inside the popup rect + margin')
+    // Peeking, the popup hangs from the real top edge, over the panel.
+    env.Workspace.cursorPos = { x: 960, y: 44 + 100 }
     env.rt.onTick()
-    assert.equal(env.rt.get('retracted'), true, 'the panel strip is not band')
+    assert.equal(env.rt.get('fullZone'), false, 'setup: peeking')
+    let g = sel.mapToGlobal()
+    assert.ok(10 >= g.y && 10 <= g.y + sel.height, 'setup: y 10 is on the peeking popup, on the panel')
+    env.Workspace.cursorPos = { x: 960, y: 10 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('retracted'), true, 'the panel strip under the peek is not band')
+    // Fully shown with topGap 0, the popup's leave margin reaches 6 px up
+    // onto the panel.
+    hoverAt(env, { x: 960, y: 44 + 20 })
+    assert.equal(env.rt.get('fullZone'), true, 'setup: fully shown')
+    g = sel.mapToGlobal()
+    assert.equal(g.y, 44, 'setup: resting at the work area top')
+    env.Workspace.cursorPos = { x: 960, y: 41 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('retracted'), true, 'the panel strip in the leave margin is not band')
     assert.equal(env.rt.get('highlightedZone'), '')
 })
