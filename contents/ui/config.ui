@@ -409,6 +409,19 @@
    </widget>
   </item>
   <item>
+   <widget class="QGroupBox" name="snapAssistGroup">
+    <property name="title"><string>Snap Assist</string></property>
+    <layout class="QVBoxLayout" name="snapAssistLayout">
+     <item>
+      <widget class="QCheckBox" name="kcfg_snapAssist">
+       <property name="text"><string>Offer other windows for the empty zones</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;After you snap a window into a zone, light the other empty zones and offer your other windows on this screen for the next one. Click one to place it there, or drag it onto any lit zone. Off by default.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+      </widget>
+     </item>
+    </layout>
+   </widget>
+  </item>
+  <item>
    <widget class="QGroupBox" name="debugGroup">
     <property name="title"><string>Troubleshooting</string></property>
     <layout class="QVBoxLayout" name="debugLayout">

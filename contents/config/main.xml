@@ -87,6 +87,10 @@
             <min>0</min>
             <max>1000</max>
         </entry>
+        <entry name="snapAssist" type="Bool">
+            <label>Snap Assist: offer other windows for the empty zones</label>
+            <default>false</default>
+        </entry>
         <entry name="debugLog" type="Bool">
             <label>Log diagnostics to the journal</label>
             <default>false</default>
