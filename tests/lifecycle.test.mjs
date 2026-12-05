@@ -654,8 +654,25 @@ test('settings re-evaluate after onSettingsChanged', () => {
     assert.equal(rt.get('activationMargin'), 100)
 })
 
+// Every `Connections { ... }` block's body, braces counted (a handler's own
+// braces nest inside it).
+function connectionsBlocks(src) {
+    const out = []
+    const re = /Connections \{/g
+    let m
+    while ((m = re.exec(src))) {
+        const start = m.index + m[0].length - 1
+        let depth = 0
+        for (let i = start; i < src.length; i++) {
+            if (src[i] === '{') depth++
+            else if (src[i] === '}' && --depth === 0) { out.push(src.slice(start + 1, i)); break }
+        }
+    }
+    return out
+}
+
 test('main.qml connects Options.configChanged to onSettingsChanged', () => {
-    const blocks = [...qml.matchAll(/Connections \{([^}]*)\}/g)].map((m) => m[1])
+    const blocks = connectionsBlocks(qml)
     assert.ok(blocks.some((b) => /target:\s*Options\b/.test(b) && /onConfigChanged[\s\S]*onSettingsChanged\(\)/.test(b)),
         'no Connections { target: Options } calling onSettingsChanged()')
 })
