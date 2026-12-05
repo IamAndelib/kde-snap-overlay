@@ -100,14 +100,20 @@ var ZONE_SLOTS = {
 };
 
 // The config keys of the seven card positions, left to right in the popup,
-// and their defaults. A slot holds 0 (None) or a card's catalogue position
-// (1 = columns ... 7 = bottomHalfTopQuarters); by default the first three
-// cards in catalogue order, as before the cards were configurable.
+// and their defaults. A slot holds a card's catalogue index (0 = columns ...
+// 6 = bottomHalfTopQuarters) or SLOT_NONE (7). Position 1 offers no None in
+// the settings page (the popup always has a card), so None sits last in the
+// lists of positions 2-7 and every position stores the same numbers. By
+// default the first three cards in catalogue order, as before the cards
+// were configurable.
 /** @type {string[]} */
 var SLOT_KEYS = ["layoutSlot1", "layoutSlot2", "layoutSlot3", "layoutSlot4",
     "layoutSlot5", "layoutSlot6", "layoutSlot7"];
 /** @type {number[]} */
-var SLOT_DEFAULTS = [1, 2, 3, 0, 0, 0, 0];
+var SLOT_DEFAULTS = [0, 1, 2, 7, 7, 7, 7];
+// A slot's value for "no card here".
+/** @type {number} */
+var SLOT_NONE = 7;
 // How many cards show when no slot holds one (the first ones, the old popup).
 /** @type {number} */
 var DEFAULT_LAYOUT_COUNT = 3;
@@ -116,8 +122,8 @@ var DEFAULT_LAYOUT_COUNT = 3;
 // (undefined) is the slot's default. KWin reads the entry with the numeric
 // default, so text KConfig cannot convert already arrives as that default
 // (docs/kwin-notes.md); the value is checked anyway, as a hand-edited kwinrc
-// can hold anything: an integer 0-7, as a number or a numeric string, is
-// used; anything else is None.
+// can hold anything: an integer 0-6, as a number or a numeric string, is a
+// card; anything else (7 included) is None.
 /**
  * @param {*} value
  * @param {number} fallback
@@ -131,8 +137,8 @@ function slotCard(value, fallback) {
     } else if (typeof value === "string" && /^\s*[+-]?\d+(\.\d+)?\s*$/.test(value)) {
         n = Number(value);
     }
-    if (n % 1 !== 0 || n < 1 || n > LAYOUTS.length) return -1;
-    return n - 1;
+    if (n % 1 !== 0 || n < 0 || n >= LAYOUTS.length) return -1;
+    return n;
 }
 
 // The cards to show, left to right, from the raw config value of each slot

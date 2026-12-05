@@ -76,13 +76,13 @@ All verified in KWin's `Plasma/6.8` source (to be recorded in `docs/kwin-notes.m
 
 | Key | Type | Default | Range | Section | Label |
 | --- | --- | --- | --- | --- | --- |
-| `layoutSlot1` | Int | 1 | 0–7 | Layout cards | 1st card |
-| `layoutSlot2` | Int | 2 | 0–7 | Layout cards | 2nd card |
-| `layoutSlot3` | Int | 3 | 0–7 | Layout cards | 3rd card |
-| `layoutSlot4` | Int | 0 | 0–7 | Layout cards | 4th card |
-| `layoutSlot5` | Int | 0 | 0–7 | Layout cards | 5th card |
-| `layoutSlot6` | Int | 0 | 0–7 | Layout cards | 6th card |
-| `layoutSlot7` | Int | 0 | 0–7 | Layout cards | 7th card |
+| `layoutSlot1` | Int | 0 | 0–6 | Layout cards | 1st card |
+| `layoutSlot2` | Int | 1 | 0–7 | Layout cards | 2nd card |
+| `layoutSlot3` | Int | 2 | 0–7 | Layout cards | 3rd card |
+| `layoutSlot4` | Int | 7 | 0–7 | Layout cards | 4th card |
+| `layoutSlot5` | Int | 7 | 0–7 | Layout cards | 5th card |
+| `layoutSlot6` | Int | 7 | 0–7 | Layout cards | 6th card |
+| `layoutSlot7` | Int | 7 | 0–7 | Layout cards | 7th card |
 | `activationDistance` | Int | 150 | 100–400 | Popup | Reveal band height (px) |
 | `activationMargin` | Int | 60 | 0–500 | Popup | Band reach beside the popup (px) |
 | `showDistance` | Int | 75 | 10–390 | Popup | Full reveal within (px of the top) |
@@ -190,15 +190,17 @@ Each card's zones never overlap and together cover the screen, and every zone is
 **Why not drag and drop.** KWin 6.8's generic settings dialog runs no script code: `GenericScriptedConfig::createUi` (`src/kcms/common/genericscriptedconfig.cpp`) only loads `contents/ui/config.ui` with `QUiLoader`, builds a `KConfigLoader` from `main.xml` and binds the `kcfg_` widgets with `addConfig` (KConfigDialogManager). No stock Qt widget exposes a list's order as a property KConfigDialogManager could store, so a reorderable list is impossible without a C++ module. The owner chose position pickers: seven drop-downs. A non-editable `QComboBox` is stored by `currentIndex` (KConfigDialogManager's built-in QComboBox handling; an editable one would store its text).
 
 **Rules.**
-- Seven Int settings `layoutSlot1` … `layoutSlot7`, range 0–7: 0 is None, 1–7 the card at that catalogue position (1 columns, 2 rows, 3 quadrants, 4 left half + right quarters, 5 right half + left quarters, 6 top half + bottom quarters, 7 bottom half + top quarters). Defaults 1, 2, 3, 0, 0, 0, 0: a user who never opens the page sees today's three cards in today's order.
+- Seven Int settings `layoutSlot1` … `layoutSlot7`: 0–6 is the card at that catalogue index (0 columns, 1 rows, 2 quadrants, 3 left half + right quarters, 4 right half + left quarters, 5 top half + bottom quarters, 6 bottom half + top quarters), 7 is None (range 0–7; position 1 has no None, so 0–6). Defaults 0, 1, 2, 7, 7, 7, 7: a user who never opens the page sees today's three cards in today's order.
 - The popup shows the chosen cards left to right in slot order (with rows on a narrow screen, the balanced rows fill row by row in that order). None slots are skipped and the cards close up; a card chosen in more than one slot shows once, at its first slot; if no slot holds a card, the popup shows columns, rows and quadrants.
-- A hand-edited value: a missing key is the slot's default; an integer 0–7, as a number or a numeric string, is used; anything else is None. (KWin reads the key with an Int default, and KConfig turns a value it cannot convert into that default before the script sees it, so in a real session non-numeric text gives the slot's default: see `docs/kwin-notes.md`.)
+- A hand-edited value: a missing key is the slot's default; an integer 0–6, as a number or a numeric string, is a card; anything else (7 included) is None. (KWin reads the key with an Int default, and KConfig turns a value it cannot convert into that default before the script sees it, so in a real session non-numeric text gives the slot's default: see `docs/kwin-notes.md`.)
 - `Logic.slotLayouts(values)` implements this, with `SLOT_KEYS` and `SLOT_DEFAULTS`; `main.qml`'s `layouts` reads the seven slots through `readSetting`.
 
-**Page.** In the Layout cards group: the explanation ("The popup shows these cards from left to right, in this order (top to bottom). Choose None to leave a position empty. A card chosen twice is shown once. If every position is None, the popup shows the first three cards."), and a form of seven rows *1st card* … *7th card*, each a drop-down of None and the seven card names. The note at the top is shortened to "Changes take effect at your next login."; the reconfigure command is in the README only. (A picture legend of the cards was tried in the preview and removed at the owner's request as clutter; the drop-downs name the cards.)
+**Page.** In the Layout cards group: the explanation ("The popup shows these cards from left to right, in this order (top to bottom). Choose None to leave a position empty; the cards close up. A card chosen twice is shown once."), and a form of seven rows *1st card* … *7th card*, each a drop-down of the seven card names (position 2 to 7 then end with None; see the revision below). The note at the top is shortened to "Changes take effect at your next login."; the reconfigure command is in the README only. (A picture legend of the cards was tried in the preview and removed at the owner's request as clutter; the drop-downs name the cards.)
 
 ## Later stages: decisions already made
 
 **Stage 2: our look for KWin's edge-tiling highlight.** KWin draws its tiling highlight from `outline.qml`, found through `kwinrc [Outline] QmlPath` (relative to the data directories). We ship our own `outline.qml` (our zone highlight look, KWin's own grow animation and timing kept; accent colour; fixed default strength, because KWin loads it outside the script and it cannot read our settings). `install.sh` (and a README one-liner for KDE Store users) copies it to a fixed folder, `~/.local/share/kwin/outline/kde-snap-overlay/outline.qml`, and sets the key; uninstall removes both. Removing the script any other way leaves our look in place instead of no highlight. Changes take effect at the next login. The README must state all of this clearly.
 
 **Stage 3: Snap Assist.** After any snap (our popup's, and KWin's own edge, corner and Meta+arrow snaps; a settings toggle), every empty zone shows our zone highlight; only the next one, in reading order, holds the suggestions; a click fills it; dragging a suggestion onto any highlighted zone tiles it there while the others stay highlighted; the suggestions move to the next empty zone; when none is left the assist ends and the last window placed gets the focus. "Empty" is judged from KWin's own tiles; after KWin's own snaps the empty zones are the opposite half or the quarters truly left. Windows shown: this desktop on this monitor by default, with three wider choices (all desktops on this monitor, this desktop on every monitor, everything), an "include minimized" toggle and badges on cards from elsewhere. Thumbnail grid: padding round the zone, wrap into rows, shrink together, a readable minimum, then scroll. Placement is native (`Tile.manage`, `raiseWindow`, un-minimize, moving desktops or monitors with KWin's own calls) and activates nothing until the end; keyboard (arrows, Enter, Esc) and × close. Implementation notes from the research: a `Qt.Popup` window for keyboard and click-outside, `KWin.WindowThumbnail`, thumbnails freed on close.
+
+**Revision (2026-12-06): position 1 always has a card.** The 1st position offers no None, so the popup always has at least one card. KConfigDialogManager stores a non-editable combo's `currentIndex`, so dropping None from position 1 alone would shift its indices against the others; None therefore moves to the end of the lists of positions 2 to 7 and every position stores the card's catalogue index (0–6), with 7 meaning None (position 1: range 0–6, the others 0–7). Defaults 0, 1, 2, 7, 7, 7, 7 give the same popup as before. A None between two cards still leaves no gap. The "no card at all" fallback (first three cards) remains for hand-edited files.

@@ -15,7 +15,7 @@
     <layout class="QVBoxLayout" name="cardsLayout">
      <item>
       <widget class="QLabel" name="cardsNote">
-       <property name="text"><string>The popup shows these cards from left to right, in this order (top to bottom). Choose None to leave a position empty. A card chosen twice is shown once. If every position is None, the popup shows the first three cards.</string></property>
+       <property name="text"><string>The popup shows these cards from left to right, in this order (top to bottom). Choose None to leave a position empty; the cards close up. A card chosen twice is shown once.</string></property>
        <property name="wordWrap"><bool>true</bool></property>
       </widget>
      </item>
@@ -23,18 +23,15 @@
       <layout class="QFormLayout" name="cardsForm">
        <item row="0" column="0">
         <widget class="QLabel" name="label_layoutSlot1">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1, at the left of the popup. This position always has a card.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
          <property name="text"><string>1st card</string></property>
          <property name="buddy"><cstring>kcfg_layoutSlot1</cstring></property>
         </widget>
        </item>
        <item row="0" column="1">
         <widget class="QComboBox" name="kcfg_layoutSlot1">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>1</number></property>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
+         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1, at the left of the popup. This position always has a card.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+         <property name="currentIndex"><number>0</number></property>
          <item>
           <property name="text"><string>Columns (left / right)</string></property>
          </item>
@@ -68,10 +65,7 @@
        <item row="1" column="1">
         <widget class="QComboBox" name="kcfg_layoutSlot2">
          <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 2 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>2</number></property>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
+         <property name="currentIndex"><number>1</number></property>
          <item>
           <property name="text"><string>Columns (left / right)</string></property>
          </item>
@@ -92,6 +86,9 @@
          </item>
          <item>
           <property name="text"><string>Bottom half + top quarters</string></property>
+         </item>
+         <item>
+          <property name="text"><string>None</string></property>
          </item>
         </widget>
        </item>
@@ -105,10 +102,7 @@
        <item row="2" column="1">
         <widget class="QComboBox" name="kcfg_layoutSlot3">
          <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 3 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>3</number></property>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
+         <property name="currentIndex"><number>2</number></property>
          <item>
           <property name="text"><string>Columns (left / right)</string></property>
          </item>
@@ -129,6 +123,9 @@
          </item>
          <item>
           <property name="text"><string>Bottom half + top quarters</string></property>
+         </item>
+         <item>
+          <property name="text"><string>None</string></property>
          </item>
         </widget>
        </item>
@@ -142,10 +139,7 @@
        <item row="3" column="1">
         <widget class="QComboBox" name="kcfg_layoutSlot4">
          <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 4 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>0</number></property>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
+         <property name="currentIndex"><number>7</number></property>
          <item>
           <property name="text"><string>Columns (left / right)</string></property>
          </item>
@@ -166,6 +160,9 @@
          </item>
          <item>
           <property name="text"><string>Bottom half + top quarters</string></property>
+         </item>
+         <item>
+          <property name="text"><string>None</string></property>
          </item>
         </widget>
        </item>
@@ -179,10 +176,7 @@
        <item row="4" column="1">
         <widget class="QComboBox" name="kcfg_layoutSlot5">
          <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 5 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>0</number></property>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
+         <property name="currentIndex"><number>7</number></property>
          <item>
           <property name="text"><string>Columns (left / right)</string></property>
          </item>
@@ -203,6 +197,9 @@
          </item>
          <item>
           <property name="text"><string>Bottom half + top quarters</string></property>
+         </item>
+         <item>
+          <property name="text"><string>None</string></property>
          </item>
         </widget>
        </item>
@@ -216,10 +213,7 @@
        <item row="5" column="1">
         <widget class="QComboBox" name="kcfg_layoutSlot6">
          <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 6 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>0</number></property>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
+         <property name="currentIndex"><number>7</number></property>
          <item>
           <property name="text"><string>Columns (left / right)</string></property>
          </item>
@@ -240,6 +234,9 @@
          </item>
          <item>
           <property name="text"><string>Bottom half + top quarters</string></property>
+         </item>
+         <item>
+          <property name="text"><string>None</string></property>
          </item>
         </widget>
        </item>
@@ -253,10 +250,7 @@
        <item row="6" column="1">
         <widget class="QComboBox" name="kcfg_layoutSlot7">
          <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 7 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>0</number></property>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
+         <property name="currentIndex"><number>7</number></property>
          <item>
           <property name="text"><string>Columns (left / right)</string></property>
          </item>
@@ -277,6 +271,9 @@
          </item>
          <item>
           <property name="text"><string>Bottom half + top quarters</string></property>
+         </item>
+         <item>
+          <property name="text"><string>None</string></property>
          </item>
         </widget>
        </item>

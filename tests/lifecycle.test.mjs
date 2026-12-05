@@ -713,7 +713,7 @@ function hoverCard(env, w, layoutIndex, zoneId) {
     Workspace.cursorPos = target
     rt.onTick()
 }
-const ALL_CARDS = { layoutSlot4: 4, layoutSlot5: 5, layoutSlot6: 6, layoutSlot7: 7 }
+const ALL_CARDS = { layoutSlot4: 3, layoutSlot5: 4, layoutSlot6: 5, layoutSlot7: 6 }
 
 test('defaults: the three cards, one row', () => {
     const { rt } = runtime()
@@ -723,16 +723,16 @@ test('defaults: the three cards, one row', () => {
 })
 
 test('the chosen cards show, in slot order; none chosen shows the first three', () => {
-    const { rt } = runtime({ config: { layoutSlot1: 7, layoutSlot2: '3', layoutSlot3: 0 } })
+    const { rt } = runtime({ config: { layoutSlot1: 6, layoutSlot2: '2', layoutSlot3: 7 } })
     assert.deepEqual(rt.get('layouts').map((l) => l.id), ['bottomHalfTopQuarters', 'quadrants'])
     assert.deepEqual(rt.get('grid'), { cols: 2, rows: 1 })
-    const none = runtime({ config: { layoutSlot1: 0, layoutSlot2: 0, layoutSlot3: 0 } }).rt
+    const none = runtime({ config: { layoutSlot1: 7, layoutSlot2: 7, layoutSlot3: 7 } }).rt
     assert.deepEqual(none.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'])
 })
 
 test('drop on a half + quarters card snaps with the zone\'s slot', () => {
     for (const [zone, slot] of [['left', 'Left'], ['topRight', 'TopRight'], ['bottomRight', 'BottomRight']]) {
-        const env = setup({ config: { layoutSlot4: 4 } })
+        const env = setup({ config: { layoutSlot4: 3 } })
         assert.equal(env.rt.get('layouts')[3].id, 'leftHalfRightQuarters')
         const w = addWindow(env)
         hoverCard(env, w, 3, zone)
@@ -745,7 +745,7 @@ test('drop on a half + quarters card snaps with the zone\'s slot', () => {
 })
 
 test('only the hovered card is highlighted', () => {
-    const env = setup({ config: { layoutSlot4: 4 } })
+    const env = setup({ config: { layoutSlot4: 3 } })
     const w = addWindow(env)
     hoverCard(env, w, 3, 'topRight')
     assert.equal(env.rt.get('highlightedLayout'), 3)
@@ -764,7 +764,7 @@ test('only the hovered card is highlighted', () => {
 })
 
 test('leave hysteresis holds the zone of the highlighted card', () => {
-    const env = setup({ config: { layoutSlot4: 4 } })
+    const env = setup({ config: { layoutSlot4: 3 } })
     const w = addWindow(env)
     hoverCard(env, w, 3, 'left')
     // 3 px past the left zone's right edge, into the card's topRight: held.
@@ -787,7 +787,7 @@ test('a reconfigure that changes the cards clears the selection', () => {
     const w = addWindow(env)
     dragOntoCard(env, w)
     assert.equal(env.rt.get('highlightedLayout'), 2)
-    env.config.layoutSlot3 = 0
+    env.config.layoutSlot3 = 7
     env.rt.onSettingsChanged()
     assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['columns', 'rows'])
     assert.equal(env.rt.get('highlightedZone'), '')
@@ -800,9 +800,9 @@ test('a reconfigure that changes the cards clears the selection', () => {
 test('a reconfigure that changes the slot order changes the cards\' order, and the snap follows it', () => {
     const env = setup()
     assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'])
-    env.config.layoutSlot1 = 3
-    env.config.layoutSlot2 = 1
-    env.config.layoutSlot3 = 0
+    env.config.layoutSlot1 = 2
+    env.config.layoutSlot2 = 0
+    env.config.layoutSlot3 = 7
     assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'],
         'cached until KWin reconfigures')
     env.rt.onSettingsChanged()

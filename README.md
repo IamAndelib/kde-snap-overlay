@@ -81,19 +81,19 @@ For scripting, or without the page, set the same keys in `kwinrc`:
 ```sh
 kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key activationDistance 150
 kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key topGap 25
-kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key layoutSlot3 0
+kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key layoutSlot3 7
 qdbus6 org.kde.KWin /KWin reconfigure
 ```
 
 | Key                  | Default | Range | Meaning                                              |
 | -------------------- | ------- | ----- | ---------------------------------------------------- |
-| `layoutSlot1`        | 1       | 0–7 | The leftmost card: 0 None, 1 columns, 2 rows, 3 quadrants, 4 left half + right quarters, 5 right half + left quarters, 6 top half + bottom quarters, 7 bottom half + top quarters (see Layout cards) |
-| `layoutSlot2`        | 2       | 0–7 | The 2nd card from the left (same numbers) |
-| `layoutSlot3`        | 3       | 0–7 | The 3rd card |
-| `layoutSlot4`        | 0       | 0–7 | The 4th card |
-| `layoutSlot5`        | 0       | 0–7 | The 5th card |
-| `layoutSlot6`        | 0       | 0–7 | The 6th card |
-| `layoutSlot7`        | 0       | 0–7 | The 7th card |
+| `layoutSlot1`        | 0       | 0–6 | The leftmost card: 0 columns, 1 rows, 2 quadrants, 3 left half + right quarters, 4 right half + left quarters, 5 top half + bottom quarters, 6 bottom half + top quarters (see Layout cards). Always a card: it has no None |
+| `layoutSlot2`        | 1       | 0–7 | The 2nd card from the left (same numbers, and 7 is None) |
+| `layoutSlot3`        | 2       | 0–7 | The 3rd card |
+| `layoutSlot4`        | 7       | 0–7 | The 4th card |
+| `layoutSlot5`        | 7       | 0–7 | The 5th card |
+| `layoutSlot6`        | 7       | 0–7 | The 6th card |
+| `layoutSlot7`        | 7       | 0–7 | The 7th card |
 | `activationDistance` | 150     | 100–400 | Band below the top edge (px) in which the popup appears |
 | `topGap`             | 25      | 0–(activationDistance−84−frame) | Resting offset between the top edge and the popup panel. The maximum keeps the whole card row inside the trigger band: 84 px of cards and padding plus the theme's dialog frame (4 px with Breeze, so 62 by default) |
 | `showDistance`       | 75      | topGap+10–activationDistance−10 | Cursor distance from the top edge below which the popup fully drops (beyond it, only the peek sliver shows). Default matches KZones' trigger distance |
@@ -106,7 +106,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 
 ### Layout cards
 
-The popup shows up to seven cards, left to right in the order you choose: on the settings page, the drop-downs *1st card* to *7th card*, top to bottom, are the popup's cards from left to right (the `layoutSlot1`…`layoutSlot7` keys). By default they are columns, rows and quadrants, then None. A None position is skipped and the cards close up; a card chosen twice is shown once, at its first position; if every position is None, the popup shows columns, rows and quadrants. Every zone on every card is one of KWin's eight quick tiles, so a drop snaps exactly as KWin's own tiling does.
+The popup shows up to seven cards, left to right in the order you choose: on the settings page, the drop-downs *1st card* to *7th card*, top to bottom, are the popup's cards from left to right (the `layoutSlot1`…`layoutSlot7` keys). By default they are columns, rows and quadrants, then None. The 1st position always has a card (it offers no None); in the others None is the last choice. A None position is skipped and the cards close up; a card chosen twice is shown once, at its first position. Every zone on every card is one of KWin's eight quick tiles, so a drop snaps exactly as KWin's own tiling does.
 
 ```
 columns    rows       quadrants  left half

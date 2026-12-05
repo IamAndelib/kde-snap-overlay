@@ -129,8 +129,10 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         const slot = /^layoutSlot(\d)$/.exec(k)
         if (slot) {
-            assert.equal(text, `The card shown in position ${slot[1]} from the left in the popup. ` +
-                'None leaves this position empty.', `${k} tooltip text`)
+            assert.equal(text, slot[1] === '1'
+                ? 'The card shown in position 1, at the left of the popup. This position always has a card.'
+                : `The card shown in position ${slot[1]} from the left in the popup. None leaves this position empty.`,
+            `${k} tooltip text`)
         }
         checked++
     }
@@ -144,7 +146,7 @@ const prop = (block, name) => {
 }
 const widgetBlock = (name) => new RegExp(`<widget class="\\w+"\\s+name="${name}"[\\s\\S]*?</widget>`).exec(ui)?.[0]
 
-test('each card position is a drop-down: None, then the seven cards in catalogue order', () => {
+test('each card position is a drop-down: the seven cards in catalogue order, then None (not in position 1)', () => {
     // Hard-coded, in catalogue order: the names the drop-downs show.
     const cardNames = ['Columns (left / right)', 'Rows (top / bottom)', 'Quadrants',
         'Left half + right quarters', 'Right half + left quarters', 'Top half + bottom quarters',
@@ -158,7 +160,7 @@ test('each card position is a drop-down: None, then the seven cards in catalogue
         assert.ok(block, `kcfg_${k} combo`)
         const itemsText = [...block.matchAll(/<item>\s*<property name="text">\s*<string>([^<]*)<\/string>/g)]
             .map((m) => unescapeXml(m[1]))
-        assert.deepEqual(itemsText, ['None', ...cardNames], `kcfg_${k} items`)
+        assert.deepEqual(itemsText, n === 1 ? cardNames : [...cardNames, 'None'], `kcfg_${k} items`)
         // Not editable, so KConfigDialogManager stores the index (an editable combo would store its text).
         assert.doesNotMatch(block, /<property name="editable">\s*<bool>true/, `kcfg_${k} is not editable`)
         const idx = Number(/<property name="currentIndex">\s*<number>(\d+)<\/number>/.exec(block)?.[1])
@@ -169,7 +171,7 @@ test('each card position is a drop-down: None, then the seven cards in catalogue
         assert.equal(Number(/<max>(-?\d+)<\/max>/.exec(body)?.[1]), itemsText.length - 1, `${k} max is the last item`)
         assert.equal(prop(widgetBlock(`label_${k}`), 'text'), `${ordinals[n - 1]} card`, `label_${k} text`)
     }
-    assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((n) => entries[`layoutSlot${n}`].def), ['1', '2', '3', '0', '0', '0', '0'])
+    assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((n) => entries[`layoutSlot${n}`].def), ['0', '1', '2', '7', '7', '7', '7'])
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {
@@ -179,8 +181,7 @@ test('the card position rows come in order, after the explanation, and the card 
     assert.ok(at('cardsNote') < slots[0], 'the explanation comes before the drop-downs')
     assert.doesNotMatch(ui, /kcfg_layout(?!Slot)\w+/, 'no card check box left')
     assert.equal(prop(widgetBlock('cardsNote'), 'text'), 'The popup shows these cards from left to right, in this ' +
-        'order (top to bottom). Choose None to leave a position empty. A card chosen twice is shown once. ' +
-        'If every position is None, the popup shows the first three cards.')
+        'order (top to bottom). Choose None to leave a position empty; the cards close up. A card chosen twice is shown once.')
 })
 
 test('the note at the top of the page says when changes apply, in plain words', () => {
