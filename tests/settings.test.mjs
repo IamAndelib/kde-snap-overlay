@@ -93,3 +93,63 @@ test('the README settings table lists every key with its default', () => {
         assert.equal(row[1], e.def, `${k} README default`)
     }
 })
+
+// The pictures beside the card check boxes are drawn from the same zone
+// fractions as the popup's cards, so a changed catalogue shows up here.
+const Logic = new Function(logic.replace(/^\s*\.pragma library.*$/m, '') +
+    '\nreturn { LAYOUTS, zoneRectFrac }')()
+
+const unescapeXml = (s) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
+
+test('the settings page shows a picture of every card, matching its zones', () => {
+    const order = [...ui.matchAll(/name="cardPicture_(\w+)"/g)].map((m) => m[1])
+    assert.deepEqual(order, Logic.LAYOUTS.map((l) => l.id), 'one picture per card, in catalogue order')
+    const W = 48, H = 27, INSET = 1.5
+    for (const card of Logic.LAYOUTS) {
+        const block = new RegExp(`class="QLabel"\\s+name="cardPicture_${card.id}"[\\s\\S]*?</widget>`).exec(ui)
+        assert.ok(block, `picture for ${card.id}`)
+        assert.ok(/<property name="toolTip">\s*<string>[^<]+<\/string>/.test(block[0]), `${card.id} picture tooltip`)
+        const data = /data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/.exec(unescapeXml(block[0]))
+        assert.ok(data, `${card.id} picture data URI`)
+        const svg = Buffer.from(data[1], 'base64').toString('utf8')
+        assert.match(svg, /width="48"/)
+        assert.match(svg, /height="27"/)
+        const rects = [...svg.matchAll(/<rect\b([^>]*)\/>/g)].map((m) => {
+            const a = (n) => Number(new RegExp(`\\b${n}="(-?[\\d.]+)"`).exec(m[1])[1])
+            return { x: a('x'), y: a('y'), w: a('width'), h: a('height') }
+        })
+        assert.equal(rects.length, card.zones.length, `${card.id} rect count`)
+        card.zones.forEach((z, i) => {
+            const f = Logic.zoneRectFrac(z.id, 0.5, 0.5)
+            const want = { x: f.fx * W + INSET, y: f.fy * H + INSET, w: f.fw * W - 2 * INSET, h: f.fh * H - 2 * INSET }
+            for (const k of ['x', 'y', 'w', 'h']) {
+                assert.ok(Math.abs(rects[i][k] - want[k]) <= 0.2, `${card.id} zone ${z.id} ${k}: ${rects[i][k]} vs ${want[k]}`)
+            }
+        })
+    }
+})
+
+test('every setting has a tooltip on its label and its widget', () => {
+    const cardKeys = new Set(Logic.LAYOUTS.map((l) => 'layout' + l.id[0].toUpperCase() + l.id.slice(1)))
+    const tip = (block) => /<property name="toolTip">\s*<string>([^<]+)<\/string>/.exec(block)?.[1].trim()
+    let checked = 0
+    for (const k of Object.keys(entries)) {
+        if (cardKeys.has(k)) continue
+        const w = new RegExp(`name="kcfg_${k}"[\\s\\S]*?</widget>`).exec(ui)[0]
+        assert.ok(tip(w), `${k} widget tooltip`)
+        const label = new RegExp(`name="label_${k}"[\\s\\S]*?</widget>`).exec(ui)
+        // The log check box carries its own text, so it has no separate label.
+        if (entries[k].type !== 'Bool') {
+            assert.ok(label, `${k} label`)
+            assert.ok(tip(label[0]), `${k} label tooltip`)
+        }
+        checked++
+    }
+    assert.equal(checked, 9)
+})
+
+test('the description fits the KWin Scripts row', () => {
+    // A long description squeezes the row's About and Configure buttons into the overflow menu.
+    const d = JSON.parse(read('metadata.json')).KPlugin.Description
+    assert.ok(d.length > 0 && d.length <= 60, `${d.length} characters`)
+})
