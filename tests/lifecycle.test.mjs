@@ -77,7 +77,7 @@ const settingsSrc = extractSettings(qml)
 // Every top-level function and var of main.js, as the QML import `Logic`.
 const logicNames = [...logicSrc.matchAll(/^(?:function|var) (\w+)/gm)].map((m) => m[1])
 for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'refreshScreenArea', 'connectWindow',
-    'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearZoneState', 'onTick', 'resetDrag',
+    'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearSelection', 'clearZoneState', 'onTick', 'resetDrag',
     'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'zoneRect', 'tileEdge', 'desktopFor',
     'moveToScreen']) {
     assert.ok(fns[n], 'harness drift: main.qml no longer defines ' + n)
@@ -894,6 +894,32 @@ test('only a fully shown popup extends the band: one on its way out is not caugh
     env.Workspace.cursorPos = pt
     env.rt.onTick()
     assert.equal(env.rt.get('retracted'), true, 'the leaving popup does not come back under the cursor')
+})
+
+test('a reconfigure mid-drag keeps a fully shown popup up (a second row below the band)', () => {
+    for (const dropBeforeTick of [true, false]) {
+        const { env, w } = twoRowPopupUp()
+        env.config.activationMargin = 100   // any change: KWin reconfigures
+        env.rt.onSettingsChanged()
+        assert.equal(env.rt.get('highlightedZone'), '', 'the selection is dropped')
+        assert.equal(env.rt.get('highlightedLayout'), -1)
+        assert.equal(env.rt.get('overlayZone'), '')
+        assert.equal(env.timers.dwell.running, false)
+        assert.equal(env.rt.get('fullZone'), true, 'the popup stays fully shown')
+        if (dropBeforeTick) {
+            finish(w)
+            fireCommit(env)
+            assert.deepEqual(env.calls, [], 'no snap without a fresh hover')
+            continue
+        }
+        env.rt.onTick()
+        assert.equal(env.rt.get('retracted'), false, 'still up on the next tick')
+        assert.equal(env.rt.get('fullZone'), true, 'still fully shown on the next tick')
+        assert.equal(env.rt.get('highlightedLayout'), 5, 'the card under the cursor selects afresh')
+        finish(w)
+        fireCommit(env)
+        assert.deepEqual(env.calls, [{ slot: 'BottomLeft', window: w }])
+    }
 })
 
 // A 44 px top panel: the work area starts below the screen's top edge.
