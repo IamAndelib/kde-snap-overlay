@@ -260,6 +260,9 @@ PlasmaCore.Dialog {
     property var snapCardZones: []
     // The window KWin's own edge tiling snapped at the drop being finished.
     property var kwinSnapWindow: null
+    // The dragged window's tile when the drag started (KWin untiles it only
+    // on the first step): a drop back into it is a cancel, not a snap.
+    property var dragStartTile: null
     // Each window's quick zone ("" when not quick-tiled), by internalId: a
     // tile change outside a drag is a snap only when it changes the zone.
     property var lastQuickZones: ({})
@@ -528,6 +531,7 @@ PlasmaCore.Dialog {
         cancelSnap()
         endAssist("drag")
         kwinSnapWindow = null
+        dragStartTile = window.tile
         dragWindow = window
         dropHandled = false
         dragStartPos = Qt.point(window.x, window.y)
@@ -766,12 +770,16 @@ PlasmaCore.Dialog {
             commitTimer.restart()
         }
         // KWin's own edge tiling snapped the window: Snap Assist. A cancel
-        // restoring the window's tile also requests a quick tile, but puts
-        // the window back where the drag started (Window::
-        // finishInteractiveMoveResize): not a snap.
+        // restoring the window's tile also requests a quick tile, the one
+        // the drag started in (Window::finishInteractiveMoveResize); its
+        // position cannot tell, as it follows the client's ack of the size
+        // change. The tile is requested synchronously: a drop into the tile
+        // the drag started from is no snap (nor is a re-snap there).
         var kwinSnapped = kwinSnapWindow
+        var startTile = dragStartTile
         kwinSnapWindow = null
-        if (kwinSnapped === window && !unmoved && quickZoneOf(window) !== "") {
+        dragStartTile = null
+        if (kwinSnapped === window && window.tile !== startTile && quickZoneOf(window) !== "") {
             onSnap(window, "kwin", [])
         }
     }
