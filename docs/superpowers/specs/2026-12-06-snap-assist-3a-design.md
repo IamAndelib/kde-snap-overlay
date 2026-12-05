@@ -72,4 +72,4 @@ All three snap kinds end in `Tile::manage` → `Window::requestTile` → `reques
 
 ## Left to the builder
 
-Window types and flags for the highlight and panel windows (no input on the highlights; the panel must not take a popup grab), the exact settle condition before opening, card sizes and spacing within the stated rules, the drag proxy, how the sandbox sends Meta+arrow, and the debug log lines.
+Window types and flags for the highlight and panel windows (the highlights take the mouse, as the design says, and never take focus; the panel must not take a popup grab), the exact settle condition before opening, card sizes and spacing within the stated rules, the drag proxy, how the sandbox sends Meta+arrow, and the debug log lines.
