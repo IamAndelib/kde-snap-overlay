@@ -592,6 +592,13 @@ PlasmaCore.Dialog {
         if (assistActive && (!output || output === assistScreen)) {
             endAssist("desktop")
         }
+        // A snap waiting there gives way too: just before announcing the
+        // switch, KWin moves each window shown there into its tile of the
+        // new desktop (none, for a window on all desktops tiled on another),
+        // which looks like a keyboard snap.
+        if (snapWindow && (!output || output === snapWindow.output)) {
+            cancelSnap()
+        }
     }
 
     // KZones' isHovering pattern: cursor inside an item's global rect.
