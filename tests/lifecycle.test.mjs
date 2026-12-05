@@ -47,11 +47,14 @@ function extractSettings(src) {
         if (!m || !SETTINGS.includes(m[1])) continue
         let expr = m[2]
         while (i + 1 < lines.length && /^ {5,}\S/.test(lines[i + 1])) expr += ' ' + lines[++i].trim()
-        found[m[1]] = expr.replace(/KWin\.readConfig/g, 'readConfig')
+        found[m[1]] = expr
     }
+    // Each setting is a value cached per configRevision, like a QML binding
+    // that depends on it through readSetting: re-evaluated only when
+    // configRevision changed since its last read.
     return SETTINGS.map((n) => {
         assert.ok(found[n], 'harness drift: main.qml no longer declares ' + n)
-        return `var ${n} = ${found[n]};`
+        return `defineSetting(${JSON.stringify(n)}, function () { return ${found[n]}; });`
     }).join('\n')
 }
 const settingsSrc = extractSettings(qml)
@@ -118,10 +121,18 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     for (const z of ['Left', 'Right', 'Top', 'Bottom', 'TopLeft', 'TopRight', 'BottomLeft', 'BottomRight']) {
         Workspace['slotWindowQuickTile' + z] = () => calls.push({ slot: z, window: Workspace._active })
     }
-    const env = new Function('Workspace', 'KWin', 'Qt', 'console', 'timers', 'readConfig', `
+    const env = new Function('Workspace', 'KWin', 'Qt', 'console', 'timers', `
         ${logicSrc}
         var Logic = { ${logicNames.map((n) => `${n}: ${n}`).join(', ')} };
         var compensateLeft = 0, compensateTop = 0, cardInsetTop = 0, frameWidth = 0;  // no dialog frame here
+        var configRevision = 0, S = {};
+        function defineSetting(name, evaluate) {
+            var seen = -1, value;
+            Object.defineProperty(S, name, { get: function () {
+                if (seen !== configRevision) { value = evaluate(); seen = configRevision }
+                return value } });
+        }
+        with (S) {
         ${settingsSrc}
         var debugLog = true;
         var screenArea = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -142,14 +153,15 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         ${Object.values(fns).join('\n')}
         return { get: function (k) { return eval(k) }, set: function (k, v) { eval(k + ' = v') },
                  startup: startup, onTick: onTick, onCommit: onCommit,
-                 desktopFor: desktopFor };
+                 desktopFor: desktopFor, onSettingsChanged: onSettingsChanged };
+        }
     `)
     const timers = { poll: timer(), commit: timer(), dwell: timer(), hide: timer() }
     const readConfig = (k, d) => (k in config ? config[k] : d)
-    const rt = env.call({}, Workspace, { MaximizeArea: 2 },
+    const rt = env.call({}, Workspace, { MaximizeArea: 2, readConfig },
         { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
-        { info: (...a) => logs.push(a.join(' ')) }, timers, readConfig)
-    return { rt, Workspace, calls, logs, timers }
+        { info: (...a) => logs.push(a.join(' ')) }, timers)
+    return { rt, Workspace, calls, logs, timers, config }
 }
 
 let windowIds = 0
@@ -582,4 +594,19 @@ test('config: defaults, fallback for non-numbers, clamping to each range', () =>
     assert.equal(hi.get('highlightDelay'), 0)
     // topGap keeps the card row inside the band: at most activationDistance - (pad + cardH).
     assert.equal(runtime({ config: { activationDistance: 100, topGap: 90 } }).rt.get('topGap'), 16)
+})
+
+test('settings re-evaluate after onSettingsChanged', () => {
+    const { rt, config } = runtime()
+    assert.equal(rt.get('activationMargin'), 60)
+    config.activationMargin = 100
+    assert.equal(rt.get('activationMargin'), 60, 'cached until KWin reconfigures')
+    rt.onSettingsChanged()
+    assert.equal(rt.get('activationMargin'), 100)
+})
+
+test('main.qml connects Options.configChanged to onSettingsChanged', () => {
+    const blocks = [...qml.matchAll(/Connections \{([^}]*)\}/g)].map((m) => m[1])
+    assert.ok(blocks.some((b) => /target:\s*Options\b/.test(b) && /onConfigChanged[\s\S]*onSettingsChanged\(\)/.test(b)),
+        'no Connections { target: Options } calling onSettingsChanged()')
 })

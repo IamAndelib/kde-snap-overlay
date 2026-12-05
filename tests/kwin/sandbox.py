@@ -312,6 +312,18 @@ class Sandbox:
             raise SandboxError("qdbus %s: %s" % (" ".join(args), r.stderr.strip()))
         return r.stdout.strip()
 
+    def set_script_config(self, **values):
+        """Write keys into the sandbox kwinrc [Script-<id>], as the KWin
+        Scripts dialog does; KWin reads them on the next reconfigure()."""
+        for key, value in values.items():
+            subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Script-" + PKG_ID,
+                            "--key", key, str(value)], env=self._env(), check=True, timeout=10)
+
+    def reconfigure(self):
+        """KWin re-reads kwinrc and emits Options::configChanged, as after
+        the settings dialog or a plain `qdbus ... reconfigure`."""
+        self.qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure")
+
     def _dbus_ok(self):
         return "/Scripting" in self.qdbus("org.kde.KWin", check=False)
 

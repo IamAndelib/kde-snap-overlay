@@ -81,6 +81,13 @@ Verified in `Plasma/6.7` and `Plasma/6.8` and in the real-KWin test bed (`tests/
 
 `PlasmaCore.Dialog` sizes itself from its mainItem only while shown (`DialogPrivate::syncToMainItemSize` returns early for a hidden dialog). Before its first show its `height` is 0, so any position computed from it changes when it maps; the script places that first map without the slide (`placeInstantly`).
 
+## Script settings and reconfigure
+
+Verified in `Plasma/6.8`.
+- The KWin Scripts settings dialog (`kcm_kwin4_genericscripted`, `GenericScriptedConfig::createUi`) stores into kwinrc `[Script-<pluginId>]` (`ScriptingConfig::configGroup`), the same group `KWin.readConfig` reads (`Script::config`).
+- `ScriptingConfig::reload()` is an empty "TODO: what to call", so the dialog never tells KWin. A running declarative script is not reloaded either: `Scripting::start` goes through `loadDeclarativeScript`, which returns early if the script is already loaded.
+- What does reach the script is a reconfigure: `Workspace::slotReconfigure` reparses kwinrc and `Options::updateSettings` emits `configChanged`. `Options` is a QML singleton of `org.kde.kwin` (`QML_ELEMENT` + `QML_SINGLETON` in `options.h`), so `Connections { target: Options }` receives it. The test bed triggers the same with `org.kde.KWin /KWin reconfigure`.
+
 ## Other scripting facts
 - `Workspace.cursorPos` notifies (`cursorPosChanged`), but the script polls every 16 ms by design.
 - These signals exist in 6.4 and master: `windowAdded`, `windowRemoved`, `currentDesktopChanged` and `screensChanged` on Workspace; `frameGeometryChanged`, `requestedTileChanged`, `tileChanged`, `maximizedAboutToChange`, `quickTileModeChanged` and `interactiveMoveResize{Started,Stepped,Finished}` on Window.
