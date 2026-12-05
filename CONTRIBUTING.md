@@ -18,14 +18,16 @@ distrobox enter dev -- ./dev/setup-container.sh
 | What | Command | When |
 | --- | --- | --- |
 | Unit and lifecycle tests | `node --test tests/*.test.mjs` | Always |
+| Settings page matches the script (`main.xml`, `config.ui`, `main.qml`) | in `node --test tests/*.test.mjs` (`tests/settings.test.mjs`) | Always |
+| Settings form loads | `QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py` (container only: needs PySide6) | Settings page changes |
 | Type check of `main.js` | `node tests/typecheck.mjs` (TypeScript 6.0.3, strict, on the JSDoc types) | Always |
 | Multi-monitor scenarios in a real KWin | `python3 -I tests/kwin/scenarios.py` (about 3 min; `--list`, `-k NAME`) | Anything touching screens, the reveal, the drop or KWin's tiles |
 | QML lint | `/opt/kso-tools/bin/pyside6-qmllint contents/ui/main.qml` | QML changes |
 | Shell | `bash -n` and `shellcheck` on `install.sh package.sh dev/*.sh` | Script changes |
-| Test bed | `/opt/kso-tools/bin/pyflakes tests/kwin/*.py` | Test bed changes |
+| Test bed | `/opt/kso-tools/bin/pyflakes tests/kwin/*.py tests/config_ui_load.py` | Test bed changes |
 | Workflows | `/opt/kso-tools/bin/actionlint .github/workflows/*.yml` | Workflow changes |
 
-CI runs all of these except the KWin scenarios and qmllint.
+CI runs all of these except the KWin scenarios, qmllint and the form-load test (it needs PySide6, which only the container has).
 
 - **The unit harness** (`tests/lifecycle.test.mjs`) takes the real functions (declared at 4-space indent) and the config settings out of `main.qml` and runs them against a fake KWin. It fails with "harness drift" when something it relies on disappears. New popup-level state must also be declared in its scope.
 - **The type check** runs `tsc` over a copy of `contents/code/main.js` with the QML-only `.pragma library` line commented out; KWin still runs the plain JavaScript, so the types live in JSDoc comments. Give new functions in `main.js` `@param`/`@returns` types. `main.qml`'s own functions stay with qmllint.
