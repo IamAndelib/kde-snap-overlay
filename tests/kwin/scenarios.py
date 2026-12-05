@@ -1616,6 +1616,49 @@ def s_assist_per_output_desktops_pick(sb_factory):
         check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
 
 
+def s_assist_other_monitor_retile_keeps(sb_factory):
+    """Per-output desktops: W, on all desktops, is quick-tiled on
+    Virtual-1's desktop 2. While an assist is open on Virtual-0, Virtual-1
+    switches to desktop 2 and KWin puts W back in its tile there. That is
+    no snap, so the assist on Virtual-0 stays open, nothing is placed and A
+    stays active."""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config=ASSIST_ON) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        sb.open_window("W", g1[0] + 300, 250, 700, 450)
+        sb.probe("win('W').onAllDesktops = true; return 1")
+        sb.probe("workspace.activeWindow = win('W'); workspace.slotWindowQuickTileLeft(); return 1")
+        sb.settle(0.5)
+        check(near(rect(sb.window("W")["geo"]), zone_rect(g1, "left")), "setup: W not tiled left on Virtual-1 (%s)"
+              % sb.window("W")["geo"])
+        # Virtual-1 to desktop 1 with the pointer on Virtual-0: KWin untiles W there, moves no focus.
+        sb.hover(960, 900)
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[0], workspace.screens[1]); return 1")
+        sb.settle(0.5)
+        check(sb.window("W")["tile"] is None, "setup: KWin did not untile W on Virtual-1's desktop 1")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g0, "left")), "setup: Meta+Left did not tile A left")
+        check(assist_on(sb, ["right"]) is not None, "setup: assist windows %s on Virtual-0, expected right"
+              % sorted(assist_windows(sb)))
+        opened = len(assist_opens(sb))
+        before = rect(sb.window("B")["geo"])
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        w = wait_for(lambda: (lambda x: x if x["tile"] is not None else None)(sb.window("W")))
+        check(w is not None and near(rect(w["geo"]), zone_rect(g1, "left")),
+              "setup: KWin did not put W back in its tile on desktop 2 (%s)" % sb.window("W"))
+        check(active_caption(sb) == "A", "setup: Virtual-1's switch moved the focus to %s" % active_caption(sb))
+        time.sleep(0.8)
+        ends = [line for line in sb.log_text().splitlines() if "[kde-snap-overlay] assist end" in line]
+        check(set(assist_windows(sb)) == {"right"}, "the assist on Virtual-0 ended when Virtual-1 re-tiled W: %s"
+              % ends)
+        check(len(assist_opens(sb)) == opened, "an assist opened for the re-tile: %s" % assist_opens(sb)[opened:])
+        check(rect(sb.window("B")["geo"]) == before, "B moved")
+
+
 def _tiled_top_right(sb):
     """One monitor; P quick-tiled top-right while the setting is still
     off, then Snap Assist turned on; B and C behind the lower right
@@ -1833,6 +1876,7 @@ SCENARIOS = [
     s_assist_other_monitor_windows_not_offered,
     s_assist_per_output_desktops,
     s_assist_per_output_desktops_pick,
+    s_assist_other_monitor_retile_keeps,
     s_assist_ffm_cross_to_cards,
     s_assist_ffm_other_window_ends,
     s_assist_click_other_window_works,

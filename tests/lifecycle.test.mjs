@@ -1595,6 +1595,30 @@ test('a desktop switch cancels a snap waiting on that monitor', () => {
     assert.equal(env.timers.assist.running, false)
 })
 
+// The same re-tile on another monitor while an assist is open: no snap, so
+// that assist stays (tests/kwin: s_assist_other_monitor_retile_keeps). A
+// real new snap ends it once it has survived the settle wait.
+test('a snap ends an open assist only after the settle wait', () => {
+    const [A, B] = twoScreens()
+    const { env, a } = openOnRight({ screens: [A, B] })
+    const w = addWindow(env, { output: B, x: 2300 })
+    env.placeInTile(w, env.tilesOf(B).left)
+    assert.equal(env.timers.assist.running, true, 'setup: it counts as a snap')
+    assert.equal(st(env, 'assistActive'), true, 'not ended before the settle wait')
+    env.Workspace.currentDesktopChanged.emit(D1, D2, B)
+    assert.equal(st(env, 'assistActive'), true, 'KWin re-tiling on another monitor\'s switch')
+    assert.equal(st(env, 'assistSnapped'), a)
+    assert.equal(assistEnds(env).length, 0)
+    // A real snap on the other monitor: the open assist gives way to it.
+    addWindow(env, { output: B, x: 2400 })
+    env.placeInTile(w, env.tilesOf(B).right)
+    assert.equal(st(env, 'assistActive'), true)
+    settle(env)
+    assert.ok(assistEnds(env)[0].includes('snap'))
+    assert.equal(st(env, 'assistSnapped'), w)
+    assert.equal(st(env, 'assistScreen'), B)
+})
+
 test('no assist when the popup snap did not happen', () => {
     const env = assistSetup()
     const other = addWindow(env)

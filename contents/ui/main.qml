@@ -970,14 +970,15 @@ PlasmaCore.Dialog {
     }
 
     // A snap into a quick tile ("card": dropped on the popup, with the
-    // card's zone ids; "kwin": KWin's edge tiling or the keyboard). An open
-    // assist gives way; the new one opens once KWin has applied the tile
-    // (assistTimer), for the latest snap only.
+    // card's zone ids; "kwin": KWin's edge tiling or the keyboard). The
+    // new assist opens once KWin has applied the tile (assistTimer), for
+    // the latest snap only; an open assist gives way then (openAssist), so
+    // a snap cancelled meanwhile (KWin re-tiling on a desktop switch, see
+    // onDesktopChanged) leaves it alone.
     function onSnap(window, source, cardZones) {
         if (!snapAssist || !window) {
             return
         }
-        endAssist("snap")
         snapWindow = window
         snapSource = source
         snapCardZones = cardZones || []
