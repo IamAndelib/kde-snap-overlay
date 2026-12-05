@@ -40,6 +40,9 @@ def zone_frac(zone, h=0.5, v=0.5):
 
 
 SHOTS = None
+# All seven cards in catalogue order: slots 4-7 get the four optional cards
+# (slots 1-3 keep their defaults: columns, rows, quadrants).
+ALL_CARDS = {"layoutSlot%d" % n: str(n) for n in range(4, 8)}
 
 
 class Fail(AssertionError):
@@ -450,7 +453,7 @@ def s_half_quarters_card(sb_factory):
     its topRight lands in that monitor's top-right quick tile, on its left in
     the left half; on one and on two monitors."""
     for outputs in (1, 2):
-        with sb_factory(outputs=outputs, script_config={"layoutLeftHalfRightQuarters": "true"}) as sb:
+        with sb_factory(outputs=outputs, script_config={"layoutSlot4": "4"}) as sb:
             scr = "Virtual-%d" % (outputs - 1)
             g = screen_of(sb, scr)
             for zone in ("topRight", "left"):
@@ -467,8 +470,7 @@ def s_half_quarters_card(sb_factory):
 def s_seven_cards_band(sb_factory):
     """All seven cards on 1920 px: a ~1006 px wide popup whose trigger band
     still hugs it: 30 px beside it reveals, 100 px beside it does not."""
-    cfg = {k: "true" for k in ("layoutLeftHalfRightQuarters", "layoutRightHalfLeftQuarters",
-                               "layoutTopHalfBottomQuarters", "layoutBottomHalfTopQuarters")}
+    cfg = ALL_CARDS
     with sb_factory(outputs=1, script_config=cfg) as sb:
         g = screen_of(sb, "Virtual-0")
         mid = g[0] + g[2] / 2
@@ -495,8 +497,7 @@ def s_rows_on_narrow_screen(sb_factory):
     6 px leave margin and below the 150 px trigger band, it stays fully
     shown; and a card on the second row, below the band, is still
     reachable: the popup stays up and the drop tiles bottom-left."""
-    cfg = {k: "true" for k in ("layoutLeftHalfRightQuarters", "layoutRightHalfLeftQuarters",
-                               "layoutTopHalfBottomQuarters", "layoutBottomHalfTopQuarters")}
+    cfg = ALL_CARDS
     with sb_factory(outputs=1, script_config=cfg) as sb:
         sb.layout(**{"Virtual-0": {"scale": 2}})
         g = screen_of(sb, "Virtual-0")
@@ -565,6 +566,26 @@ def s_settings_apply_on_reconfigure(sb_factory):
                 check(not peeking, "after activationMargin=0 and a reconfigure the popup peeks 30 px "
                       "beside it, expected hidden (settings read only once)")
             sb.settle(0.5)
+
+
+def s_card_order(sb_factory):
+    """The card order follows the slot settings: with slot 1 set to
+    quadrants and slot 2 to columns (the rest None) and a reconfigure, the
+    popup shows two cards, and dropping on the LEFT card's top-left zone
+    snaps to the top-left quarter, so quadrants comes first."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.set_script_config(layoutSlot1=3, layoutSlot2=1, layoutSlot3=0)
+        sb.reconfigure()   # returns once KWin has emitted configChanged
+        sb.open_window("W", g[0] + 300, 400, 800, 500)
+        p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, g[1] + 40), "topLeft", "card-order",
+                                 layout_index=0, cards=2)
+        check(p is not None and abs(p["geo"]["w"] - (2 * CARD_W + GAP + 2 * PAD + 8)) <= 4,
+              "the popup does not show two cards after the reconfigure: %s" % (p and p["geo"]))
+        check(near(rect(w["geo"]), zone_rect(g, "topLeft")),
+              "drop on the left card's top-left: window at %s, expected the top-left quarter %s "
+              "(the left card is not quadrants)" % (w["geo"], zone_rect(g, "topLeft")))
 
 
 def s_no_shadow_line(sb_factory):
@@ -885,6 +906,7 @@ SCENARIOS = [
     s_seven_cards_band,
     s_rows_on_narrow_screen,
     s_settings_apply_on_reconfigure,
+    s_card_order,
     s_no_shadow_line,
     s_first_drag_no_flash,
     s_escape_never_snaps,
