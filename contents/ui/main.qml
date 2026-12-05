@@ -52,10 +52,12 @@ PlasmaCore.Dialog {
     // A selection names a card by its index among the shown cards, which a
     // reconfigure can change (cards turned on or off): drop it. (The drag
     // screen changing, which can re-wrap the cards, clears it in
-    // retarget().) The next poll tick selects afresh.
+    // retarget().) The next poll tick selects afresh. Only the selection:
+    // the reveal stage stays, or a fully shown popup held up by its second
+    // row below the band would slide to the peek and then retract.
     function onSettingsChanged() {
         configRevision++
-        clearZoneState()
+        clearSelection()
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
     // topGap is the popup's resting offset below the top edge. Clamped so
@@ -519,12 +521,18 @@ PlasmaCore.Dialog {
     }
 
     // Drop every zone selection: card highlight, dwell and overlay.
-    function clearZoneState() {
+    function clearSelection() {
         highlightedZone = ""
         highlightedLayout = -1
         dwellCandidate = ""
         dwellTimer.stop()
         overlayZone = ""
+    }
+
+    // The selection and the full reveal: for a new target (retarget), a
+    // popup leaving the band and the end of the drag.
+    function clearZoneState() {
+        clearSelection()
         fullZone = false
     }
 
