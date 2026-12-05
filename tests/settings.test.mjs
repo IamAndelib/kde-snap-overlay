@@ -66,7 +66,7 @@ test('every key main.qml reads is in main.xml', () => {
     assert.deepEqual(Object.keys(entries).sort(), Object.keys(qmlDefaults()).sort())
 })
 
-test('Int entries have ranges that contain their default and match the widget', () => {
+test('Int entries have ranges that contain their default and match the widget\'s range and value', () => {
     for (const [k, e] of Object.entries(entries)) {
         if (e.type !== 'Int') continue
         const body = new RegExp(`name="${k}"[\\s\\S]*?</entry>`).exec(xml)[0]
@@ -77,6 +77,7 @@ test('Int entries have ranges that contain their default and match the widget', 
         const w = new RegExp(`name="kcfg_${k}"[\\s\\S]*?</widget>`).exec(ui)[0]
         assert.equal(Number(/<number>(-?\d+)<\/number>/.exec(w.match(/<property name="minimum">[\s\S]*?<\/property>/)?.[0] ?? '')?.[1]), min, `${k} widget minimum`)
         assert.equal(Number(/<number>(-?\d+)<\/number>/.exec(w.match(/<property name="maximum">[\s\S]*?<\/property>/)?.[0] ?? '')?.[1]), max, `${k} widget maximum`)
+        assert.equal(Number(/<number>(-?\d+)<\/number>/.exec(w.match(/<property name="value">[\s\S]*?<\/property>/)?.[0] ?? '')?.[1]), Number(e.def), `${k} widget value`)
     }
 })
 
