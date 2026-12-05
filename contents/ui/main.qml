@@ -92,6 +92,9 @@ PlasmaCore.Dialog {
     // switch/map, skipped snaps), off by default. Read with:
     //   journalctl --user -b | grep kde-snap-overlay
     readonly property bool debugLog: readSetting("debugLog", false)
+    // Snap Assist: after a snap, offer the other windows on this screen
+    // for the remaining empty zones. Opt in, off by default.
+    readonly property bool snapAssist: readSetting("snapAssist", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
     readonly property int cardW: 130

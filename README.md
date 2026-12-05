@@ -101,6 +101,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `activationMargin`   | 60      | 0–500 | How far (px) the trigger band reaches beyond the popup on each side, so the popup only wakes near itself and drags toward the top corners are left to KWin's corner tiling (a margin large enough to reach the screen edges gives that up). `0` limits the band to the popup itself |
 | `highlightDelay`     | 150     | 0–500 | Rest (ms) the cursor must hold on one layout before the fullscreen zone overlay engages. The popup cards highlight instantly either way; `0` engages the overlay instantly (FancyZones' own behavior) |
 | `overlayFadeIn`      | 200     | 0–1000 | Fade-in duration (ms) of the zone overlay — FancyZones' 200ms linear alpha ramp, the overlay's only animation |
+| `snapAssist`         | false   | — | After a snap, light the other empty zones and offer your other windows on this screen for the next one (click a card, or drag it onto a lit zone) |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 
 ### Layout cards
