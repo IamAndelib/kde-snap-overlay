@@ -36,15 +36,20 @@ const fns = extract(qml)
 
 // The popup's metrics and config settings, taken verbatim from main.qml's
 // `readonly property` declarations (continuation lines included), in an
-// order that satisfies their dependencies.
+// order that satisfies their dependencies. BINDINGS also depend on state
+// that changes without a reconfigure (the drag screen), so they are
+// re-evaluated on every read, which for these pure expressions is what a
+// QML binding yields.
 const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
-    'activationMargin', 'highlightDelay', 'overlayFadeIn', 'highlightOpacity', 'peekHeight', 'shadowClearance']
+    'activationMargin', 'highlightDelay', 'overlayFadeIn', 'highlightOpacity', 'peekHeight', 'shadowClearance',
+    'layouts']
+const BINDINGS = ['grid']
 function extractSettings(src) {
     const found = {}
     const lines = src.split('\n')
     for (let i = 0; i < lines.length; i++) {
         const m = /^    readonly property \w+ (\w+): (.*)$/.exec(lines[i])
-        if (!m || !SETTINGS.includes(m[1])) continue
+        if (!m || !SETTINGS.concat(BINDINGS).includes(m[1])) continue
         let expr = m[2]
         while (i + 1 < lines.length && /^ {5,}\S/.test(lines[i + 1])) expr += ' ' + lines[++i].trim()
         found[m[1]] = expr
@@ -58,9 +63,10 @@ function extractSettings(src) {
     // Each setting is a value cached per configRevision, like a QML binding
     // that depends on it through readSetting: re-evaluated only when
     // configRevision changed since its last read.
-    return SETTINGS.map((n) => {
+    return SETTINGS.concat(BINDINGS).map((n) => {
         assert.ok(found[n], 'harness drift: main.qml no longer declares ' + n)
-        return `defineSetting(${JSON.stringify(n)}, function () { return ${found[n]}; });`
+        const define = BINDINGS.includes(n) ? 'defineBinding' : 'defineSetting'
+        return `${define}(${JSON.stringify(n)}, function () { return ${found[n]}; });`
     }).join('\n')
 }
 const settingsSrc = extractSettings(qml)
@@ -138,6 +144,9 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                 if (seen !== configRevision) { value = evaluate(); seen = configRevision }
                 return value } });
         }
+        function defineBinding(name, evaluate) {
+            Object.defineProperty(S, name, { get: evaluate });
+        }
         with (S) {
         ${settingsSrc}
         var debugLog = true;
@@ -146,16 +155,19 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         // The popup dialog's own width: 0 until libplasma first maps it.
         var width = 0;
         var dragging = false, fullZone = false, retracted = true, visible = false;
-        var highlightedZone = "", overlayZone = "", dwellCandidate = "", pendingZone = "", pendingWindow = null;
+        var highlightedZone = "", highlightedLayout = -1, overlayZone = "", dwellCandidate = "", pendingZone = "", pendingWindow = null;
         var pendingScreen = null;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
-        // Selector.qml's implicitWidth: the card row, its padding and extraLeft.
-        var zoneSelector = { width: 3 * cardW + 2 * gap + 2 * pad,
-            implicitWidth: 3 * cardW + 2 * gap + 2 * pad + compensateLeft,
-            height: popupH, mapToGlobal: function () {
-            return { x: screenArea.x + Math.floor((screenArea.width - this.width) / 2), y: screenArea.y + topGap } } };
+        // Selector.qml's size: the card grid (grid.cols x grid.rows cards,
+        // placed with Logic.cardOrigin), its padding, and extraLeft.
+        var zoneSelector = {
+            get width() { return grid.cols * cardW + (grid.cols - 1) * gap + 2 * pad },
+            get implicitWidth() { return this.width + compensateLeft },
+            get height() { return grid.rows * cardH + (grid.rows - 1) * gap + 2 * pad },
+            mapToGlobal: function () {
+                return { x: screenArea.x + Math.floor((screenArea.width - this.width) / 2), y: screenArea.y + topGap } } };
         ${Object.values(fns).join('\n')}
         return { get: function (k) { return eval(k) }, set: function (k, v) { eval(k + ' = v') },
                  startup: startup, onTick: onTick, onCommit: onCommit,
@@ -185,14 +197,20 @@ function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desk
 // Two side-by-side 1920x1080 screens, A on the left.
 const twoScreens = () => [mkOutput('A', 0, 0, 1920, 1080), mkOutput('B', 1920, 0, 1920, 1080)]
 
-// Cursor over the topRight zone of the third (quadrants) card, on the
-// popup as main.qml lays it out on the current screen.
-function overTopRight(rt) {
-    const [pad, cardW, gap] = [rt.get('pad'), rt.get('cardW'), rt.get('gap')]
-    const sa = rt.get('screenArea')
-    const gx = sa.x + Math.floor((sa.width - rt.get('zoneSelector').width) / 2)
-    return { x: gx + pad + 2 * (cardW + gap) + 100, y: sa.y + rt.get('topGap') + pad + 10 }
+// Cursor over the centre of zone `zoneId` on card `layoutIndex` (of the
+// cards main.qml shows), on the popup as it is laid out on the current
+// screen: the Selector places each card with Logic.cardOrigin.
+function overZone(rt, layoutIndex, zoneId) {
+    const [pad, cardW, cardH, gap] = [rt.get('pad'), rt.get('cardW'), rt.get('cardH'), rt.get('gap')]
+    const [Logic, layouts, grid] = [rt.get('Logic'), rt.get('layouts'), rt.get('grid')]
+    assert.ok(layouts[layoutIndex].zones.some((z) => z.id === zoneId), `card ${layoutIndex} has no ${zoneId}`)
+    const g = rt.get('zoneSelector').mapToGlobal()
+    const o = Logic.cardOrigin(layoutIndex, layouts.length, grid.cols, cardW, cardH, gap)
+    const f = Logic.zoneRectFrac(zoneId, rt.get('hSplit'), rt.get('vSplit'))
+    return { x: g.x + pad + o.x + (f.fx + f.fw / 2) * cardW, y: g.y + pad + o.y + (f.fy + f.fh / 2) * cardH }
 }
+// The topRight zone of the third (quadrants) card, with the default cards.
+const overTopRight = (rt) => overZone(rt, 2, 'topRight')
 
 // Start dragging `w` and hover the topRight zone. By default the drag
 // starts on screen A and moves the window to (700, 400); with `at`, it
@@ -631,4 +649,122 @@ test('every config-reading setting goes through readSetting and re-evaluates on 
     assert.equal(rt.get('peekHeight'), before)
     rt.onSettingsChanged()
     assert.equal(rt.get('peekHeight'), 30)
+})
+
+// ---- Layout cards: which cards show, and selection per card ----
+
+// Start dragging `w` (moved away from its start, so a drop is no cancel) and
+// hover zone `zoneId` on card `layoutIndex`.
+function hoverCard(env, w, layoutIndex, zoneId) {
+    const { rt, Workspace } = env
+    Workspace._active = w
+    w.move = true
+    w.interactiveMoveResizeStarted.emit()
+    w.x = 700
+    Workspace.cursorPos = overZone(rt, layoutIndex, zoneId)
+    rt.onTick()
+}
+const ALL_CARDS = { layoutLeftHalfRightQuarters: true, layoutRightHalfLeftQuarters: true,
+    layoutTopHalfBottomQuarters: true, layoutBottomHalfTopQuarters: true }
+
+test('defaults: the three cards, one row', () => {
+    const { rt } = runtime()
+    assert.deepEqual(rt.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'])
+    assert.deepEqual(rt.get('grid'), { cols: 3, rows: 1 })
+    assert.equal(rt.get('zoneSelector').width, 438, 'the popup as it always was')
+})
+
+test('the chosen cards show, in catalogue order; none chosen shows the first three', () => {
+    const { rt } = runtime({ config: { layoutRows: false, layoutBottomHalfTopQuarters: 'true' } })
+    assert.deepEqual(rt.get('layouts').map((l) => l.id), ['columns', 'quadrants', 'bottomHalfTopQuarters'])
+    const none = runtime({ config: { layoutColumns: false, layoutRows: false, layoutQuadrants: false } }).rt
+    assert.deepEqual(none.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'])
+})
+
+test('drop on a half + quarters card snaps with the zone\'s slot', () => {
+    for (const [zone, slot] of [['left', 'Left'], ['topRight', 'TopRight'], ['bottomRight', 'BottomRight']]) {
+        const env = setup({ config: { layoutLeftHalfRightQuarters: true } })
+        assert.equal(env.rt.get('layouts')[3].id, 'leftHalfRightQuarters')
+        const w = addWindow(env)
+        hoverCard(env, w, 3, zone)
+        assert.equal(env.rt.get('highlightedLayout'), 3, zone)
+        assert.equal(env.rt.get('highlightedZone'), zone)
+        finish(w)
+        fireCommit(env)
+        assert.deepEqual(env.calls, [{ slot, window: w }], zone)
+    }
+})
+
+test('only the hovered card is highlighted', () => {
+    const env = setup({ config: { layoutLeftHalfRightQuarters: true } })
+    const w = addWindow(env)
+    hoverCard(env, w, 3, 'topRight')
+    assert.equal(env.rt.get('highlightedLayout'), 3)
+    assert.equal(env.rt.get('highlightedZone'), 'topRight')
+    // The same zone on the quadrants card: that card lights, not this one.
+    env.Workspace.cursorPos = overZone(env.rt, 2, 'topRight')
+    env.rt.onTick()
+    assert.equal(env.rt.get('highlightedLayout'), 2)
+    assert.equal(env.rt.get('highlightedZone'), 'topRight')
+    // Off the cards (the padding): nothing is lit.
+    const g = env.rt.get('zoneSelector').mapToGlobal()
+    env.Workspace.cursorPos = { x: g.x + 2, y: g.y + 40 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('highlightedLayout'), -1)
+    assert.equal(env.rt.get('highlightedZone'), '')
+})
+
+test('leave hysteresis holds the zone of the highlighted card', () => {
+    const env = setup({ config: { layoutLeftHalfRightQuarters: true } })
+    const w = addWindow(env)
+    hoverCard(env, w, 3, 'left')
+    // 3 px past the left zone's right edge, into the card's topRight: held.
+    const r = env.rt.get('Logic').zoneRectInPopup(env.rt.get('layouts'), 3, 'left', env.rt.get('grid').cols,
+        env.rt.get('zoneSelector').mapToGlobal().x, env.rt.get('zoneSelector').mapToGlobal().y,
+        130, 70, 10, 14, 0.5, 0.5)
+    env.Workspace.cursorPos = { x: r.x + r.width + 3, y: r.y + 10 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('highlightedLayout'), 3)
+    assert.equal(env.rt.get('highlightedZone'), 'left')
+    // 10 px past it: the topRight zone commits.
+    env.Workspace.cursorPos = { x: r.x + r.width + 10, y: r.y + 10 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('highlightedLayout'), 3)
+    assert.equal(env.rt.get('highlightedZone'), 'topRight')
+})
+
+test('a reconfigure that changes the cards clears the selection', () => {
+    const env = setup()
+    const w = addWindow(env)
+    dragOntoCard(env, w)
+    assert.equal(env.rt.get('highlightedLayout'), 2)
+    env.config.layoutQuadrants = false
+    env.rt.onSettingsChanged()
+    assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['columns', 'rows'])
+    assert.equal(env.rt.get('highlightedZone'), '')
+    assert.equal(env.rt.get('highlightedLayout'), -1)
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [], 'a card that is gone is never snapped to')
+})
+
+test('moving to a narrower screen re-wraps and clears the selection', () => {
+    const env = setup({ screens: [mkOutput('A', 0, 0, 1920, 1080), mkOutput('B', 1920, 0, 960, 1080)],
+        config: ALL_CARDS })
+    const w = addWindow(env)
+    hoverCard(env, w, 6, 'topRight')
+    assert.deepEqual(env.rt.get('grid'), { cols: 7, rows: 1 })
+    assert.equal(env.rt.get('highlightedLayout'), 6)
+    env.Workspace.cursorPos = { x: 2400, y: 600 }
+    env.rt.onTick()
+    assert.deepEqual(env.rt.get('grid'), { cols: 4, rows: 2 })
+    assert.equal(env.rt.get('highlightedZone'), '')
+    assert.equal(env.rt.get('highlightedLayout'), -1)
+    // A first-row card on the wrapped popup selects and snaps there.
+    env.Workspace.cursorPos = overZone(env.rt, 3, 'left')
+    env.rt.onTick()
+    assert.equal(env.rt.get('highlightedLayout'), 3)
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls.at(-1), { slot: 'Left', window: w })
 })

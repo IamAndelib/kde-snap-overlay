@@ -8,8 +8,8 @@ KDE Snap Overlay is a declarative KWin script (`X-Plasma-API: declarativescript`
 | --- | --- |
 | `metadata.json` | KPackage metadata: `Id` `kde-snap-overlay`, `Version`, licence. |
 | `contents/ui/main.qml` | Everything stateful (see below). |
-| `contents/code/main.js` | Pure logic, `.pragma library`, imported as `Logic`: the `LAYOUTS` table and `ZONES` lookup, zone geometry and hit testing (`zoneRectFrac`, `zoneRectInPopup`, `hitTestZones`), KWin quick-tile identification (`quickZoneFor`, `quickTilesOf`), where the popup can hide (`revealPositions`), how far the trigger band reaches sideways (`bandSpan`) and config sanitising (`clampNumber`). No QML or KWin access, so it is unit-tested directly. |
-| `contents/ui/components/` | `Selector.qml` (the card row), `Indicator.qml` (one card) and `ColorHelper.qml` (Kirigami colour tokens), forked from KZones 0.9.3 (see `NOTICE`). |
+| `contents/code/main.js` | Pure logic, `.pragma library`, imported as `Logic`: the `LAYOUTS` card catalogue and each zone's slot (`zoneSlot`), the card grid (`enabledLayouts`, `cardGrid`, `cardOrigin`), zone geometry and hit testing per card (`zoneRectFrac`, `zoneRectInPopup`, `hitTestZones`), KWin quick-tile identification (`quickZoneFor`, `quickTilesOf`), where the popup can hide (`revealPositions`), how far the trigger band reaches sideways (`bandSpan`) and config sanitising (`clampNumber`). No QML or KWin access, so it is unit-tested directly. |
+| `contents/ui/components/` | `Selector.qml` (the card grid), `Indicator.qml` (one card) and `ColorHelper.qml` (Kirigami colour tokens), forked from KZones 0.9.3 (see `NOTICE`). |
 | `install.sh`, `package.sh` | Install/upgrade/uninstall and enable; build `kde-snap-overlay-<version>.kwinscript` (a zip of `metadata.json`, `contents/`, `LICENSE`, `NOTICE`). |
 | `kde-snap-overlay-<version>.kwinscript` | The committed release package (only the current version). |
 | `tests/` | Node unit suites (`*.test.mjs`), the type check of `main.js` (`typecheck.mjs`: TypeScript over its JSDoc types) and `tests/kwin/`, multi-monitor scenarios against a real headless KWin ([README](../tests/kwin/README.md)). |

@@ -1,5 +1,6 @@
-// Layout cards (pure logic): the catalogue, which cards are enabled, and the
-// card grid. Real-KWin counterparts arrive with the popup wiring.
+// Layout cards: the catalogue, which cards are enabled, the card grid, hit
+// testing per card, and the Selector's own card placement (its bindings,
+// evaluated here). Real-KWin counterparts: tests/kwin/scenarios.py.
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
@@ -9,7 +10,8 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { LAYOUTS, ZONE_IDS, zoneSlot, zoneRectFrac, settingFlag, enabledLayouts, cardGrid, cardOrigin }')()
+    '\nreturn { LAYOUTS, ZONE_IDS, zoneSlot, zoneRectFrac, settingFlag, enabledLayouts, cardGrid, cardOrigin,' +
+    ' zoneRectInPopup, hitTestZones }')()
 
 const ids = (layouts) => layouts.map((l) => l.id)
 
@@ -85,4 +87,129 @@ test('cardOrigin: rows and a centred last row', () => {
     assert.deepEqual(o(3), { x: 420, y: 0 })
     assert.deepEqual(o(4), { x: 70, y: 80 })
     assert.deepEqual(o(6), { x: 350, y: 80 })
+})
+
+// Popup metrics as in main.qml: card 130 x 70, gap 10, padding 14.
+const M = [130, 70, 10, 14]
+// Centre of a zone on a card, the popup's card area starting at (px, py).
+function zoneCentre(layouts, li, zoneId, cols, px, py, hs = 0.5, vs = 0.5) {
+    const [cardW, cardH, gap, pad] = M
+    const o = Logic.cardOrigin(li, layouts.length, cols, cardW, cardH, gap)
+    const f = Logic.zoneRectFrac(zoneId, hs, vs)
+    return [px + pad + o.x + (f.fx + f.fw / 2) * cardW, py + pad + o.y + (f.fy + f.fh / 2) * cardH]
+}
+const hit = (layouts, cols, [x, y], px = 0, py = 0) =>
+    Logic.hitTestZones(layouts, cols, x, y, px, py, ...M, 0.5, 0.5)
+
+test('hitTestZones finds the zone on the card under the cursor', () => {
+    const layouts = Logic.enabledLayouts([false, false, true, true, false, false, false])
+    assert.deepEqual(ids(layouts), ['quadrants', 'leftHalfRightQuarters'])
+    assert.deepEqual(hit(layouts, 2, zoneCentre(layouts, 1, 'topRight', 2, 300, 40), 300, 40),
+        { layout: 1, zone: 'topRight' })
+    assert.deepEqual(hit(layouts, 2, zoneCentre(layouts, 0, 'topRight', 2, 300, 40), 300, 40),
+        { layout: 0, zone: 'topRight' })
+    assert.deepEqual(hit(layouts, 2, zoneCentre(layouts, 1, 'left', 2, 300, 40), 300, 40),
+        { layout: 1, zone: 'left' })
+    // The padding and the gap between the cards are inert.
+    assert.equal(hit(layouts, 2, [300 + 5, 40 + 30], 300, 40), null)
+    assert.equal(hit(layouts, 2, [300 + 14 + 135, 40 + 30], 300, 40), null)
+})
+
+test('hitTestZones reaches the second row', () => {
+    const layouts = Logic.LAYOUTS
+    // Absolute: card 5 sits at (210, 80) in the grid (a centred 3-card row).
+    assert.deepEqual(hit(layouts, 4, [14 + 210 + 32, 14 + 80 + 52]), { layout: 5, zone: 'bottomLeft' })
+    assert.deepEqual(hit(layouts, 4, zoneCentre(layouts, 5, 'bottomLeft', 4, 0, 0)), { layout: 5, zone: 'bottomLeft' })
+    assert.deepEqual(hit(layouts, 4, zoneCentre(layouts, 4, 'right', 4, 0, 0)), { layout: 4, zone: 'right' })
+    assert.deepEqual(hit(layouts, 4, zoneCentre(layouts, 6, 'topRight', 4, 0, 0)), { layout: 6, zone: 'topRight' })
+    // Left of the centred last row is empty: nothing is hit there.
+    assert.equal(hit(layouts, 4, [14 + 30, 14 + 80 + 35]), null)
+})
+
+test('zoneRectInPopup matches cardOrigin', () => {
+    const layouts = Logic.LAYOUTS
+    const [cardW, cardH, gap, pad] = M
+    const [hs, vs] = [0.3, 0.6]
+    for (let li = 0; li < layouts.length; li++) {
+        const o = Logic.cardOrigin(li, layouts.length, 4, cardW, cardH, gap)
+        for (const z of layouts[li].zones) {
+            const f = Logic.zoneRectFrac(z.id, hs, vs)
+            assert.deepEqual(Logic.zoneRectInPopup(layouts, li, z.id, 4, 100, 50, cardW, cardH, gap, pad, hs, vs), {
+                x: 100 + pad + o.x + f.fx * cardW, y: 50 + pad + o.y + f.fy * cardH,
+                width: f.fw * cardW, height: f.fh * cardH }, `card ${li} ${z.id}`)
+        }
+    }
+    // With the default three cards, one row, as the popup always drew them.
+    const three = Logic.enabledLayouts([])
+    assert.deepEqual(Logic.zoneRectInPopup(three, 2, 'topRight', 3, 0, 0, cardW, cardH, gap, pad, 0.5, 0.5),
+        { x: 14 + 280 + 65, y: 14, width: 65, height: 35 })
+})
+
+// Selector.qml's own bindings (the card delegate's origin, x, y and
+// activeZone; the Selector's implicit size), taken verbatim and evaluated
+// against a fake scope, so the drawing is checked against the hit test.
+const selectorQml = readFileSync(ROOT + '/contents/ui/components/Selector.qml', 'utf8')
+function binding(name) {
+    const lines = selectorQml.split('\n')
+    const re = new RegExp('^(\\s+)(?:readonly property \\w+ )?' + name + ': (.*)$')
+    for (let i = 0; i < lines.length; i++) {
+        const m = re.exec(lines[i])
+        if (!m) continue
+        let expr = m[2]
+        while (i + 1 < lines.length && lines[i + 1].match(/^\s*/)[0].length > m[1].length &&
+            !/^\s*\w+(\.\w+)*:\s/.test(lines[i + 1].trim())) expr += ' ' + lines[++i].trim()
+        return expr
+    }
+    assert.fail('Selector.qml has no binding ' + name)
+}
+const evalIn = (scope, expr) => new Function('scope', 'Logic', `with (scope) { return (${expr}) }`)(scope, Logic)
+function selectorScope(layouts, cols, { highlightedLayout = -1, highlightedZone = '', extraTop = 0, extraLeft = 0 } = {}) {
+    const [cardW, cardH, gap, pad] = M
+    const selector = { layouts, cols, cardW, cardH, gap, pad, extraTop, extraLeft, highlightedLayout, highlightedZone }
+    selector.rows = evalIn({ selector }, binding('rows'))
+    return { selector }
+}
+function delegate(scope, index) {
+    const d = { ...scope, index, modelData: scope.selector.layouts[index] }
+    d.origin = evalIn(d, binding('origin'))
+    return { x: evalIn(d, binding('x')), y: evalIn(d, binding('y')), activeZone: evalIn(d, binding('activeZone')) }
+}
+
+test('Selector draws every card where the hit test finds it (cardOrigin, centred last row)', () => {
+    const layouts = Logic.LAYOUTS
+    const scope = selectorScope(layouts, 4, { extraTop: 3, extraLeft: 2 })
+    for (let li = 0; li < layouts.length; li++) {
+        const o = Logic.cardOrigin(li, layouts.length, 4, 130, 70, 10)
+        const d = delegate(scope, li)
+        assert.deepEqual([d.x, d.y], [14 + 2 + o.x, 14 + 3 + o.y], `card ${li}`)
+        // The card's own zones are hit where the card is drawn.
+        for (const z of layouts[li].zones) {
+            const f = Logic.zoneRectFrac(z.id, 0.5, 0.5)
+            const p = [d.x - 2 + (f.fx + f.fw / 2) * 130, d.y - 3 + (f.fy + f.fh / 2) * 70]
+            assert.deepEqual(hit(layouts, 4, p), { layout: li, zone: z.id }, `card ${li} ${z.id}`)
+        }
+    }
+    assert.deepEqual([delegate(scope, 4).x, delegate(scope, 4).y], [14 + 2 + 70, 14 + 3 + 80])
+})
+
+test('Selector size follows the grid: one row of three by default, rows when wrapped', () => {
+    const size = (layouts, cols, extra = {}) => {
+        const s = selectorScope(layouts, cols, extra)
+        return [evalIn(s, binding('implicitWidth')), evalIn(s, binding('implicitHeight'))]
+    }
+    // The popup as it always was: 3 x 130 + 2 x 10 + 2 x 14 by 70 + 2 x 14.
+    assert.deepEqual(size(Logic.enabledLayouts([]), 3), [438, 98])
+    assert.deepEqual(size(Logic.enabledLayouts([]), 3, { extraTop: 3, extraLeft: 2 }), [440, 101])
+    assert.deepEqual(size(Logic.LAYOUTS, 7), [7 * 130 + 6 * 10 + 28, 98])
+    assert.deepEqual(size(Logic.LAYOUTS, 4), [4 * 130 + 3 * 10 + 28, 2 * 70 + 10 + 28])
+})
+
+test('Selector lights a zone only on the highlighted card', () => {
+    const layouts = Logic.enabledLayouts([false, false, true, true, false, false, false])
+    const scope = selectorScope(layouts, 2, { highlightedLayout: 1, highlightedZone: 'topRight' })
+    assert.equal(delegate(scope, 1).activeZone, 1, 'topRight is the second zone of the half + quarters card')
+    assert.equal(delegate(scope, 0).activeZone, -1, 'the same zone on the quadrants card stays dark')
+    const none = selectorScope(layouts, 2, { highlightedLayout: -1, highlightedZone: 'topRight' })
+    assert.equal(delegate(none, 0).activeZone, -1)
+    assert.equal(delegate(none, 1).activeZone, -1)
 })

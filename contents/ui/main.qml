@@ -49,8 +49,13 @@ PlasmaCore.Dialog {
         configRevision
         return KWin.readConfig(key, fallback)
     }
+    // A selection names a card by its index among the shown cards, which a
+    // reconfigure can change (cards turned on or off): drop it. (The drag
+    // screen changing, which can re-wrap the cards, clears it in
+    // retarget().) The next poll tick selects afresh.
     function onSettingsChanged() {
         configRevision++
+        clearZoneState()
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
     // topGap is the popup's resting offset below the top edge. Clamped so
@@ -96,6 +101,14 @@ PlasmaCore.Dialog {
     readonly property int gap: 10
     readonly property int pad: 14
     readonly property int popupH: cardH + 2 * pad
+    // The layout cards to show (the settings' card switches, in catalogue
+    // order; the first three when none is on) and their grid on the drag
+    // screen: one row, or balanced rows when the screen is too narrow
+    // (beside the cards: the padding, the theme frame and 10 px each side).
+    readonly property var layouts: Logic.enabledLayouts(Logic.LAYOUT_KEYS.map(
+        function (key, i) { return readSetting(key, Logic.LAYOUT_DEFAULTS[i]) }))
+    readonly property var grid: Logic.cardGrid(layouts.length, screenArea.width, cardW, gap,
+        2 * pad + frameWidth + 20)
     // Visible sliver while the popup peeks (KZones showed 15px of panel).
     readonly property int peekHeight: Logic.clampNumber(readSetting("peekHeight", 15), 15, 10, popupH - 20)
     // Extra room above the edge for the retracted dialog: the theme shadow
@@ -170,8 +183,12 @@ PlasmaCore.Dialog {
         }
     }
 
-    // Hovered zone id (member of one of the three layouts), "" when none.
+    // Hovered zone id, "" when none, and the card it is on (index into
+    // layouts, -1 when none): the same zone can be on several cards and
+    // only the hovered card lights. The overlay, the dwell and the drop use
+    // only the zone.
     property string highlightedZone: ""
+    property int highlightedLayout: -1
     // Dwell-gated zone: the fullscreen overlay is engaged while it is set
     // (it then shows highlightedZone, so zone switches stay instant). Set
     // once the cursor has rested highlightDelay on one zone; cleared as soon
@@ -504,6 +521,7 @@ PlasmaCore.Dialog {
     // Drop every zone selection: card highlight, dwell and overlay.
     function clearZoneState() {
         highlightedZone = ""
+        highlightedLayout = -1
         dwellCandidate = ""
         dwellTimer.stop()
         overlayZone = ""
@@ -553,32 +571,41 @@ PlasmaCore.Dialog {
             var g = zoneSelector.mapToGlobal(Qt.point(0, 0))
             var hovering = pointInRect(pos, Qt.rect(g.x, g.y, zoneSelector.width, zoneSelector.height))
             fullZone = hovering || (pos.y - screenArea.y) < showDistance
-            // Card-row origin exactly as the Selector lays it out: its
-            // insets are pad plus the shadow compensation on top/left.
+            // Card-grid origin exactly as the Selector lays it out: its
+            // insets are pad plus the shadow compensation on top/left, and
+            // each card sits at Logic.cardOrigin (hit test and drawing).
             var ox = g.x + compensateLeft
             var oy = g.y + compensateTop
             // Selection is popup-area-only: only the cards highlight; the
             // panel padding and the rest of the screen stay inert, and
             // leaving the panel (it retracts to the peek sliver) clears the
             // zone, so a drop off the cards never snaps.
-            var hit = fullZone
-                ? Logic.hitTestZones(pos.x, pos.y, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
-                : ""
-            // Leave-margin hysteresis: a zone change — to another zone or
-            // to "" — only commits once the cursor sits 6px clear of the
-            // current zone's rect. The mini zone targets inside the cards
-            // are small (a quadrant is ~65x35px) and a resting hand
-            // trembles 1-2px; without the margin, edge jitter on a single
-            // poll tick would flip the zone state, tear down the overlay
-            // and re-arm the dwell. Entering from "" stays instant;
-            // decisive moves commit within one tick. The margin is well
-            // inside the panel padding, so it never holds a zone off-panel.
-            if (hit !== highlightedZone && highlightedZone !== "") {
-                var r = Logic.zoneRectInPopup(highlightedZone, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
+            var found = fullZone
+                ? Logic.hitTestZones(layouts, grid.cols, pos.x, pos.y, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
+                : null
+            var hit = found ? found.zone : ""
+            var hitLayout = found ? found.layout : -1
+            // Leave-margin hysteresis: a change — to another zone, the same
+            // zone on another card, or to "" — only commits once the cursor
+            // sits 6px clear of the current card zone's rect. The mini zone
+            // targets inside the cards are small (a quadrant is ~65x35px)
+            // and a resting hand trembles 1-2px; without the margin, edge
+            // jitter on a single poll tick would flip the zone state, tear
+            // down the overlay and re-arm the dwell. Entering from "" stays
+            // instant; decisive moves commit within one tick. The margin is
+            // well inside the panel padding and the gap between cards, so it
+            // never holds a zone off-panel or over another card.
+            if ((hit !== highlightedZone || hitLayout !== highlightedLayout) && highlightedZone !== "") {
+                var r = Logic.zoneRectInPopup(layouts, highlightedLayout, highlightedZone, grid.cols,
+                    ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
                 var margin = 6
                 if (pointInRect(pos, Qt.rect(r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin))) {
                     hit = highlightedZone
+                    hitLayout = highlightedLayout
                 }
+            }
+            if (hitLayout !== highlightedLayout) {
+                highlightedLayout = hitLayout
             }
             if (hit !== highlightedZone) {
                 highlightedZone = hit
@@ -735,10 +762,10 @@ PlasmaCore.Dialog {
             function onConfigChanged() { popup.onSettingsChanged() }
         }
 
-        // KZones-style selector (forked from KZones' Selector.qml): the row
-        // of three layout cards. The panel skin is this Dialog's own theme
-        // background, and the reveal (resting offset / peek sliver /
-        // retracted) is the Dialog's y Behavior above.
+        // KZones-style selector (forked from KZones' Selector.qml): the
+        // chosen layout cards in their grid. The panel skin is this
+        // Dialog's own theme background, and the reveal (resting offset /
+        // peek sliver / retracted) is the Dialog's y Behavior above.
         Components.Selector {
             id: zoneSelector
 
@@ -748,7 +775,9 @@ PlasmaCore.Dialog {
             cardH: popup.cardH
             extraTop: popup.compensateTop
             extraLeft: popup.compensateLeft
-            layouts: Logic.LAYOUTS.slice(0, Logic.DEFAULT_LAYOUT_COUNT)
+            layouts: popup.layouts
+            cols: popup.grid.cols
+            highlightedLayout: popup.highlightedLayout
             highlightedZone: popup.highlightedZone
             hSplit: popup.hSplit
             vSplit: popup.vSplit
