@@ -19,7 +19,7 @@ python3 -I tests/kwin/scenarios.py --shots DIR  # also save screenshots of key m
 
 | Variable | Effect |
 | --- | --- |
-| `KSO_ROOT` | Test another checkout's `contents/` and `metadata.json` (mutation checks: break a fix in a copy, the guarding scenario must fail). |
+| `KSO_ROOT` | Test another checkout's `contents/` and `metadata.json` (mutation checks: break a fix in a copy, the guarding scenario must fail). Copy `README.md` too, so the same copy also works for the unit tests (`tests/settings.test.mjs` reads it). |
 | `KSO_SANDBOX_DIR` | Where sandbox folders go (default `/var/tmp`, which distrobox does not share with the host). |
 
 ## How it works
@@ -37,4 +37,5 @@ python3 -I tests/kwin/scenarios.py --shots DIR  # also save screenshots of key m
 - Add an `s_name(sb_factory)` function with a docstring (its first sentence is what `--list` shows) and list it in `SCENARIOS`.
 - Assert the scenario's own preconditions with `check(...)` ("setup: ..." / "precondition: ..."), so it can't pass without creating the situation it is about.
 - Prove it guards something: it must fail on the code before the fix (`KSO_ROOT`).
+- Settings: start the sandbox with `script_config={...}`, or change them mid-scenario with `sb.set_script_config(key=value)` (written to the sandbox kwinrc, as the KWin Scripts dialog does) followed by `sb.reconfigure()`, which returns once KWin has emitted `configChanged` (the D-Bus call only starts KWin's 200 ms reconfigure timer).
 - Prefer KWin's state (`sb.state()`, `sb.window()`, `popup()`, `overlay()`) over timing. Where timing matters, widen the margin through the script's config (`script_config={"highlightDelay": "500"}`) rather than sleeping less.

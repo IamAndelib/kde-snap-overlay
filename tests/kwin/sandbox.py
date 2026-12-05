@@ -45,7 +45,8 @@ PROTOCOLS = "/usr/share/plasma-wayland-protocols/"
 
 def missing_requirements():
     """Tools and files the sandbox needs that this system lacks."""
-    missing = [tool for tool in ("kwin_wayland", "kpackagetool6", "dbus-daemon", "gcc", "wayland-scanner")
+    missing = [tool for tool in ("kwin_wayland", "kpackagetool6", "kwriteconfig6", "dbus-daemon", "gcc",
+                                 "wayland-scanner")
                if not shutil.which(tool)]
     missing += [path for path in (QDBUS, QML) if not os.access(path, os.X_OK)]
     missing += [PROTOCOLS + xml for xml in ("fake-input.xml", "kde-output-device-v2.xml",
@@ -319,10 +320,37 @@ class Sandbox:
             subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Script-" + PKG_ID,
                             "--key", key, str(value)], env=self._env(), check=True, timeout=10)
 
-    def reconfigure(self):
+    def reconfigure(self, timeout=5):
         """KWin re-reads kwinrc and emits Options::configChanged, as after
-        the settings dialog or a plain `qdbus ... reconfigure`."""
-        self.qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure")
+        the settings dialog or a plain `qdbus ... reconfigure`. The D-Bus
+        call only starts KWin's 200 ms reconfigure timer, so this returns
+        once configChanged has been emitted: a watcher script connected to
+        it after our script prints a token, and Qt calls the slots in the
+        order they were connected, so ours has run by then."""
+        token = uuid.uuid4().hex
+        name = "kso-watch-" + token[:8]
+        path = self.root / (name + ".js")
+        path.write_text(
+            "options.configChanged.connect(function () { print('KSOCONFIG " + token + " fired') });\n"
+            "print('KSOCONFIG " + token + " ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), name)
+        try:
+            self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+            self._wait_log("KSOCONFIG " + token + " ready", timeout, "the reconfigure watcher did not start")
+            self.qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure")
+            self._wait_log("KSOCONFIG " + token + " fired", timeout, "no configChanged after the reconfigure")
+        finally:
+            self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript",
+                       name, check=False)
+
+    def _wait_log(self, marker, timeout, error):
+        end = time.time() + timeout
+        while time.time() < end:
+            if marker in self.log_text():
+                return
+            time.sleep(0.03)
+        raise SandboxError(error)
 
     def _dbus_ok(self):
         return "/Scripting" in self.qdbus("org.kde.KWin", check=False)

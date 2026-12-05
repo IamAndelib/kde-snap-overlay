@@ -547,8 +547,7 @@ def s_settings_apply_on_reconfigure(sb_factory):
         for margin in (None, 0):
             if margin is not None:
                 sb.set_script_config(activationMargin=margin)
-                sb.reconfigure()
-                sb.settle(0.5)
+                sb.reconfigure()   # returns once KWin has emitted configChanged
             grab = titlebar(sb, "W")
             sb.drag([grab, (mid, 300), (mid, 120)], release=False, hold_ms=300)
             p = popup(sb)
