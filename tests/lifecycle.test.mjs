@@ -46,7 +46,7 @@ const fns = extract(qml)
 // QML binding yields.
 const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'peekHeight', 'shadowClearance',
-    'layouts']
+    'layouts', 'snapAssist']
 const BINDINGS = ['grid']
 function extractSettings(src) {
     const found = {}
@@ -79,7 +79,7 @@ const logicNames = [...logicSrc.matchAll(/^(?:function|var) (\w+)/gm)].map((m) =
 for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'refreshScreenArea', 'connectWindow',
     'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearSelection', 'clearZoneState', 'onTick', 'resetDrag',
     'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'zoneRect', 'tileEdge', 'desktopFor',
-    'moveToScreen']) {
+    'moveToScreen', 'onSnap', 'openAssist', 'refreshAssist', 'placeInZone', 'endAssist', 'onTileRequested']) {
     assert.ok(fns[n], 'harness drift: main.qml no longer defines ' + n)
 }
 
@@ -88,6 +88,16 @@ const signal = () => {
     return { connect: (f) => hs.push(f), emit: (...a) => hs.slice().forEach((f) => f(...a)), hs }
 }
 const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, height: h } })
+
+// Snap Assist state the harness declares in the functions' scope: main.qml
+// must still declare each of them.
+const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'assistActive', 'assistScreen',
+    'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistPlaced',
+    'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
+    'snapWindow', 'snapSource', 'snapCardZones']
+for (const n of ASSIST_STATE) {
+    assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
+}
 
 const D1 = { id: 'd1' }
 const D2 = { id: 'd2' }
@@ -98,14 +108,24 @@ const D2 = { id: 'd2' }
 function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, perOutputDesktops = null } = {}) {
     const calls = []
     const logs = []
+    // Tile.manage calls and Workspace.raiseWindow calls, in order.
+    const manages = []
+    const raises = []
     const timer = () => ({ running: false, start() { this.running = true }, stop() { this.running = false },
         restart() { this.running = true } })
     const Workspace = {
         screens, stackingOrder: [], cursorPos: { x: 960, y: 500 }, currentDesktop: D1,
         windowAdded: signal(), windowRemoved: signal(), currentDesktopChanged: signal(),
+        windowActivated: signal(), screensChanged: signal(),
         _active: null, refuseActivation: false, clientAreaDesktops: [],
         get activeWindow() { return this._active },
-        set activeWindow(w) { if (!this.refuseActivation) this._active = w },
+        // Workspace::setActiveWindow announces a change synchronously.
+        set activeWindow(w) {
+            if (this.refuseActivation || this._active === w) return
+            this._active = w
+            this.windowActivated.emit(w)
+        },
+        raiseWindow(w) { raises.push(w) },
         clientArea(_area, screen, desktop) {
             this.clientAreaDesktops.push(desktop)
             return { ...screen.geometry }
@@ -133,9 +153,56 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     if (perOutputDesktops) {
         Workspace.currentDesktopForScreen = (screen) => perOutputDesktops[screen.name] || D1
     }
-    // KWin's slots tile the *active* window (Workspace::quickTileWindow).
+    // KWin's quick tiles: per output and desktop, eight overlapping tiles
+    // under a parentless root (QuickRootTile), reached from a script only
+    // through a tiled window's tile.parent. Tile.manage refuses a window
+    // that cannot be tiled (marked `unmanageable` here) and neither
+    // activates nor raises.
+    const FRACS = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5],
+        topLeft: [0, 0, 0.5, 0.5], topRight: [0.5, 0, 0.5, 0.5], bottomLeft: [0, 0.5, 0.5, 0.5],
+        bottomRight: [0.5, 0.5, 0.5, 0.5] }
+    const trees = new Map()
+    function tilesFor(output, desktop) {
+        const key = output.name + '/' + desktop.id
+        if (!trees.has(key)) {
+            const root = { parent: null, tiles: [] }
+            const g = output.geometry
+            for (const [zone, [fx, fy, fw, fh]] of Object.entries(FRACS)) {
+                const tile = { zone, parent: root, windows: [],
+                    relativeGeometry: { x: fx, y: fy, width: fw, height: fh },
+                    absoluteGeometry: { x: g.x + fx * g.width, y: g.y + fy * g.height,
+                        width: fw * g.width, height: fh * g.height },
+                    manage(w) {
+                        manages.push({ zone, window: w })
+                        if (w.unmanageable) return false
+                        placeInTile(w, tile)
+                        return true
+                    } }
+                root.tiles.push(tile)
+            }
+            trees.set(key, root)
+        }
+        return Object.fromEntries(trees.get(key).tiles.map((t) => [t.zone, t]))
+    }
+    const desktopOf = (output) => (Workspace.currentDesktopForScreen
+        ? Workspace.currentDesktopForScreen(output) : Workspace.currentDesktop)
+    // Window::requestTile: the window leaves its old tile for the new one
+    // (null: untiled) and requestedTileChanged is emitted synchronously.
+    function placeInTile(w, tile) {
+        if (w.tile) w.tile.windows = w.tile.windows.filter((x) => x !== w)
+        w.tile = tile
+        if (tile) tile.windows = tile.windows.concat([w])
+        w.requestedTileChanged.emit()
+    }
+    // KWin's slots tile the *active* window (Workspace::quickTileWindow),
+    // on its output and that output's current desktop, unless Tile::manage
+    // refuses it.
     for (const z of ['Left', 'Right', 'Top', 'Bottom', 'TopLeft', 'TopRight', 'BottomLeft', 'BottomRight']) {
-        Workspace['slotWindowQuickTile' + z] = () => calls.push({ slot: z, window: Workspace._active })
+        Workspace['slotWindowQuickTile' + z] = () => {
+            const w = Workspace._active
+            calls.push({ slot: z, window: w })
+            if (w && !w.unmanageable) placeInTile(w, tilesFor(w.output, desktopOf(w.output))[z[0].toLowerCase() + z.slice(1)])
+        }
     }
     const env = new Function('Workspace', 'KWin', 'Qt', 'console', 'timers', `
         ${logicSrc}
@@ -160,10 +227,15 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var width = 0;
         var dragging = false, fullZone = false, retracted = true, visible = false;
         var highlightedZone = "", highlightedLayout = -1, overlayZone = "", dwellCandidate = "", pendingZone = "", pendingWindow = null;
-        var pendingScreen = null;
+        var pendingScreen = null, pendingCardZones = [], kwinSnapWindow = null, lastQuickZones = {};
+        var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
+        var assistEmpty = [], assistWindows = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
+        var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
+        var snapWindow = null, snapSource = "", snapCardZones = [];
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
+        var assistTimer = timers.assist;
         // Selector.qml's size: the card grid (grid.cols x grid.rows cards,
         // placed with Logic.cardOrigin), its padding, and extraLeft. Its
         // global origin follows the reveal state the way main.qml's y
@@ -186,17 +258,19 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                  desktopFor: desktopFor, onSettingsChanged: onSettingsChanged };
         }
     `)
-    const timers = { poll: timer(), commit: timer(), dwell: timer(), hide: timer() }
+    const timers = { poll: timer(), commit: timer(), dwell: timer(), hide: timer(), assist: timer() }
     const readConfig = (k, d) => (k in config ? config[k] : d)
     const rt = env.call({}, Workspace, { MaximizeArea: 2, readConfig },
         { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
         { info: (...a) => logs.push(a.join(' ')) }, timers)
-    return { rt, Workspace, calls, logs, timers, config }
+    return { rt, Workspace, calls, logs, timers, config, manages, raises, placeInTile,
+        tilesOf: (output) => tilesFor(output, desktopOf(output)) }
 }
 
 let windowIds = 0
 function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desktops = null } = {}) {
-    const w = { id: ++windowIds, normalWindow: true, resizeable: true, move: false, x, y, width, height,
+    const w = { id: ++windowIds, internalId: '{uuid-' + windowIds + '}', normalWindow: true, resizeable: true,
+        minimized: false, fullScreen: false, skipTaskbar: false, skipSwitcher: false, move: false, x, y, width, height,
         output: output || W.screens[0], tile: null,
         onAllDesktops: !desktops, desktops: desktops || [],
         get frameGeometry() { return { x: this.x, y: this.y, width: this.width, height: this.height } },
@@ -1001,4 +1075,450 @@ test('the band never extends above the work area (a top panel\'s strip)', () => 
     env.rt.onTick()
     assert.equal(env.rt.get('retracted'), true, 'the panel strip in the leave margin is not band')
     assert.equal(env.rt.get('highlightedZone'), '')
+})
+
+// ---- Snap Assist: snap detection, placement, ending ----
+// The fake KWin tiles for real here: the quick-tile slots and Tile.manage
+// put the window in its tile and emit requestedTileChanged synchronously,
+// as Window::requestTile does (.superpowers/stage3/research-3a.md).
+
+const assistSetup = (opts = {}) => setup({ ...opts, config: { snapAssist: true, ...opts.config } })
+const call = (env, name, ...args) => env.rt.get(name)(...args)
+const st = (env, name) => env.rt.get(name)
+const emptyIds = (env) => st(env, 'assistEmpty').map((z) => z.id)
+// The settle wait after a snap (assistTimer) runs out.
+const settle = (env) => {
+    if (env.timers.assist.running) {
+        env.timers.assist.running = false
+        call(env, 'openAssist')
+    }
+}
+// Meta+arrow: KWin quick-tiles the active window (one slot per zone here;
+// KWin combines Meta+Left then Meta+Up into the top-left quarter).
+const keySnap = (env, w, zone) => {
+    env.Workspace._active = w
+    env.Workspace['slotWindowQuickTile' + zone[0].toUpperCase() + zone.slice(1)]()
+}
+// Drop `w` on zone `zone` of card `layoutIndex`, then the commit.
+const dropOnCard = (env, w, layoutIndex, zone) => {
+    hoverCard(env, w, layoutIndex, zone)
+    finish(w)
+    fireCommit(env)
+}
+// KWin's own edge tiling: a drag held at the screen edge, released; KWin
+// tiles the window (move already false) before announcing the finish.
+const edgeSnap = (env, w, zone) => {
+    env.Workspace._active = w
+    startDrag(env, w)
+    w.x += 200
+    env.Workspace.cursorPos = { x: 2, y: 500 }
+    env.rt.onTick()
+    finish(w, () => env.placeInTile(w, env.tilesOf(w.output)[zone]))
+}
+// The window moved (Meta+Shift+arrow, sendClientToScreen) to `screen`,
+// into that screen's tile for `zone`.
+const moveTiled = (env, w, screen, zone) => {
+    w.output = screen
+    env.placeInTile(w, env.tilesOf(screen)[zone])
+}
+const assistEnds = (env) => env.logs.filter((l) => l.includes('assist end'))
+// Snapped window `a` (left half, by keyboard) and offered windows; returns
+// them with the assist open on the right half.
+function openOnRight(opts) {
+    const env = assistSetup(opts)
+    const [a, b, c] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup: the assist is open')
+    assert.deepEqual(emptyIds(env), ['right'], 'setup: on the right half')
+    return { env, a, b, c }
+}
+// Snapped window `a` dropped on the quadrants card's top-left zone, three
+// offered windows: three empty quarters.
+function openOnQuarters(opts) {
+    const env = assistSetup(opts)
+    const [a, b, c, d] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+    dropOnCard(env, a, 2, 'topLeft')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup: the assist is open')
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'setup: three quarters')
+    return { env, a, b, c, d }
+}
+
+test('popup drop opens the assist on the other zones', () => {
+    const env = assistSetup()
+    const [a, b, c] = [addWindow(env), addWindow(env), addWindow(env)]
+    dropOnCard(env, a, 0, 'left')
+    assert.deepEqual(env.calls, [{ slot: 'Left', window: a }])
+    assert.equal(st(env, 'assistActive'), false, 'not before KWin has applied the tile')
+    assert.equal(env.timers.assist.running, true, 'the settle wait runs')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistEmpty'), [{ id: 'right', rect: { x: 960, y: 0, width: 960, height: 1080 } }])
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'most recently used first, never the snapped one')
+    assert.equal(st(env, 'assistSnapped'), a)
+    assert.equal(st(env, 'assistScreen'), env.Workspace.screens[0])
+    assert.equal(st(env, 'assistDesktop'), D1)
+    assert.equal(st(env, 'assistTiles').right, env.tilesOf(env.Workspace.screens[0]).right)
+    assert.deepEqual(st(env, 'assistPlaced'), [])
+    // The zones are the dropped card's: half + quarters, dropped on its
+    // top-right quarter, offers its left half and bottom-right quarter
+    // (KWin's own quarter snap would offer the other three quarters).
+    const q = assistSetup({ config: { layoutSlot4: 3 } })
+    const qa = addWindow(q)
+    addWindow(q)
+    dropOnCard(q, qa, 3, 'topRight')
+    settle(q)
+    assert.deepEqual(emptyIds(q), ['left', 'bottomRight'])
+})
+
+test('KWin edge snap opens the assist', () => {
+    const env = assistSetup()
+    const [a, b] = [addWindow(env), addWindow(env)]
+    edgeSnap(env, a, 'left')
+    assert.deepEqual(env.calls, [], 'KWin tiled it, the popup does not snap')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['right'])
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+})
+
+// Window::finishInteractiveMoveResize(cancel): moveResize(initial geometry),
+// then setQuickTileMode(initial mode) restores the tile.
+test('an Escape cancel restoring a tile opens nothing', () => {
+    const env = assistSetup()
+    const [a] = [addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    settle(env)
+    call(env, 'endAssist', 'test')
+    const tile = a.tile
+    const start = { x: a.x, y: a.y }
+    startDrag(env, a)
+    env.placeInTile(a, null) // untiled on the first step, move still true
+    a.x += 300
+    env.Workspace.cursorPos = { x: 1200, y: 600 }
+    env.rt.onTick()
+    finish(a, () => {
+        a.x = start.x
+        a.y = start.y
+        env.placeInTile(a, tile)
+    })
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+})
+
+test('keyboard snap opens the assist, a move to another monitor in the same zone does not', () => {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B] })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    addWindow(env, { output: B, x: 2300 })
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['right'])
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'only this monitor\'s windows')
+    // Meta+Shift+Right: same zone on B. The snapped window left its tile
+    // (the assist ends), and it is a move, not a snap.
+    moveTiled(env, a, B, 'left')
+    assert.equal(st(env, 'assistActive'), false)
+    assert.equal(env.timers.assist.running, false, 'no new snap')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    // A repeated Meta+Left sending it on to the other side of B is a snap.
+    moveTiled(env, a, B, 'right')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(st(env, 'assistScreen'), B)
+    assert.deepEqual(emptyIds(env), ['left'])
+    assert.equal(st(env, 'assistEmpty')[0].rect.x, 1920)
+})
+
+test('setting off opens nothing', () => {
+    const env = setup()
+    const [a, b, c] = [addWindow(env), addWindow(env), addWindow(env)]
+    assert.equal(st(env, 'snapAssist'), false, 'off by default')
+    dropOnCard(env, a, 0, 'left')
+    edgeSnap(env, b, 'right')
+    keySnap(env, c, 'topLeft')
+    assert.equal(env.timers.assist.running, false)
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.deepEqual(env.manages, [])
+    assert.deepEqual(env.raises, [])
+    assert.ok(!env.logs.some((l) => l.includes('assist')), 'not even a log line')
+})
+
+test('no other window opens nothing', () => {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B] })
+    const a = addWindow(env)
+    // Not offerable: another monitor, minimized, another desktop, skips the
+    // switcher (our own windows), not resizable.
+    addWindow(env, { output: B, x: 2300 })
+    addWindow(env).minimized = true
+    addWindow(env, { desktops: [D2] })
+    addWindow(env).skipSwitcher = true
+    addWindow(env).resizeable = false
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    // A full screen of zones: no empty zone, nothing to show either.
+    const full = assistSetup()
+    const [x, y] = [addWindow(full), addWindow(full)]
+    keySnap(full, y, 'right')
+    keySnap(full, x, 'left')
+    addWindow(full)
+    settle(full)
+    assert.equal(st(full, 'assistActive'), false)
+})
+
+test('a tile holding only a minimized window or another desktop\'s window is empty', () => {
+    const env = assistSetup()
+    const [a, b, c, d] = [addWindow(env), addWindow(env), addWindow(env, { desktops: [D2] }), addWindow(env)]
+    env.placeInTile(b, env.tilesOf(env.Workspace.screens[0]).topRight)
+    b.minimized = true
+    env.placeInTile(c, env.tilesOf(env.Workspace.screens[0]).bottomRight)
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['right'])
+    assert.deepEqual(st(env, 'assistWindows'), [d])
+    // A window there that is shown occupies its quarter.
+    call(env, 'endAssist', 'test')
+    b.minimized = false
+    keySnap(env, a, 'top')
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['bottomRight'])
+    assert.deepEqual(st(env, 'assistWindows'), [d])
+})
+
+test('clicking a card places it with Tile.manage and raises it without activating', () => {
+    const { env, a, b, c, d } = openOnQuarters()
+    assert.equal(env.Workspace.activeWindow, a)
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b])
+    assert.equal(call(env, 'placeInZone', c, 'topRight'), true)
+    assert.deepEqual(env.manages, [{ zone: 'topRight', window: c }])
+    assert.equal(c.tile, env.tilesOf(env.Workspace.screens[0]).topRight)
+    assert.deepEqual(env.raises, [c])
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistPlaced'), [c])
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'the cards move to the next empty zone')
+    assert.deepEqual(st(env, 'assistWindows'), [d, b])
+    assert.deepEqual(env.calls.filter((x) => x.slot), [{ slot: 'TopLeft', window: a }], 'no quick-tile slot for a placement')
+    // Not offered, or not an empty zone: refused without asking KWin.
+    assert.equal(call(env, 'placeInZone', a, 'bottomLeft'), false)
+    assert.equal(call(env, 'placeInZone', b, 'topRight'), false)
+    assert.equal(env.manages.length, 1)
+})
+
+test('filling the last zone activates the last window placed', () => {
+    const { env, b, c, d } = openOnQuarters()
+    call(env, 'placeInZone', b, 'topRight')
+    call(env, 'placeInZone', d, 'bottomRight')
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['bottomLeft'])
+    call(env, 'placeInZone', c, 'bottomLeft')
+    assert.equal(st(env, 'assistActive'), false)
+    assert.equal(env.Workspace.activeWindow, c)
+    assert.deepEqual(st(env, 'assistEmpty'), [])
+    assert.deepEqual(st(env, 'assistWindows'), [])
+    assert.deepEqual(st(env, 'assistPlaced'), [])
+    assert.equal(st(env, 'assistSnapped'), null)
+    // Nothing left to offer after a placement ends it the same way.
+    const one = assistSetup()
+    const [x, y] = [addWindow(one), addWindow(one)]
+    dropOnCard(one, x, 2, 'topLeft')
+    settle(one)
+    call(one, 'placeInZone', y, 'bottomRight')
+    assert.equal(st(one, 'assistActive'), false)
+    assert.equal(one.Workspace.activeWindow, y)
+    assert.ok(assistEnds(one).at(-1).includes('done'))
+})
+
+test('a focus change to another window ends it with nothing activated', () => {
+    const { env, b, c, d } = openOnQuarters()
+    call(env, 'placeInZone', b, 'topRight')
+    env.Workspace.activeWindow = d
+    assert.equal(st(env, 'assistActive'), false)
+    assert.equal(env.Workspace.activeWindow, d, 'the window the user chose keeps the focus')
+    assert.ok(assistEnds(env).at(-1).includes('focus'))
+    assert.equal(call(env, 'placeInZone', c, 'bottomLeft'), false, 'nothing is placed after it ended')
+    assert.equal(env.manages.length, 1)
+})
+
+test('focus moving to a placed window does not end it', () => {
+    const { env, b, c } = openOnQuarters()
+    call(env, 'placeInZone', b, 'topRight')
+    env.Workspace.activeWindow = b // e.g. under the pointer, focus follows mouse
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(call(env, 'placeInZone', c, 'bottomLeft'), true)
+    assert.equal(st(env, 'assistActive'), true)
+    env.Workspace.activeWindow = c
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(assistEnds(env).length, 0)
+})
+
+test('desktop switch, new drag and the snapped window leaving its tile end it', () => {
+    // A desktop switch on the assist's monitor; one on another monitor does not.
+    const [A, B] = twoScreens()
+    let { env } = openOnRight({ screens: [A, B] })
+    env.Workspace.currentDesktopChanged.emit(D1, D2, B)
+    assert.equal(st(env, 'assistActive'), true, 'another monitor\'s desktop')
+    env.Workspace.currentDesktopChanged.emit(D1, D2, A)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('desktop'))
+    // Without per-output desktops KWin names no output.
+    ;({ env } = openOnRight())
+    env.Workspace.currentDesktopChanged.emit(D1)
+    assert.equal(st(env, 'assistActive'), false)
+    // A new drag.
+    let c
+    ;({ env, c } = openOnRight())
+    startDrag(env, c)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('drag'))
+    // The snapped window untiled (or maximized: KWin untiles it).
+    let a
+    ;({ env, a } = openOnRight())
+    env.placeInTile(a, null)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('snapped'))
+    // Monitors changing, and the setting turned off by a reconfigure.
+    ;({ env } = openOnRight())
+    env.Workspace.screensChanged.emit()
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('screens'))
+    ;({ env, a } = openOnRight())
+    env.rt.onSettingsChanged()
+    assert.equal(st(env, 'assistActive'), true, 'a reconfigure that keeps it on')
+    env.config.snapAssist = false
+    env.rt.onSettingsChanged()
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('setting'))
+    assert.equal(env.Workspace.activeWindow, a, 'none of these activates anything')
+})
+
+test('closing windows mid-assist', () => {
+    const { env, a, b, c, d } = openOnQuarters()
+    call(env, 'placeInZone', b, 'topRight')
+    // An offered window closing: its card goes.
+    env.Workspace.stackingOrder.splice(env.Workspace.stackingOrder.indexOf(d), 1)
+    env.Workspace.windowRemoved.emit(d)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistWindows'), [c])
+    // A placed window closing just leaves the bookkeeping.
+    env.Workspace.windowRemoved.emit(b)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistPlaced'), [])
+    // The snapped window closing ends it, nothing activated.
+    env.Workspace.windowRemoved.emit(a)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('snapped'))
+    assert.equal(env.Workspace.activeWindow, a, 'no activation by the assist')
+    // The last offered window closing, nothing placed: it ends quietly.
+    const r = openOnRight()
+    r.env.Workspace.windowRemoved.emit(r.b)
+    assert.equal(st(r.env, 'assistActive'), true)
+    r.env.Workspace.windowRemoved.emit(r.c)
+    assert.equal(st(r.env, 'assistActive'), false)
+    assert.equal(r.env.Workspace.activeWindow, r.a)
+})
+
+test('a refused placement drops the card', () => {
+    const { env, a, b, c, d } = openOnQuarters()
+    d.unmanageable = true
+    assert.equal(call(env, 'placeInZone', d, 'topRight'), false)
+    assert.deepEqual(env.manages, [{ zone: 'topRight', window: d }])
+    assert.deepEqual(env.raises, [])
+    assert.equal(env.Workspace.activeWindow, a)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'the card is gone and stays gone')
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'])
+    // Refused with nothing else to offer, nothing placed: it ends, no activation.
+    const r = openOnRight()
+    r.env.Workspace.windowRemoved.emit(r.c)
+    r.b.unmanageable = true
+    assert.equal(call(r.env, 'placeInZone', r.b, 'right'), false)
+    assert.equal(st(r.env, 'assistActive'), false)
+    assert.equal(r.env.Workspace.activeWindow, r.a)
+    // After a placement, a refusal that leaves nothing: done, the placed one activated.
+    const q = openOnQuarters()
+    call(q.env, 'placeInZone', q.b, 'topRight')
+    q.env.Workspace.windowRemoved.emit(q.c)
+    q.d.unmanageable = true
+    call(q.env, 'placeInZone', q.d, 'bottomLeft')
+    assert.equal(st(q.env, 'assistActive'), false)
+    assert.equal(q.env.Workspace.activeWindow, q.b)
+})
+
+test('successive snaps open one assist', () => {
+    const env = assistSetup()
+    const [a] = [addWindow(env), addWindow(env)]
+    // Meta+Left then Meta+Up within the settle wait: KWin ends in the
+    // top-left quarter; only that snap opens an assist.
+    keySnap(env, a, 'left')
+    keySnap(env, a, 'topLeft')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'])
+    assert.equal(env.logs.filter((l) => l.includes('assist open')).length, 1)
+    // A new snap while one is open ends it and starts a fresh one.
+    keySnap(env, a, 'left')
+    assert.equal(st(env, 'assistActive'), false)
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['right'])
+    assert.equal(env.logs.filter((l) => l.includes('assist open')).length, 2)
+})
+
+test('no assist when the popup snap did not happen', () => {
+    const env = assistSetup()
+    const other = addWindow(env)
+    const w = addWindow(env)
+    addWindow(env)
+    env.Workspace._active = other
+    env.Workspace.refuseActivation = true
+    hoverCard(env, w, 0, 'left')
+    env.Workspace._active = other // a Meta+drag: the dragged window is not active
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [])
+    assert.equal(env.timers.assist.running, false)
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    // The slot ran, but KWin did not tile the window (Tile::manage refused
+    // it): no snap is waiting either.
+    const refused = assistSetup()
+    const x = addWindow(refused)
+    addWindow(refused)
+    hoverCard(refused, x, 0, 'left')
+    x.unmanageable = true
+    finish(x)
+    fireCommit(refused)
+    assert.deepEqual(refused.calls, [{ slot: 'Left', window: x }])
+    assert.equal(x.tile, null)
+    assert.equal(refused.timers.assist.running, false)
+    settle(refused)
+    assert.equal(st(refused, 'assistActive'), false)
+})
+
+test('own placements and final activation open nothing', () => {
+    const { env, b, c, d } = openOnQuarters()
+    for (const [w, zone] of [[b, 'topRight'], [c, 'bottomLeft']]) {
+        call(env, 'placeInZone', w, zone)
+        assert.equal(st(env, 'assistActive'), true, 'its own placement does not end it')
+        assert.equal(env.timers.assist.running, false, 'nor start a new one')
+    }
+    call(env, 'placeInZone', d, 'bottomRight')
+    assert.equal(env.Workspace.activeWindow, d)
+    assert.equal(env.timers.assist.running, false)
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.deepEqual(assistEnds(env).length, 1)
+    assert.ok(assistEnds(env)[0].includes('done'))
+    // The placed windows' zones are remembered: moving one on by keyboard
+    // later is a snap again, keeping its zone (another monitor) is not.
+    keySnap(env, b, 'topRight')
+    assert.equal(env.timers.assist.running, false, 'same zone: not a snap')
 })

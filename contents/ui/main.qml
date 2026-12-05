@@ -58,6 +58,11 @@ PlasmaCore.Dialog {
     function onSettingsChanged() {
         configRevision++
         clearSelection()
+        // Snap Assist turned off: close an open assist, forget a snap.
+        if (!snapAssist) {
+            cancelSnap()
+            endAssist("setting")
+        }
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
     // topGap is the popup's resting offset below the top edge. Clamped so
@@ -203,6 +208,8 @@ PlasmaCore.Dialog {
     property var pendingWindow: null
     // Screen the popup was on at that drop: the snap goes there.
     property var pendingScreen: null
+    // Zone ids of the card that drop was on: the zones Snap Assist offers.
+    property var pendingCardZones: []
     // Set while a drop is being finished if KWin itself handled it (a
     // cancel restoring a tile or maximize, or KWin's own edge tiling), so
     // the popup never snaps on top of that.
@@ -221,6 +228,41 @@ PlasmaCore.Dialog {
     // quick-tiled. Found at drag start; kept after the drop so the cards do
     // not jump back to the default grid during the fly-out.
     property var quickTiles: null
+
+    // ---- Snap Assist state ----
+    // Open while assistActive (its windows exist only then). The snapped
+    // window, its monitor, that monitor's desktop and KWin's quick tiles
+    // there (Logic.quickTilesOf); the empty zones in reading order, each
+    // {id, rect} with rect its quick tile's absoluteGeometry; the windows
+    // offered (stacking order, top first) and those placed so far, in order.
+    property bool assistActive: false
+    property var assistScreen: null
+    property var assistDesktop: null
+    property var assistSnapped: null
+    property var assistTiles: null
+    property var assistEmpty: []
+    property var assistWindows: []
+    property var assistPlaced: []
+    // What the open assist was worked out from (recomputed after every
+    // placement): the snapped window's zone, the snap source ("card" or
+    // "kwin") with the dropped card's zones, and windows no longer offered
+    // (refused by Tile.manage, or closed).
+    property string assistSnappedZone: ""
+    property string assistSource: ""
+    property var assistCardZones: []
+    property var assistExcluded: []
+    // Set while the assist itself calls Tile.manage: the tile changes that
+    // causes are neither a snap nor the snapped window leaving its tile.
+    property bool assistOwnTileChange: false
+    // The latest snap, waiting out assistTimer before the assist opens.
+    property var snapWindow: null
+    property string snapSource: ""
+    property var snapCardZones: []
+    // The window KWin's own edge tiling snapped at the drop being finished.
+    property var kwinSnapWindow: null
+    // Each window's quick zone ("" when not quick-tiled), by internalId: a
+    // tile change outside a drag is a snap only when it changes the zone.
+    property var lastQuickZones: ({})
 
     // Current quick-tile grid splits (relative to the screen), read live
     // from KWin's own tiles. relativeGeometry notifies, so a split that
@@ -326,6 +368,12 @@ PlasmaCore.Dialog {
         connectSignal(Workspace, "windowAdded", connectWindow)
         connectSignal(Workspace, "windowRemoved", onWindowRemoved)
         connectSignal(Workspace, "currentDesktopChanged", onDesktopChanged)
+        // Snap Assist ends on a focus change to a window it did not place
+        // and on any monitor change.
+        connectSignal(Workspace, "windowActivated", onWindowActivated)
+        connectSignal(Workspace, "screensChanged", function() {
+            endAssist("screens")
+        })
         var order = Workspace.stackingOrder
         for (var i = 0; i < order.length; i++) {
             connectWindow(order[i])
@@ -450,10 +498,19 @@ PlasmaCore.Dialog {
             var handledByKWin = function() {
                 if (dragging && dragWindow === window && !window.move) {
                     dropHandled = true
+                    // KWin's own edge tiling put it in a quick tile: a snap
+                    // for Snap Assist (onDrop tells it from a cancel).
+                    kwinSnapWindow = quickZoneOf(window) !== "" ? window : null
                 }
             }
             connectSignal(window, "requestedTileChanged", handledByKWin)
             connectSignal(window, "maximizedAboutToChange", handledByKWin)
+            // Snap Assist: keyboard snaps and the snapped window leaving
+            // its tile. The window's zone is remembered from the start.
+            lastQuickZones[windowKey(window)] = quickZoneOf(window)
+            connectSignal(window, "requestedTileChanged", function() {
+                onTileRequested(window)
+            })
         } catch (e) {
             // This window simply gets no popup.
         }
@@ -467,6 +524,10 @@ PlasmaCore.Dialog {
         hideTimer.stop()
         // A snap still pending from an earlier drop is stale now.
         clearPending()
+        // So is a Snap Assist open or waiting to open.
+        cancelSnap()
+        endAssist("drag")
+        kwinSnapWindow = null
         dragWindow = window
         dropHandled = false
         dragStartPos = Qt.point(window.x, window.y)
@@ -510,6 +571,10 @@ PlasmaCore.Dialog {
     function onDesktopChanged(previous, current, output) {
         if (dragging && (!output || output === dragScreen)) {
             retarget()
+        }
+        // Snap Assist ends on a desktop switch on its monitor.
+        if (assistActive && (!output || output === assistScreen)) {
+            endAssist("desktop")
         }
     }
 
@@ -684,6 +749,8 @@ PlasmaCore.Dialog {
         // started the move, then released or cancelled in place).
         var unmoved = Math.abs(window.x - dragStartPos.x) < 1 && Math.abs(window.y - dragStartPos.y) < 1
         var chosen = dropHandled || unmoved ? "" : highlightedZone
+        // The card the zone was chosen on (cleared with the drag below).
+        var chosenCard = chosen !== "" ? layouts[highlightedLayout] : null
         if (chosen === "" && highlightedZone !== "" && debugLog) {
             console.info("[kde-snap-overlay] drop cancelled, unmoved or handled by KWin, not snapping")
         }
@@ -692,10 +759,20 @@ PlasmaCore.Dialog {
             pendingZone = chosen
             pendingWindow = window
             pendingScreen = dragScreen
+            pendingCardZones = chosenCard ? chosenCard.zones.map(function (z) { return z.id }) : []
             // Delay so KWin has committed the drop before we snap the window.
             // restart(), not start(): start() is a no-op on a running timer,
             // which would fire a quick second drop early.
             commitTimer.restart()
+        }
+        // KWin's own edge tiling snapped the window: Snap Assist. A cancel
+        // restoring the window's tile also requests a quick tile, but puts
+        // the window back where the drag started (Window::
+        // finishInteractiveMoveResize): not a snap.
+        var kwinSnapped = kwinSnapWindow
+        kwinSnapWindow = null
+        if (kwinSnapped === window && !unmoved && quickZoneOf(window) !== "") {
+            onSnap(window, "kwin", [])
         }
     }
 
@@ -705,10 +782,13 @@ PlasmaCore.Dialog {
         pendingZone = ""
         pendingWindow = null
         pendingScreen = null
+        pendingCardZones = []
     }
 
     // A window going away: reset a drag it was the subject of (if its move
-    // never finished), and forget a snap still pending for it.
+    // never finished), and forget a snap still pending for it. Snap Assist:
+    // the snapped window closing ends it, an offered one leaves the cards,
+    // a placed one just leaves the bookkeeping.
     function onWindowRemoved(window) {
         if (window === pendingWindow) {
             clearPending()
@@ -716,12 +796,32 @@ PlasmaCore.Dialog {
         if (dragging && window === dragWindow) {
             resetDrag(false)
         }
+        try {
+            delete lastQuickZones[windowKey(window)]
+        } catch (e) {
+            // Nothing remembered for it.
+        }
+        if (window === snapWindow) {
+            cancelSnap()
+        }
+        if (!assistActive) {
+            return
+        }
+        if (window === assistSnapped) {
+            endAssist("snapped")
+        } else if (assistPlaced.indexOf(window) >= 0) {
+            assistPlaced = assistPlaced.filter(function (w) { return w !== window })
+        } else if (assistWindows.indexOf(window) >= 0) {
+            assistExcluded = assistExcluded.concat([window])
+            refreshAssist()
+        }
     }
 
     function onCommit() {
         var zone = pendingZone
         var window = pendingWindow
         var screen = pendingScreen
+        var cardZones = pendingCardZones
         clearPending()
         // A new drag started meanwhile: the intent is stale.
         if (dragging || !window) {
@@ -750,6 +850,12 @@ PlasmaCore.Dialog {
         // grabbed far off-centre can have its centre on another monitor.
         moveToScreen(window, screen)
         Workspace[slot]()
+        // Snap Assist, for the zones of the card dropped on, once the slot
+        // has quick-tiled the window. (The slot's tile change already counted
+        // as a keyboard snap; this, the latest, replaces it.)
+        if (quickZoneOf(window) !== "") {
+            onSnap(window, "card", cardZones)
+        }
     }
 
     // Send a window whose centre is not on `screen` there (if that screen is
@@ -768,6 +874,282 @@ PlasmaCore.Dialog {
             console.info("[kde-snap-overlay] window centre off the drop screen, sending it to", screen.name)
         }
         Workspace.sendClientToScreen(window, screen)
+    }
+
+    // ---- Snap Assist ----
+    // After a snap into a KWin quick tile, the empty zones of that monitor
+    // are offered to the other windows there (docs/superpowers/specs/
+    // 2026-12-06-snap-assist-3a-design.md). The decisions are Logic's; this
+    // part follows the snaps and KWin's tiles. Placing uses Tile.manage,
+    // which neither activates nor raises; nothing is activated until the
+    // assist ends by filling up, then the last window placed.
+
+    // The key lastQuickZones remembers a window by.
+    function windowKey(window) {
+        return String(window.internalId)
+    }
+
+    // The quick zone a window's requested tile is ("" for none, or a custom
+    // Meta+T tile).
+    function quickZoneOf(window) {
+        try {
+            var tile = window ? window.tile : null
+            if (!Logic.quickTilesOf(tile)) {
+                return ""
+            }
+            var g = tile.relativeGeometry
+            return g ? Logic.quickZoneFor(g.x, g.y, g.width, g.height) : ""
+        } catch (e) {
+            return ""
+        }
+    }
+
+    // Whether a window is shown on a desktop.
+    function isOnDesktop(window, desktop) {
+        if (window.onAllDesktops) {
+            return true
+        }
+        var desktops = window.desktops
+        for (var i = 0; desktops && i < desktops.length; i++) {
+            if (desktops[i] === desktop || (desktop && desktops[i] && desktops[i].id === desktop.id)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // A window's requested tile changed (Window::requestTile, synchronous).
+    // Outside a drag, a change of its quick zone is a snap (Meta+arrow, or
+    // a repeat sending it on to the next monitor); keeping the zone is a
+    // move (Meta+Shift+arrow, KWin re-homing windows). The assist's own
+    // placements are neither a snap nor the snapped window leaving.
+    function onTileRequested(window) {
+        var key = windowKey(window)
+        var previous = lastQuickZones[key] || ""
+        var zone = quickZoneOf(window)
+        lastQuickZones[key] = zone
+        if (assistOwnTileChange) {
+            return
+        }
+        if (assistActive && window === assistSnapped && window.tile !== assistTiles[assistSnappedZone]) {
+            endAssist("snapped")
+        }
+        if (snapAssist && !dragging && Logic.isKeyboardSnap(previous, zone)) {
+            onSnap(window, "kwin", [])
+        }
+    }
+
+    // A snap into a quick tile ("card": dropped on the popup, with the
+    // card's zone ids; "kwin": KWin's edge tiling or the keyboard). An open
+    // assist gives way; the new one opens once KWin has applied the tile
+    // (assistTimer), for the latest snap only.
+    function onSnap(window, source, cardZones) {
+        if (!snapAssist || !window) {
+            return
+        }
+        endAssist("snap")
+        snapWindow = window
+        snapSource = source
+        snapCardZones = cardZones || []
+        assistTimer.restart()
+    }
+
+    // Forget a snap waiting for assistTimer.
+    function cancelSnap() {
+        assistTimer.stop()
+        snapWindow = null
+        snapSource = ""
+        snapCardZones = []
+    }
+
+    // The empty zones ({id, rect}, reading order) and the windows to offer
+    // for them (stacking order, top first), from KWin's quick tiles now. A
+    // tile is occupied by a window in it that is on the desktop and not
+    // minimized; the snapped window's own zone always is.
+    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop) {
+        var occupiedZones = [snappedZone]
+        var occupiedWindows = [snapped]
+        for (var i = 0; i < Logic.ZONE_IDS.length; i++) {
+            var id = Logic.ZONE_IDS[i]
+            var held = tiles[id] ? tiles[id].windows : null
+            for (var k = 0; held && k < held.length; k++) {
+                var w = held[k]
+                if (!w || w.minimized || !isOnDesktop(w, desktop)) {
+                    continue
+                }
+                if (occupiedZones.indexOf(id) < 0) {
+                    occupiedZones.push(id)
+                }
+                if (occupiedWindows.indexOf(w) < 0) {
+                    occupiedWindows.push(w)
+                }
+            }
+        }
+        var empty = []
+        var zones = Logic.assistZones(source, snappedZone, cardZones, occupiedZones)
+        for (var j = 0; j < zones.length; j++) {
+            var g = tiles[zones[j]] ? tiles[zones[j]].absoluteGeometry : null
+            if (g && g.width > 0 && g.height > 0) {
+                empty.push({ id: zones[j], rect: { x: g.x, y: g.y, width: g.width, height: g.height } })
+            }
+        }
+        var offered = []
+        var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows }
+        var order = Workspace.stackingOrder
+        for (var n = order.length - 1; n >= 0; n--) {
+            if (assistExcluded.indexOf(order[n]) < 0 && Logic.isAssistCandidate(order[n], ctx)) {
+                offered.push(order[n])
+            }
+        }
+        return { empty: empty, windows: offered }
+    }
+
+    // assistTimer ran out: open the assist for the latest snap, if the
+    // setting is on, no drag runs, the window is still in that quick tile,
+    // and there is an empty zone and a window to offer.
+    function openAssist() {
+        var window = snapWindow
+        var source = snapSource
+        var cardZones = snapCardZones
+        cancelSnap()
+        if (!snapAssist || dragging || !window) {
+            return
+        }
+        try {
+            var zone = quickZoneOf(window)
+            var tiles = zone !== "" ? Logic.quickTilesOf(window.tile) : null
+            if (!tiles || tiles[zone] !== window.tile) {
+                if (debugLog) {
+                    console.info("[kde-snap-overlay] assist skipped, the window left its quick tile")
+                }
+                return
+            }
+            var screen = window.output
+            var desktop = desktopFor(screen)
+            endAssist("snap")
+            assistExcluded = []
+            var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop)
+            if (offer.empty.length === 0 || offer.windows.length === 0) {
+                if (debugLog) {
+                    console.info("[kde-snap-overlay] assist skipped,", offer.empty.length, "empty zones,",
+                        offer.windows.length, "windows to offer")
+                }
+                return
+            }
+            assistScreen = screen
+            assistDesktop = desktop
+            assistSnapped = window
+            assistTiles = tiles
+            assistSnappedZone = zone
+            assistSource = source
+            assistCardZones = cardZones
+            assistPlaced = []
+            assistEmpty = offer.empty
+            assistWindows = offer.windows
+            assistActive = true
+            if (debugLog) {
+                console.info("[kde-snap-overlay] assist open", source, zone,
+                    "zones=" + offer.empty.map(function (z) { return z.id }).join(","),
+                    "windows=" + offer.windows.length, "screen=" + (screen ? screen.name : "?"))
+            }
+        } catch (e) {
+            // Tile tree not reachable: no assist.
+        }
+    }
+
+    // Work the open assist out again from KWin's tiles. It ends once no
+    // empty zone or no window to offer is left: by completion if it placed
+    // a window (which then gets the focus), quietly otherwise.
+    function refreshAssist() {
+        if (!assistActive) {
+            return
+        }
+        var offer = null
+        try {
+            offer = assistOffer(assistTiles, assistSnapped, assistSnappedZone, assistSource,
+                assistCardZones, assistScreen, assistDesktop)
+        } catch (e) {
+            // Tile tree gone (its output removed): nothing to offer.
+            offer = { empty: [], windows: [] }
+        }
+        if (offer.empty.length === 0 || offer.windows.length === 0) {
+            endAssist(assistPlaced.length > 0 ? "done" : "empty")
+            return
+        }
+        assistEmpty = offer.empty
+        assistWindows = offer.windows
+    }
+
+    // Tile an offered window into an empty zone with KWin's own tiling
+    // (Tile.manage), then raise it; no activation. A window KWin refuses
+    // (no longer resizable, gone to another desktop) is no longer offered.
+    // Either way the assist is worked out again. Returns whether it took.
+    function placeInZone(window, zoneId) {
+        if (!assistActive || assistWindows.indexOf(window) < 0
+            || !assistEmpty.some(function (z) { return z.id === zoneId })) {
+            return false
+        }
+        var tile = assistTiles[zoneId]
+        var placed = false
+        assistOwnTileChange = true
+        try {
+            placed = !!(tile && tile.manage(window))
+        } catch (e) {
+            placed = false
+        } finally {
+            assistOwnTileChange = false
+        }
+        if (placed) {
+            assistPlaced = assistPlaced.concat([window])
+            if (Workspace.raiseWindow) {
+                Workspace.raiseWindow(window)
+            }
+        } else {
+            assistExcluded = assistExcluded.concat([window])
+        }
+        if (debugLog) {
+            console.info("[kde-snap-overlay] assist place", zoneId, placed ? "tiled" : "refused by KWin")
+        }
+        refreshAssist()
+        return placed
+    }
+
+    // Close the assist (assistActive false frees its windows and their
+    // thumbnails). Only "done", the zones filled, activates: the last
+    // window placed. State is cleared first, so that activation is no
+    // focus change to react to.
+    function endAssist(reason) {
+        if (!assistActive) {
+            return
+        }
+        var last = reason === "done" && assistPlaced.length > 0 ? assistPlaced[assistPlaced.length - 1] : null
+        assistActive = false
+        assistScreen = null
+        assistDesktop = null
+        assistSnapped = null
+        assistTiles = null
+        assistEmpty = []
+        assistWindows = []
+        assistPlaced = []
+        assistSnappedZone = ""
+        assistSource = ""
+        assistCardZones = []
+        assistExcluded = []
+        if (debugLog) {
+            console.info("[kde-snap-overlay] assist end", reason)
+        }
+        if (last) {
+            Workspace.activeWindow = last
+        }
+    }
+
+    // The active window changed. Only a window the assist placed may take
+    // the focus without ending it (e.g. one placed under the pointer, with
+    // focus follows mouse).
+    function onWindowActivated(window) {
+        if (assistActive && assistPlaced.indexOf(window) < 0) {
+            endAssist("focus")
+        }
     }
 
     // Dialog's default property only accepts Items, so all UI and non-Item
@@ -911,6 +1293,14 @@ PlasmaCore.Dialog {
             id: commitTimer
             interval: 80
             onTriggered: onCommit()
+        }
+
+        // Snap Assist's settle wait: opens the assist once KWin has applied
+        // the latest snap's tile.
+        Timer {
+            id: assistTimer
+            interval: 150
+            onTriggered: openAssist()
         }
 
         // Dwell timer for the fullscreen overlay (FancyZones-style rest):
