@@ -399,6 +399,40 @@ def s_band_hugs_popup(sb_factory):
         sb.release()
 
 
+def s_settings_apply_on_reconfigure(sb_factory):
+    """A change to the script's settings applies when KWin reconfigures (what
+    the KWin Scripts dialog's Apply leads to after a reconfigure): with
+    activationMargin 60 the band reaches 30 px beside the popup; after the
+    key is set to 0 and KWin reconfigures it no longer does."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.open_window("W", g[0] + 300, 400, 800, 500)
+        left = None
+        for margin in (None, 0):
+            if margin is not None:
+                sb.set_script_config(activationMargin=margin)
+                sb.reconfigure()
+                sb.settle(0.5)
+            grab = titlebar(sb, "W")
+            sb.drag([grab, (mid, 300), (mid, 120)], release=False, hold_ms=300)
+            p = popup(sb)
+            check(p is not None, "setup: popup not mapped at the band's centre")
+            if left is None:
+                left = p["geo"]["x"] - 30
+            sb.hover(left, g[1] + 120, ms=400)
+            p = popup(sb)
+            peeking = p is not None and p["geo"]["y"] + p["geo"]["h"] > g[1]
+            shot(sb, "settings-margin-%s" % margin)
+            sb.release()
+            if margin is None:
+                check(peeking, "precondition: 30 px beside the popup the default band must reveal it")
+            else:
+                check(not peeking, "after activationMargin=0 and a reconfigure the popup peeks 30 px "
+                      "beside it, expected hidden (settings read only once)")
+            sb.settle(0.5)
+
+
 def s_no_shadow_line(sb_factory):
     """Nothing of the retracted popup, not even its theme shadow (drawn
     outside the window), may show along the top edge: single monitor, and
@@ -713,6 +747,7 @@ SCENARIOS = [
     s_retracted_never_visible,
     s_peek_unchanged,
     s_band_hugs_popup,
+    s_settings_apply_on_reconfigure,
     s_no_shadow_line,
     s_first_drag_no_flash,
     s_escape_never_snaps,

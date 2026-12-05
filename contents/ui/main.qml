@@ -39,43 +39,56 @@ PlasmaCore.Dialog {
     }
 
     // ---- Configuration ----
-    readonly property int activationDistance: Logic.clampNumber(KWin.readConfig("activationDistance", 150), 150, 100, 400)
+    // Bumped when KWin reconfigures (Options.configChanged, below). Every
+    // setting reads through readSetting, which depends on it, so each
+    // binding re-evaluates and a change made in the KWin Scripts dialog
+    // applies without reloading the script (that dialog never tells KWin:
+    // docs/kwin-notes.md).
+    property int configRevision: 0
+    function readSetting(key, fallback) {
+        configRevision
+        return KWin.readConfig(key, fallback)
+    }
+    function onSettingsChanged() {
+        configRevision++
+    }
+    readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
     // topGap is the popup's resting offset below the top edge. Clamped so
     // the whole card row (cardInsetTop + pad + cardH below the popup's top)
     // always lands inside the band.
-    readonly property int topGap: Logic.clampNumber(KWin.readConfig("topGap", 25), 25, 0,
+    readonly property int topGap: Logic.clampNumber(readSetting("topGap", 25), 25, 0,
         Math.max(activationDistance - (cardInsetTop + pad + cardH), 0))
     // Cursor distance from the screen top below which the popup fully drops
     // (two-stage KZones-style reveal: peek sliver beyond this, full panel
     // within it). Defaults to KZones' trigger distance
     // (zoneSelectorTriggerDistance 1 -> 1*50+25 = 75px).
-    readonly property int showDistance: Logic.clampNumber(KWin.readConfig("showDistance", 75), 75,
+    readonly property int showDistance: Logic.clampNumber(readSetting("showDistance", 75), 75,
         topGap + 10, Math.max(activationDistance - 10, topGap + 10))
     // How far (px) the trigger band reaches beyond the popup on each side
     // (Logic.bandSpan), so the popup only wakes near itself and drags toward
     // the top corners (KWin's quarter-tiling) leave it alone, unless the
     // margin is so large that the band spans the screen.
-    readonly property int activationMargin: Logic.clampNumber(KWin.readConfig("activationMargin", 60), 60, 0, 500)
+    readonly property int activationMargin: Logic.clampNumber(readSetting("activationMargin", 60), 60, 0, 500)
 
     // ---- Overlay behavior (FancyZones' animation model) ----
     // Dwell time (ms) the cursor must rest on one zone before the fullscreen
     // overlay engages. The popup cards highlight instantly; only the big
     // screen overlay waits, so sweeping across the cards never pops it.
     // 0 = engage instantly (FancyZones' own behavior).
-    readonly property int highlightDelay: Logic.clampNumber(KWin.readConfig("highlightDelay", 150), 150, 0, 500)
+    readonly property int highlightDelay: Logic.clampNumber(readSetting("highlightDelay", 150), 150, 0, 500)
     // Fade-in duration (ms) of the overlay — FancyZones' FadeInDurationMillis
     // 200, a linear alpha ramp. This is the ONLY animation in the overlay:
     // upstream redraws zone switches instantly and hides instantly, and so
     // do we. 0 = instant.
-    readonly property int overlayFadeIn: Logic.clampNumber(KWin.readConfig("overlayFadeIn", 200), 200, 0, 1000)
+    readonly property int overlayFadeIn: Logic.clampNumber(readSetting("overlayFadeIn", 200), 200, 0, 1000)
     // Alpha of the overlay's accent fill — FancyZones' highlightOpacity
     // (default 50). The border stays near-opaque; colors remain the live
     // Kirigami tokens.
-    readonly property real highlightOpacity: Logic.clampNumber(KWin.readConfig("highlightOpacity", 50), 50, 5, 100) / 100
+    readonly property real highlightOpacity: Logic.clampNumber(readSetting("highlightOpacity", 50), 50, 5, 100) / 100
     // Journal diagnostics (grid source per drag/screen, overlay engage/
     // switch/map, skipped snaps), off by default. Read with:
     //   journalctl --user -b | grep kde-snap-overlay
-    readonly property bool debugLog: KWin.readConfig("debugLog", false)
+    readonly property bool debugLog: readSetting("debugLog", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
     readonly property int cardW: 130
@@ -713,6 +726,14 @@ PlasmaCore.Dialog {
     Item {
         implicitWidth: zoneSelector.implicitWidth
         implicitHeight: zoneSelector.implicitHeight
+
+        // KWin emits Options.configChanged on every reconfigure (its
+        // reconfigure D-Bus call, a changed kwinrc). Lives in this Item:
+        // the Dialog's default property takes only its one content Item.
+        Connections {
+            target: Options
+            function onConfigChanged() { popup.onSettingsChanged() }
+        }
 
         // KZones-style selector (forked from KZones' Selector.qml): the row
         // of three layout cards. The panel skin is this Dialog's own theme
