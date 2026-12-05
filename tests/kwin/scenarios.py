@@ -71,16 +71,33 @@ def screen_of(sb, name):
     raise Fail("no screen " + name)
 
 
+# Our two caption-less internal windows are told apart by height, which holds
+# for any card count: the popup is one or two card rows (106 or 186 px), while
+# the zone overlay covers a whole work area (>= 540 px even at 200 % scale).
+# Width cannot tell them apart: seven cards make a popup ~1006 px wide. The
+# test panel (open_panel) is a third caption-less window: a short strip as
+# wide as its screen, which the popup never is (the cards wrap first).
+POPUP_MAX_H = 300
+
+
+def internal_windows(sb):
+    """Visible caption-less windows that are not a panel strip."""
+    st = sb.state()
+    widths = {s["name"]: s["geo"]["w"] for s in st["screens"]}
+    return [w for w in st["windows"]
+            if w["caption"] == "" and w["visible"] and
+            not (w["geo"]["h"] < POPUP_MAX_H and w["geo"]["w"] >= widths.get(w["output"], 0))]
+
+
 def popup(sb):
-    """Our selector dialog: the small caption-less internal window."""
-    c = [w for w in sb.state()["windows"]
-         if w["caption"] == "" and w["geo"]["w"] < 800 and w["visible"]]
+    """Our selector dialog: the short caption-less internal window."""
+    c = [w for w in internal_windows(sb) if w["geo"]["h"] < POPUP_MAX_H]
     return c[0] if c else None
 
 
 def overlay(sb):
-    c = [w for w in sb.state()["windows"]
-         if w["caption"] == "" and w["geo"]["w"] >= 800 and w["visible"]]
+    """The zone overlay: the tall caption-less internal window."""
+    c = [w for w in internal_windows(sb) if w["geo"]["h"] >= POPUP_MAX_H]
     return c[0] if c else None
 
 
@@ -94,17 +111,25 @@ def card_origin(index, count, cols):
 
 def zone_point(p, zone, layout_index=None, cards=3, h=0.5, v=0.5):
     """Centre of a zone's mini-target on card `layout_index` (default: the
-    zone's card among the default three) of the `cards` cards the popup
-    shows. The columns are read off the popup's measured width (cards,
-    padding and the Breeze frame, as POPUP_W), and the card grid is centred
-    in the dialog frame; good to a few px, and every zone is >= 39x21 px."""
+    zone's card among the default three) of the popup `p`, which must show
+    exactly `cards` cards (pass `cards=` for any other count: the default
+    is three). The columns and rows are read off the popup's measured size
+    (cards, padding and the Breeze frame, as POPUP_W), and the card grid is
+    centred in the dialog frame; good to a few px, and every zone is >= 39x21
+    px. A popup that cannot be `cards` balanced cards wide (a wrong or
+    forgotten `cards=`) fails loudly instead of hovering the wrong place."""
     px, py, pw, ph = rect(p["geo"])
     if layout_index is None:
         layout_index = LAYOUT_OF[zone]
-    cols = max(1, min(cards, round((pw - (POPUP_W - ROW_W) + GAP) / (CARD_W + GAP))))
-    rows = -(-cards // cols)
+    frame_w = POPUP_W - ROW_W  # padding plus Breeze frame, the same on both axes
+    cols = round((pw - frame_w + GAP) / (CARD_W + GAP))
+    rows = round((ph - frame_w + GAP) / (CARD_H + GAP))
     grid_w = cols * CARD_W + (cols - 1) * GAP
     grid_h = rows * CARD_H + (rows - 1) * GAP
+    check(cols >= 1 and rows >= 1 and abs(pw - (grid_w + frame_w)) <= 4 and abs(ph - (grid_h + frame_w)) <= 4
+          and cols * rows >= cards and cols == -(-cards // rows),
+          "zone_point: the popup %sx%s is not a balanced grid of %d cards (%dx%d measured); "
+          "pass cards= for a popup of another card count" % (pw, ph, cards, cols, rows))
     ox, oy = card_origin(layout_index, cards, cols)
     x0 = px + (pw - grid_w) / 2 + ox
     y0 = py + (ph - grid_h) / 2 + oy
@@ -176,13 +201,15 @@ def titlebar(sb, caption, dx=None):
     return (g[0] + (g[2] / 2 if dx is None else dx), g[1] + 14)
 
 
-def snap_via_popup(sb, caption, grab, band_point, zone, name, meta=False, h=0.5, v=0.5):
+def snap_via_popup(sb, caption, grab, band_point, zone, name, meta=False, h=0.5, v=0.5,
+                   layout_index=None, cards=3):
     """Drag `caption` from `grab` into the band at `band_point`, hover `zone`
-    on the popup, drop. Returns (popup, overlay, window-after)."""
+    on the popup (on card `layout_index` of `cards` cards, see zone_point),
+    drop. Returns (popup, overlay, window-after)."""
     sb.drag([grab, (band_point[0], band_point[1] + 150), band_point], release=False, meta=meta)
     p = popup(sb)
     check(p is not None, "popup not shown at " + str(band_point))
-    sb.hover(*zone_point(p, zone, h=h, v=v), ms=450)
+    sb.hover(*zone_point(p, zone, layout_index=layout_index, cards=cards, h=h, v=v), ms=450)
     p = popup(sb)
     o = overlay(sb)
     shot(sb, name)
@@ -416,6 +443,85 @@ def s_band_hugs_popup(sb_factory):
             check(peeking == reveals, "cursor %s the popup: popup %s, expected %s"
                   % (label, "peeks" if peeking else "hidden", "peeking" if reveals else "hidden"))
         sb.release()
+
+
+def s_half_quarters_card(sb_factory):
+    """The optional "left half + right quarters" card (4th card): dropping on
+    its topRight lands in that monitor's top-right quick tile, on its left in
+    the left half; on one and on two monitors."""
+    for outputs in (1, 2):
+        with sb_factory(outputs=outputs, script_config={"layoutLeftHalfRightQuarters": "true"}) as sb:
+            scr = "Virtual-%d" % (outputs - 1)
+            g = screen_of(sb, scr)
+            for zone in ("topRight", "left"):
+                caption = "W" + zone
+                sb.open_window(caption, g[0] + 300, 300, 800, 500)
+                p, o, w = snap_via_popup(sb, caption, titlebar(sb, caption), (g[0] + g[2] / 2, g[1] + 40),
+                                         zone, "half-quarters-%d-%s" % (outputs, zone), layout_index=3, cards=4)
+                check(p is not None and abs(p["geo"]["w"] - (4 * CARD_W + 3 * GAP + 2 * PAD + 8)) <= 4,
+                      "setup: the popup does not show four cards: %s" % (p and p["geo"]))
+                check(near(rect(w["geo"]), zone_rect(g, zone)),
+                      "%d monitor(s): drop on %s: window at %s, expected %s" % (outputs, zone, w["geo"], zone_rect(g, zone)))
+
+
+def s_seven_cards_band(sb_factory):
+    """All seven cards on 1920 px: a ~1006 px wide popup whose trigger band
+    still hugs it: 30 px beside it reveals, 100 px beside it does not."""
+    cfg = {k: "true" for k in ("layoutLeftHalfRightQuarters", "layoutRightHalfLeftQuarters",
+                               "layoutTopHalfBottomQuarters", "layoutBottomHalfTopQuarters")}
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.open_window("W", g[0] + 300, 400, 800, 500)
+        sb.drag([titlebar(sb, "W"), (mid, 300), (mid, 120)], release=False, hold_ms=300)
+        p = popup(sb)
+        check(p is not None, "setup: popup not mapped at the band's centre: %s" % (p,))
+        px, pw = p["geo"]["x"], p["geo"]["w"]
+        check(abs(pw - 1006) <= 4, "setup: popup is %s px wide, seven cards should make ~1006" % pw)
+        for label, x, reveals in (("30 px left of", px - 30, True), ("100 px left of", px - 100, False),
+                                  ("30 px right of", px + pw + 30, True), ("100 px right of", px + pw + 100, False)):
+            sb.hover(x, g[1] + 120, ms=400)
+            p = popup(sb)
+            peeking = p is not None and p["geo"]["y"] + p["geo"]["h"] > g[1]
+            shot(sb, "seven-" + label.replace(" ", "-"))
+            check(peeking == reveals, "cursor %s the seven-card popup: popup %s, expected %s"
+                  % (label, "peeks" if peeking else "hidden", "peeking" if reveals else "hidden"))
+        sb.release()
+
+
+def s_rows_on_narrow_screen(sb_factory):
+    """Seven cards on a 960 px (200 % scale) output wrap to two rows. The
+    popup stays within the output, and a card on the second row, below the
+    150 px trigger band, is still reachable: the popup stays up and the drop
+    tiles bottom-left."""
+    cfg = {k: "true" for k in ("layoutLeftHalfRightQuarters", "layoutRightHalfLeftQuarters",
+                               "layoutTopHalfBottomQuarters", "layoutBottomHalfTopQuarters")}
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        sb.layout(**{"Virtual-0": {"scale": 2}})
+        g = screen_of(sb, "Virtual-0")
+        check(g[2] == 960, "setup: scale not applied: %s" % (g,))
+        sb.open_window("W", g[0] + 100, 150, 600, 300)
+        mid = g[0] + g[2] / 2
+        sb.drag([titlebar(sb, "W"), (mid, 190), (mid, g[1] + 40)], release=False, hold_ms=300)
+        p = popup(sb)
+        check(p is not None, "setup: popup not shown")
+        check(abs(p["geo"]["h"] - (2 * CARD_H + GAP + 2 * PAD + 8)) <= 4,
+              "setup: the popup is %s px high, two rows expected" % p["geo"]["h"])
+        px, py, pw, ph = rect(p["geo"])
+        check(px >= g[0] and px + pw <= g[0] + g[2] and py >= g[1] and py + ph <= g[1] + g[3],
+              "the popup %s is not within the output %s" % (p["geo"], g))
+        pt = zone_point(p, "bottomLeft", layout_index=5, cards=7)
+        check(pt[1] - g[1] > 150, "setup: card 5 is not below the 150 px band (y=%s)" % (pt[1] - g[1]))
+        sb.hover(*pt, ms=450)
+        p = popup(sb)
+        shot(sb, "rows-card5")
+        check(p is not None and p["geo"]["y"] == g[1] + TOP_GAP,
+              "the popup retracted on the second row: %s" % (p and p["geo"]))
+        sb.release()
+        time.sleep(0.3)
+        w = sb.window("W")
+        check(near(rect(w["geo"]), zone_rect(g, "bottomLeft")),
+              "window at %s, expected %s" % (w["geo"], zone_rect(g, "bottomLeft")))
 
 
 def s_settings_apply_on_reconfigure(sb_factory):
@@ -766,6 +872,9 @@ SCENARIOS = [
     s_retracted_never_visible,
     s_peek_unchanged,
     s_band_hugs_popup,
+    s_half_quarters_card,
+    s_seven_cards_band,
+    s_rows_on_narrow_screen,
     s_settings_apply_on_reconfigure,
     s_no_shadow_line,
     s_first_drag_no_flash,

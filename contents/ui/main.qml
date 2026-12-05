@@ -551,9 +551,17 @@ PlasmaCore.Dialog {
         // in.
         var band = Logic.bandSpan(screenArea.x, screenArea.width,
             Math.max(width, zoneSelector.implicitWidth + frameWidth), activationMargin)
-        var inBand =
+        // The popup itself counts as band too (enlarged by the 6px leave
+        // margin): with many cards on a narrow screen a second row lies
+        // below activationDistance, and the popup must not retract under
+        // the cursor that is reaching for it. Never above the work area: a
+        // top panel's strip is not band, whatever the popup's rect covers.
+        var g = zoneSelector.mapToGlobal(Qt.point(0, 0))
+        var hovering = pointInRect(pos, Qt.rect(g.x, g.y, zoneSelector.width, zoneSelector.height))
+        var overPopup = pos.y >= screenArea.y && pointInRect(pos, Qt.rect(g.x - 6, g.y - 6, zoneSelector.width + 12, zoneSelector.height + 12))
+        var inBand = overPopup || (
             pos.y >= screenArea.y && pos.y <= screenArea.y + activationDistance &&
-            pos.x >= band.left && pos.x <= band.right
+            pos.x >= band.left && pos.x <= band.right)
         if (inBand) {
             // Back inside the band: reveal the selector again. The dialog
             // stays mapped for the whole drag (mapped at the grab, hidden
@@ -568,8 +576,6 @@ PlasmaCore.Dialog {
             // full drop within showDistance of the top. Hovering the selector
             // (panel + chrome) keeps it fully shown (the popup never slides
             // out from under the cursor).
-            var g = zoneSelector.mapToGlobal(Qt.point(0, 0))
-            var hovering = pointInRect(pos, Qt.rect(g.x, g.y, zoneSelector.width, zoneSelector.height))
             fullZone = hovering || (pos.y - screenArea.y) < showDistance
             // Card-grid origin exactly as the Selector lays it out: its
             // insets are pad plus the shadow compensation on top/left, and
