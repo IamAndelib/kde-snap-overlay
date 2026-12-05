@@ -174,7 +174,7 @@ class Wayland:
 
 class Sandbox:
     def __init__(self, outputs=2, width=1920, height=1080, script_config=None,
-                 windows_config=None, desktops=1, outline=False, keep=False):
+                 windows_config=None, desktops=1, outline=False, plugins=None, keep=False):
         self.outputs = outputs
         self.width = width
         self.height = height
@@ -185,6 +185,9 @@ class Sandbox:
         # looks first (XDG_DATA_HOME/kwin/outline/plasma/outline.qml), as
         # install.sh does; KWin loads it at the session's first highlight.
         self.outline = outline
+        # Extra kwinrc [Plugins] keys, e.g. {"diminactiveEnabled": "true"}
+        # to run with an effect a real desktop may have on.
+        self.plugins = plugins or {}
         self.keep = keep
         self.procs = []
         self.clients = []
@@ -234,8 +237,9 @@ class Sandbox:
 
     def _write_config(self):
         cfg = self.root / "config"
-        lines = ["[Plugins]", PKG_ID + "Enabled=true", "",
-                 "[Script-" + PKG_ID + "]"]
+        lines = ["[Plugins]", PKG_ID + "Enabled=true"]
+        lines += ["%s=%s" % kv for kv in self.plugins.items()]
+        lines += ["", "[Script-" + PKG_ID + "]"]
         lines += ["%s=%s" % kv for kv in self.script_config.items()]
         lines += ["", "[Windows]"] + ["%s=%s" % kv for kv in self.windows_config.items()]
         lines += ["", "[Desktops]", "Number=%d" % self.desktops, "Rows=1"]

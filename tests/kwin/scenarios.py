@@ -961,12 +961,16 @@ def tinted_span(cap, y, colour):
     return (xs[0], xs[-1]) if xs else None
 
 
-def _edge_highlight_left(sb_factory, ours):
+def _edge_highlight_left(sb_factory, ours, plugins=None):
     """One monitor, a drag held at the left edge; returns what the
     highlight drew at a point deep in the left half, the zone overlay's
     fill, the empty desktop there, the tinted span of that row and where the
     window landed."""
-    with sb_factory(outputs=1, outline=ours) as sb:
+    with sb_factory(outputs=1, outline=ours, plugins=plugins) as sb:
+        for plugin in (plugins or {}):
+            effect = plugin[:-len("Enabled")]
+            check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", effect) == "true",
+                  "precondition: KWin did not load the %s effect" % effect)
         g = screen_of(sb, "Virtual-0")
         sb.open_window("W", 700, 300, 800, 500)
         # Deep in the left half, above where the dragged window ends up
@@ -996,6 +1000,18 @@ def s_edge_highlight_ours(sb_factory):
     half = g[0] + g[2] / 2
     check(span is not None and span[0] <= g[0] + 4 and half - 8 <= span[1] < half,
           "the tinted row spans %s, expected the left half [%d, %d)" % (span, g[0], half))
+
+
+def s_edge_highlight_dim_inactive(sb_factory):
+    """With KWin's Dim Inactive effect on, the edge highlight still reads
+    exactly as the zone overlay. The effect dims every window that is not
+    the active one unless KWin counts it as a popup; the zone overlay is
+    one, so the highlight window must be one too (without a popup's
+    input grab)."""
+    seen, fill, _, _, _ = _edge_highlight_left(sb_factory, ours=True,
+                                               plugins={"diminactiveEnabled": "true"})
+    check(same_colour(seen, fill), "with Dim Inactive the highlight reads %s, the zone overlay %s"
+          % (seen, fill))
 
 
 def s_edge_highlight_default(sb_factory):
@@ -1064,6 +1080,7 @@ SCENARIOS = [
     s_hotplug_mid_drag,
     s_meta_drag_cross,
     s_edge_highlight_ours,
+    s_edge_highlight_dim_inactive,
     s_edge_highlight_default,
     s_edge_highlight_second_monitor,
 ]

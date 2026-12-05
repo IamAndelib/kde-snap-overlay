@@ -8,9 +8,10 @@
 
     Derived from KWin's src/qml/outline/plasma/outline.qml (Plasma 6.8). The
     window, the outline bindings and the grow animation are KWin's; only the
-    drawn item differs: a Rectangle in the look of KDE Snap Overlay's zone
-    overlay (keep the alphas in step with OVERLAY_FILL_ALPHA and
-    OVERLAY_BORDER_ALPHA in contents/code/main.js; a test compares them).
+    window flag Qt.ToolTip (below) and the drawn item differ: a Rectangle in
+    the look of KDE Snap Overlay's zone overlay (keep the alphas in step with
+    OVERLAY_FILL_ALPHA and OVERLAY_BORDER_ALPHA in contents/code/main.js; a
+    test compares them).
     KWin loads this file at the first highlight of a session. Delete it to get
     KWin's default highlight back.
 */
@@ -25,7 +26,10 @@ QuickWindow.Window {
     readonly property int animationDuration: Kirigami.Units.longDuration
     property bool animationEnabled: false
 
-    flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
+    // Qt.ToolTip (ours): KWin then counts the window as a popup, as it does
+    // the zone overlay, so Dim Inactive leaves it undimmed like the overlay;
+    // unlike Qt.Popup it takes no input grab.
+    flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.ToolTip
     color: "transparent"
 
     // outline is a context property
