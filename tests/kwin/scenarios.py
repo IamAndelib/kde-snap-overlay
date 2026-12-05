@@ -19,15 +19,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from sandbox import KEY_ESC, Sandbox, missing_requirements  # noqa: E402
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
-CARD_W, CARD_H, GAP = 130, 70, 10
+CARD_W, CARD_H, GAP, PAD = 130, 70, 10, 14
 ROW_W = 3 * CARD_W + 2 * GAP
 TOP_GAP, PEEK = 25, 15
 # The trigger band reaches MARGIN (activationMargin) beyond the popup on each
 # side; the popup is POPUP_W wide (cards, padding and the Breeze dialog frame).
 MARGIN = 60
-POPUP_W = ROW_W + 2 * 14 + 8
-# Each zone's card (main.js LAYOUTS) and its fractions of the card / screen
-# as (x0, x1, y0, y1), given the grid splits h and v (main.js zoneRectFrac).
+POPUP_W = ROW_W + 2 * PAD + 8
+# Each zone's card among the default three (main.js LAYOUTS) and its
+# fractions of the card / screen as (x0, x1, y0, y1), given the grid splits h
+# and v (main.js zoneRectFrac).
 LAYOUT_OF = {"left": 0, "right": 0, "top": 1, "bottom": 1,
              "topLeft": 2, "topRight": 2, "bottomLeft": 2, "bottomRight": 2}
 
@@ -83,12 +84,30 @@ def overlay(sb):
     return c[0] if c else None
 
 
-def zone_point(p, zone, h=0.5, v=0.5):
-    """Centre of a zone's mini-target in the popup (card row centred in the
-    dialog frame; good to a few px, and every zone is >= 39x21 px)."""
+def card_origin(index, count, cols):
+    """A card's offset in the card grid (main.js cardOrigin): rows of `cols`,
+    a shorter last row centred."""
+    row = index // cols
+    in_row = min(cols, count - row * cols)
+    return ((index % cols) * (CARD_W + GAP) + (cols - in_row) * (CARD_W + GAP) / 2, row * (CARD_H + GAP))
+
+
+def zone_point(p, zone, layout_index=None, cards=3, h=0.5, v=0.5):
+    """Centre of a zone's mini-target on card `layout_index` (default: the
+    zone's card among the default three) of the `cards` cards the popup
+    shows. The columns are read off the popup's measured width (cards,
+    padding and the Breeze frame, as POPUP_W), and the card grid is centred
+    in the dialog frame; good to a few px, and every zone is >= 39x21 px."""
     px, py, pw, ph = rect(p["geo"])
-    x0 = px + (pw - ROW_W) / 2 + LAYOUT_OF[zone] * (CARD_W + GAP)
-    y0 = py + (ph - CARD_H) / 2
+    if layout_index is None:
+        layout_index = LAYOUT_OF[zone]
+    cols = max(1, min(cards, round((pw - (POPUP_W - ROW_W) + GAP) / (CARD_W + GAP))))
+    rows = -(-cards // cols)
+    grid_w = cols * CARD_W + (cols - 1) * GAP
+    grid_h = rows * CARD_H + (rows - 1) * GAP
+    ox, oy = card_origin(layout_index, cards, cols)
+    x0 = px + (pw - grid_w) / 2 + ox
+    y0 = py + (ph - grid_h) / 2 + oy
     fx0, fx1, fy0, fy1 = zone_frac(zone, h, v)
     return (x0 + CARD_W * (fx0 + fx1) / 2, y0 + CARD_H * (fy0 + fy1) / 2)
 
@@ -163,7 +182,7 @@ def snap_via_popup(sb, caption, grab, band_point, zone, name, meta=False, h=0.5,
     sb.drag([grab, (band_point[0], band_point[1] + 150), band_point], release=False, meta=meta)
     p = popup(sb)
     check(p is not None, "popup not shown at " + str(band_point))
-    sb.hover(*zone_point(p, zone, h, v), ms=450)
+    sb.hover(*zone_point(p, zone, h=h, v=v), ms=450)
     p = popup(sb)
     o = overlay(sb)
     shot(sb, name)

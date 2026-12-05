@@ -5,7 +5,7 @@
 /** @typedef {{fx: number, fy: number, fw: number, fh: number}} FracRect */
 /** @typedef {{id: string, slot: string}} ZoneDef */
 /** @typedef {{id: string, zones: ZoneDef[]}} LayoutDef */
-/** @typedef {{slot: string, layout: number, index: number}} ZoneInfo */
+/** @typedef {{layout: number, zone: string}} ZoneHit */
 /**
  * The parts of a KWin Tile read here: its Q_PROPERTYs (docs/kwin-notes.md).
  * Only custom (Meta+T) tiles have layoutDirection.
@@ -110,24 +110,6 @@ var LAYOUT_DEFAULTS = [true, true, true, false, false, false, false];
 // How many cards show when none is enabled (the first ones, the old popup).
 /** @type {number} */
 var DEFAULT_LAYOUT_COUNT = 3;
-
-// LEGACY (removed in Task 3, when the popup is wired to the enabled cards):
-// the zone lookups of the old three-card popup, over the first
-// DEFAULT_LAYOUT_COUNT cards only: every zone id in card order (the old
-// hit-test order) and per zone its owning card and index within it.
-/** @type {string[]} */
-var LEGACY_ZONE_IDS = [];
-/** @type {Object<string, ZoneInfo>} */
-var ZONES = {};
-(function () {
-    for (var li = 0; li < DEFAULT_LAYOUT_COUNT; li++) {
-        for (var zi = 0; zi < LAYOUTS[li].zones.length; zi++) {
-            var z = LAYOUTS[li].zones[zi];
-            LEGACY_ZONE_IDS.push(z.id);
-            ZONES[z.id] = { slot: z.slot, layout: li, index: zi };
-        }
-    }
-})();
 
 // A boolean config value. KWin hands scripts the stored entry, so a
 // hand-edited kwinrc can give a string or a number; anything that is not
@@ -239,18 +221,6 @@ function zoneRectFrac(zoneId, hs, vs) {
     }
 }
 
-// LEGACY (removed in Task 3): index of a zone within its layout, or -1 if it
-// is not in that layout.
-/**
- * @param {string} layoutId
- * @param {string} zoneId
- * @returns {number}
- */
-function zoneIndexInLayout(layoutId, zoneId) {
-    var zone = ZONES[zoneId];
-    return zone && LAYOUTS[zone.layout].id === layoutId ? zone.index : -1;
-}
-
 // KWin slot that applies a zone.
 /**
  * @param {string} zoneId
@@ -260,10 +230,15 @@ function zoneSlot(zoneId) {
     return ZONE_SLOTS[zoneId] || "";
 }
 
-// LEGACY (replaced in Task 3 by a card-aware version): screen-space
-// rectangle of a zone's mini render inside the popup.
+// Screen-space rectangle of a zone's mini render on card `layoutIndex` of
+// the shown cards `layouts`, laid out `cols` per row; (popupX, popupY) is
+// the Selector's top-left without its frame compensation. The card is where
+// the Selector draws it (cardOrigin).
 /**
+ * @param {LayoutDef[]} layouts
+ * @param {number} layoutIndex
  * @param {string} zoneId
+ * @param {number} cols
  * @param {number} popupX
  * @param {number} popupY
  * @param {number} cardW
@@ -274,12 +249,11 @@ function zoneSlot(zoneId) {
  * @param {number} vs
  * @returns {Rect}
  */
-function zoneRectInPopup(zoneId, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
-    var zone = ZONES[zoneId];
-    var li = zone ? zone.layout : 0;
+function zoneRectInPopup(layouts, layoutIndex, zoneId, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
+    var o = cardOrigin(layoutIndex, layouts.length, cols, cardW, cardH, gap);
     var f = zoneRectFrac(zoneId, hs, vs);
-    var cardX = popupX + pad + li * (cardW + gap);
-    var cardY = popupY + pad;
+    var cardX = popupX + pad + o.x;
+    var cardY = popupY + pad + o.y;
     return {
         x: cardX + f.fx * cardW,
         y: cardY + f.fy * cardH,
@@ -343,9 +317,12 @@ function quickTilesOf(tile) {
     return tiles;
 }
 
-// LEGACY (replaced in Task 3 by a card-aware version): the zone id whose
-// card zone contains the given position, or "".
+// The card and zone under the given position, or null: cards in index
+// order, each card's zones in its own order. The same zone id can be on
+// several cards; the card says which one is lit.
 /**
+ * @param {LayoutDef[]} layouts
+ * @param {number} cols
  * @param {number} posX
  * @param {number} posY
  * @param {number} popupX
@@ -356,16 +333,19 @@ function quickTilesOf(tile) {
  * @param {number} pad
  * @param {number} hs
  * @param {number} vs
- * @returns {string}
+ * @returns {ZoneHit | null}
  */
-function hitTestZones(posX, posY, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
-    for (var i = 0; i < LEGACY_ZONE_IDS.length; i++) {
-        var r = zoneRectInPopup(LEGACY_ZONE_IDS[i], popupX, popupY, cardW, cardH, gap, pad, hs, vs);
-        if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
-            return LEGACY_ZONE_IDS[i];
+function hitTestZones(layouts, cols, posX, posY, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
+    for (var li = 0; li < layouts.length; li++) {
+        var zones = layouts[li].zones;
+        for (var zi = 0; zi < zones.length; zi++) {
+            var r = zoneRectInPopup(layouts, li, zones[zi].id, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs);
+            if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
+                return { layout: li, zone: zones[zi].id };
+            }
         }
     }
-    return "";
+    return null;
 }
 
 // How far the trigger band reaches sideways on a screen whose area starts
