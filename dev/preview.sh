@@ -105,6 +105,12 @@ do_restore() {
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key "${PKG_ID}Enabled" true
     [ -n "$QDBUS" ] && "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    # The release has no edge-tiling highlight: remove ours (never a foreign file).
+    local outline="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/outline/plasma/outline.qml"
+    if [ -f "$outline" ] && grep -q 'kde-snap-overlay outline' "$outline"; then
+        rm -f "$outline"
+        echo ">>> Removed the preview's edge-tiling highlight ($outline)."
+    fi
     echo ">>> Installed: $(installed_version)"
     relog_note
 }
