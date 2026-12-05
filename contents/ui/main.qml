@@ -103,12 +103,12 @@ PlasmaCore.Dialog {
     readonly property int gap: 10
     readonly property int pad: 14
     readonly property int popupH: cardH + 2 * pad
-    // The layout cards to show (the settings' card switches, in catalogue
-    // order; the first three when none is on) and their grid on the drag
-    // screen: one row, or balanced rows when the screen is too narrow
+    // The layout cards to show (the settings' seven card positions, left to
+    // right; the first three when every position is None) and their grid on
+    // the drag screen: one row, or balanced rows when the screen is too narrow
     // (beside the cards: the padding, the theme frame and 10 px each side).
-    readonly property var layouts: Logic.enabledLayouts(Logic.LAYOUT_KEYS.map(
-        function (key, i) { return readSetting(key, Logic.LAYOUT_DEFAULTS[i]) }))
+    readonly property var layouts: Logic.slotLayouts(Logic.SLOT_KEYS.map(
+        function (key, i) { return readSetting(key, Logic.SLOT_DEFAULTS[i]) }))
     readonly property var grid: Logic.cardGrid(layouts.length, screenArea.width, cardW, gap,
         2 * pad + frameWidth + 20)
     // Visible sliver while the popup peeks (KZones showed 15px of panel).

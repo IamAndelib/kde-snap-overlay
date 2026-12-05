@@ -9,6 +9,9 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+// The card position drop-downs (kcfg_layoutSlotN, a QComboBox each).
+const SLOT_KEY = /^layoutSlot\d$/
+
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const read = (p) => readFileSync(ROOT + '/' + p, 'utf8')
 
@@ -26,12 +29,12 @@ for (const m of xml.matchAll(/<entry\s+name="(\w+)"\s+type="(\w+)">([\s\S]*?)<\/
 }
 
 // Defaults main.qml passes to readSetting("<key>", <default>), plus the card
-// flags, whose keys and defaults come from LAYOUT_KEYS / LAYOUT_DEFAULTS.
+// slots, whose keys and defaults come from SLOT_KEYS / SLOT_DEFAULTS.
 function qmlDefaults() {
     const out = {}
     for (const m of qml.matchAll(/readSetting\("(\w+)",\s*([^)]+)\)/g)) out[m[1]] = m[2].trim()
-    const keys = [...logic.match(/var LAYOUT_KEYS = \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1])
-    const defs = logic.match(/var LAYOUT_DEFAULTS = \[([^\]]*)\]/)[1].split(',').map((s) => s.trim())
+    const keys = [...logic.match(/var SLOT_KEYS = \[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1])
+    const defs = logic.match(/var SLOT_DEFAULTS = \[([^\]]*)\]/)[1].split(',').map((s) => s.trim())
     assert.equal(keys.length, defs.length)
     keys.forEach((k, i) => { out[k] = defs[i] })
     return out
@@ -48,13 +51,15 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
     for (const [k, e] of Object.entries(entries)) {
         const cls = new RegExp(`class="(\\w+)"\\s+name="kcfg_${k}"`).exec(ui)
         assert.ok(cls, `widget for ${k}`)
-        assert.equal(cls[1], e.type === 'Bool' ? 'QCheckBox' : 'QSpinBox', `${k} widget class`)
+        const want = e.type === 'Bool' ? 'QCheckBox' : SLOT_KEY.test(k) ? 'QComboBox' : 'QSpinBox'
+        assert.equal(cls[1], want, `${k} widget class`)
     }
 })
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
     assert.equal(Object.keys(q).length, 16)
+    for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
         assert.equal(entries[k].def, def, `${k} default`)
@@ -68,7 +73,7 @@ test('every key main.qml reads is in main.xml', () => {
 
 test('Int entries have ranges that contain their default and match the widget\'s range and value', () => {
     for (const [k, e] of Object.entries(entries)) {
-        if (e.type !== 'Int') continue
+        if (e.type !== 'Int' || SLOT_KEY.test(k)) continue   // the slot combos: tested below
         const body = new RegExp(`name="${k}"[\\s\\S]*?</entry>`).exec(xml)[0]
         const min = Number(/<min>(-?\d+)<\/min>/.exec(body)?.[1])
         const max = Number(/<max>(-?\d+)<\/max>/.exec(body)?.[1])
@@ -94,7 +99,7 @@ test('the README settings table lists every key with its default', () => {
     }
 })
 
-// The pictures beside the card check boxes are drawn from the same zone
+// The pictures in the card legend are drawn from the same zone
 // fractions as the popup's cards, so a changed catalogue shows up here.
 const Logic = new Function(logic.replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { LAYOUTS, zoneRectFrac }')()
@@ -130,7 +135,6 @@ test('the settings page shows a picture of every card, matching its zones', () =
 })
 
 test('every setting has a tooltip on its label and its widget, wrapped to a readable width', () => {
-    const cardKeys = new Set(Logic.LAYOUTS.map((l) => 'layout' + l.id[0].toUpperCase() + l.id.slice(1)))
     // Qt word-wraps only rich text and ignores CSS width on paragraphs, but honours a table width.
     const inner = (block, what) => {
         const raw = /<property name="toolTip">\s*<string>([^<]+)<\/string>/.exec(block)?.[1]
@@ -144,7 +148,6 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
     }
     let checked = 0
     for (const k of Object.keys(entries)) {
-        if (cardKeys.has(k)) continue
         const w = new RegExp(`name="kcfg_${k}"[\\s\\S]*?</widget>`).exec(ui)[0]
         const text = inner(w, `${k} widget`)
         const label = new RegExp(`name="label_${k}"[\\s\\S]*?</widget>`).exec(ui)
@@ -153,22 +156,93 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
             assert.ok(label, `${k} label`)
             assert.equal(inner(label[0], `${k} label`), text, `${k} label and widget share the text`)
         }
+        const slot = /^layoutSlot(\d)$/.exec(k)
+        if (slot) {
+            assert.equal(text, `The card shown in position ${slot[1]} from the left in the popup. ` +
+                'None leaves this position empty.', `${k} tooltip text`)
+        }
         checked++
     }
-    assert.equal(checked, 9)
+    assert.equal(checked, 16)
 })
 
-test('each card picture sits on its own check box\'s row, picture left of the check box', () => {
-    const items = [...ui.matchAll(/<item row="(\d+)" column="(\d+)">\s*<widget class="(\w+)" name="(cardPicture_|kcfg_layout)(\w+)"/g)]
-    for (const card of Logic.LAYOUTS) {
-        const Id = card.id[0].toUpperCase() + card.id.slice(1)
-        const pic = items.find((m) => m[4] === 'cardPicture_' && m[5] === card.id)
-        const box = items.find((m) => m[4] === 'kcfg_layout' && m[5] === Id)
-        assert.ok(pic && box, `${card.id} picture and check box items`)
-        assert.equal(pic[1], box[1], `${card.id} picture row`)
-        assert.equal(pic[2], '0', `${card.id} picture column`)
-        assert.equal(box[2], '1', `${card.id} check box column`)
+// The text of a widget's string property, XML-unescaped.
+const prop = (block, name) => {
+    const raw = new RegExp(`<property name="${name}">\\s*<string>([^<]*)</string>`).exec(block)?.[1]
+    return raw === undefined ? undefined : unescapeXml(raw)
+}
+const widgetBlock = (name) => new RegExp(`<widget class="\\w+"\\s+name="${name}"[\\s\\S]*?</widget>`).exec(ui)?.[0]
+
+test('the card legend: each picture directly followed by its name, two pairs a row, catalogue order', () => {
+    const names = [...ui.matchAll(/<widget class="\w+"\s+name="(\w+)"/g)].map((m) => m[1])
+    const items = [...ui.matchAll(/<item row="(\d+)" column="(\d+)">\s*<widget class="(\w+)" name="(cardPicture|cardName)_(\w+)"/g)]
+    Logic.LAYOUTS.forEach((card, i) => {
+        const at = names.indexOf('cardPicture_' + card.id)
+        assert.ok(at >= 0, `cardPicture_${card.id}`)
+        assert.equal(names[at + 1], 'cardName_' + card.id, `cardPicture_${card.id} is followed by its name`)
+        const tip = prop(widgetBlock('cardPicture_' + card.id), 'toolTip')
+        assert.equal(prop(widgetBlock('cardName_' + card.id), 'text'), tip, `${card.id} name is its picture's tooltip`)
+        const pic = items.find((m) => m[4] === 'cardPicture' && m[5] === card.id)
+        const name = items.find((m) => m[4] === 'cardName' && m[5] === card.id)
+        assert.ok(pic && name, `${card.id} legend grid items`)
+        assert.equal(name[3], 'QLabel', `cardName_${card.id} is a QLabel`)
+        assert.deepEqual([Number(pic[1]), Number(pic[2])], [Math.floor(i / 2), (i % 2) * 2], `${card.id} picture cell`)
+        assert.deepEqual([Number(name[1]), Number(name[2])], [Math.floor(i / 2), (i % 2) * 2 + 1], `${card.id} name cell`)
+    })
+    assert.equal(names.filter((n) => n.startsWith('cardName_')).length, 7)
+})
+
+test('each card position is a drop-down: None, then the seven cards in catalogue order', () => {
+    const cardNames = Logic.LAYOUTS.map((l) => prop(widgetBlock('cardPicture_' + l.id), 'toolTip'))
+    assert.deepEqual(cardNames, ['Columns (left / right)', 'Rows (top / bottom)', 'Quadrants',
+        'Left half + right quarters', 'Right half + left quarters', 'Top half + bottom quarters',
+        'Bottom half + top quarters'])
+    const ordinals = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th']
+    for (let n = 1; n <= 7; n++) {
+        const k = `layoutSlot${n}`
+        // A combo's items hold no widgets, so its block ends at the first </widget>.
+        const block = new RegExp(`<widget class="QComboBox"\\s+name="kcfg_${k}"[\\s\\S]*?</widget>`).exec(ui)?.[0]
+        assert.ok(block, `kcfg_${k} combo`)
+        const itemsText = [...block.matchAll(/<item>\s*<property name="text">\s*<string>([^<]*)<\/string>/g)]
+            .map((m) => unescapeXml(m[1]))
+        assert.deepEqual(itemsText, ['None', ...cardNames], `kcfg_${k} items`)
+        // Not editable, so KConfigDialogManager stores the index (an editable combo would store its text).
+        assert.doesNotMatch(block, /<property name="editable">\s*<bool>true/, `kcfg_${k} is not editable`)
+        const idx = Number(/<property name="currentIndex">\s*<number>(\d+)<\/number>/.exec(block)?.[1])
+        assert.equal(idx, Number(entries[k].def), `kcfg_${k} currentIndex is the main.xml default`)
+        const body = new RegExp(`name="${k}"[\\s\\S]*?</entry>`).exec(xml)[0]
+        assert.equal(entries[k].type, 'Int', `${k} type`)
+        assert.equal(Number(/<min>(-?\d+)<\/min>/.exec(body)?.[1]), 0, `${k} min`)
+        assert.equal(Number(/<max>(-?\d+)<\/max>/.exec(body)?.[1]), itemsText.length - 1, `${k} max is the last item`)
+        assert.equal(prop(widgetBlock(`label_${k}`), 'text'), `${ordinals[n - 1]} card`, `label_${k} text`)
     }
+    assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((n) => entries[`layoutSlot${n}`].def), ['1', '2', '3', '0', '0', '0', '0'])
+})
+
+test('the card position rows come in order, after the legend, and the card check boxes are gone', () => {
+    const at = (name) => ui.indexOf(`name="${name}"`)
+    const slots = [1, 2, 3, 4, 5, 6, 7].map((n) => at(`kcfg_layoutSlot${n}`))
+    slots.forEach((p, i) => assert.ok(p > 0 && (i === 0 || p > slots[i - 1]), `kcfg_layoutSlot${i + 1} in order`))
+    assert.ok(at('cardName_bottomHalfTopQuarters') < slots[0], 'the legend comes before the drop-downs')
+    assert.ok(at('cardsNote') < at('cardPicture_columns'), 'the explanation comes first')
+    assert.doesNotMatch(ui, /kcfg_layout(?!Slot)\w+/, 'no card check box left')
+    assert.equal(prop(widgetBlock('cardsNote'), 'text'), 'The popup shows these cards from left to right, in this ' +
+        'order (top to bottom). Choose None to leave a position empty. A card chosen twice is shown once. ' +
+        'If every position is None, the popup shows the first three cards.')
+})
+
+test('the note at the top of the page says when changes apply, in plain words', () => {
+    const block = widgetBlock('noteLabel')
+    assert.ok(block, 'noteLabel')
+    assert.equal(prop(block, 'text'), 'Changes take effect at your next login.')
+    assert.doesNotMatch(block, /Qt::RichText/, 'plain text')
+})
+
+test('the README gives the reconfigure command for applying changes right away', () => {
+    const settings = readme.slice(readme.indexOf('## Settings'), readme.indexOf('### Layout cards'))
+    assert.match(settings, /next login/)
+    assert.match(settings, /qdbus6 org\.kde\.KWin \/KWin reconfigure/)
+    assert.match(settings, /qdbus-qt6/)
 })
 
 test('the description fits the KWin Scripts row', () => {

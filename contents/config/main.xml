@@ -3,33 +3,47 @@
       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
       xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
     <group name="">
-        <entry name="layoutColumns" type="Bool">
-            <label>Columns (left / right)</label>
-            <default>true</default>
+        <entry name="layoutSlot1" type="Int">
+            <label>1st card</label>
+            <default>1</default>
+            <min>0</min>
+            <max>7</max>
         </entry>
-        <entry name="layoutRows" type="Bool">
-            <label>Rows (top / bottom)</label>
-            <default>true</default>
+        <entry name="layoutSlot2" type="Int">
+            <label>2nd card</label>
+            <default>2</default>
+            <min>0</min>
+            <max>7</max>
         </entry>
-        <entry name="layoutQuadrants" type="Bool">
-            <label>Quadrants</label>
-            <default>true</default>
+        <entry name="layoutSlot3" type="Int">
+            <label>3rd card</label>
+            <default>3</default>
+            <min>0</min>
+            <max>7</max>
         </entry>
-        <entry name="layoutLeftHalfRightQuarters" type="Bool">
-            <label>Left half + right quarters</label>
-            <default>false</default>
+        <entry name="layoutSlot4" type="Int">
+            <label>4th card</label>
+            <default>0</default>
+            <min>0</min>
+            <max>7</max>
         </entry>
-        <entry name="layoutRightHalfLeftQuarters" type="Bool">
-            <label>Right half + left quarters</label>
-            <default>false</default>
+        <entry name="layoutSlot5" type="Int">
+            <label>5th card</label>
+            <default>0</default>
+            <min>0</min>
+            <max>7</max>
         </entry>
-        <entry name="layoutTopHalfBottomQuarters" type="Bool">
-            <label>Top half + bottom quarters</label>
-            <default>false</default>
+        <entry name="layoutSlot6" type="Int">
+            <label>6th card</label>
+            <default>0</default>
+            <min>0</min>
+            <max>7</max>
         </entry>
-        <entry name="layoutBottomHalfTopQuarters" type="Bool">
-            <label>Bottom half + top quarters</label>
-            <default>false</default>
+        <entry name="layoutSlot7" type="Int">
+            <label>7th card</label>
+            <default>0</default>
+            <min>0</min>
+            <max>7</max>
         </entry>
         <entry name="activationDistance" type="Int">
             <label>Reveal band height</label>

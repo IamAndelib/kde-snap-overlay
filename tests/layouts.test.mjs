@@ -1,4 +1,4 @@
-// Layout cards: the catalogue, which cards are enabled, the card grid, hit
+// Layout cards: the catalogue, which cards show and in what order, the card grid, hit
 // testing per card, and the Selector's own card placement (its bindings,
 // evaluated here). Real-KWin counterparts: tests/kwin/scenarios.py.
 import { readFileSync } from 'node:fs'
@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { LAYOUTS, ZONE_IDS, zoneSlot, zoneRectFrac, settingFlag, enabledLayouts, cardGrid, cardOrigin,' +
+    '\nreturn { LAYOUTS, ZONE_IDS, zoneSlot, zoneRectFrac, SLOT_KEYS, SLOT_DEFAULTS, slotLayouts, cardGrid, cardOrigin,' +
     ' zoneRectInPopup, hitTestZones }')()
 
 const ids = (layouts) => layouts.map((l) => l.id)
@@ -51,24 +51,55 @@ test('catalogue: each card\'s zones are disjoint and cover the screen', () => {
     }
 })
 
-test('settingFlag parses hand-edited values', () => {
-    for (const v of [true, 'true', 1, '1']) assert.equal(Logic.settingFlag(v, false), true, String(v))
-    for (const v of [false, 'false', 0, '0']) assert.equal(Logic.settingFlag(v, true), false, String(v))
-    for (const v of ['yes', '', 'TRUE', undefined, null]) {
-        assert.equal(Logic.settingFlag(v, true), true, String(v))
-        assert.equal(Logic.settingFlag(v, false), false, String(v))
-    }
+test('slot keys and defaults: seven positions, the first three cards by default', () => {
+    assert.deepEqual(Logic.SLOT_KEYS, ['layoutSlot1', 'layoutSlot2', 'layoutSlot3', 'layoutSlot4',
+        'layoutSlot5', 'layoutSlot6', 'layoutSlot7'])
+    assert.deepEqual(Logic.SLOT_DEFAULTS, [1, 2, 3, 0, 0, 0, 0])
 })
 
-test('enabledLayouts: defaults, any subset, none → first three', () => {
-    assert.deepEqual(ids(Logic.enabledLayouts([undefined, undefined, undefined, undefined, undefined, undefined, undefined])),
-        ['columns', 'rows', 'quadrants'])
-    assert.deepEqual(ids(Logic.enabledLayouts([true, true, true, false, false, false, false])),
-        ['columns', 'rows', 'quadrants'])
-    assert.deepEqual(ids(Logic.enabledLayouts([false, false, false, true, false, false, true])),
-        ['leftHalfRightQuarters', 'bottomHalfTopQuarters'])
-    assert.deepEqual(ids(Logic.enabledLayouts([false, false, false, false, false, false, false])),
-        ['columns', 'rows', 'quadrants'])
+test('slotLayouts: defaults are columns, rows, quadrants (the popup as it always was)', () => {
+    assert.deepEqual(ids(Logic.slotLayouts([])), ['columns', 'rows', 'quadrants'])
+    assert.deepEqual(ids(Logic.slotLayouts(Array(7).fill(undefined))), ['columns', 'rows', 'quadrants'])
+    assert.deepEqual(ids(Logic.slotLayouts([1, 2, 3, 0, 0, 0, 0])), ['columns', 'rows', 'quadrants'])
+})
+
+test('slotLayouts: the cards show in slot order, not catalogue order', () => {
+    assert.deepEqual(ids(Logic.slotLayouts([3, 1, 0, 0, 0, 0, 0])), ['quadrants', 'columns'])
+    assert.deepEqual(ids(Logic.slotLayouts([7, 6, 5, 4, 3, 2, 1])), ['bottomHalfTopQuarters',
+        'topHalfBottomQuarters', 'rightHalfLeftQuarters', 'leftHalfRightQuarters', 'quadrants', 'rows', 'columns'])
+})
+
+test('slotLayouts: None slots are skipped and the cards close up', () => {
+    assert.deepEqual(ids(Logic.slotLayouts([0, 4, 0, 2, 0, 0, 0])), ['leftHalfRightQuarters', 'rows'])
+    assert.deepEqual(ids(Logic.slotLayouts([0, 0, 0, 0, 0, 0, 5])), ['rightHalfLeftQuarters'])
+})
+
+test('slotLayouts: a card chosen twice shows once, at its first slot', () => {
+    assert.deepEqual(ids(Logic.slotLayouts([2, 1, 2, 0, 0, 0, 0])), ['rows', 'columns'])
+    assert.deepEqual(ids(Logic.slotLayouts([6, 6, 6, 6, 6, 6, 6])), ['topHalfBottomQuarters'])
+})
+
+test('slotLayouts: every slot None shows the first three', () => {
+    assert.deepEqual(ids(Logic.slotLayouts([0, 0, 0, 0, 0, 0, 0])), ['columns', 'rows', 'quadrants'])
+    assert.deepEqual(ids(Logic.slotLayouts(['x', 8, -1, 2.5, 0, 0, 0])), ['columns', 'rows', 'quadrants'])
+})
+
+test('slotLayouts: hand-edited values', () => {
+    const one = (v) => ids(Logic.slotLayouts([v, 0, 0, 0, 0, 0, 0]))
+    assert.deepEqual(one('3'), ['quadrants'], 'a numeric string is used')
+    assert.deepEqual(one(4), ['leftHalfRightQuarters'])
+    assert.deepEqual(one('7'), ['bottomHalfTopQuarters'])
+    assert.deepEqual(one('2.0'), ['rows'], 'a numeric string with an integer value is used')
+    // Anything else in a slot is None: slot 2 holds right half + left quarters
+    // (no neighbour of 2.5, 8 or -1), so a None slot 1 leaves it alone.
+    for (const v of ['x', '', ' ', 2.5, '2.5', 0.5, 7.5, 8, '8', -1, '-1', null, true, NaN, Infinity, [3], {}]) {
+        assert.deepEqual(ids(Logic.slotLayouts([v, 5, 0, 0, 0, 0, 0])), ['rightHalfLeftQuarters'], String(v) + ' is None')
+    }
+    // A missing key reads as that slot's default.
+    assert.deepEqual(ids(Logic.slotLayouts([undefined, 0, 0, 0, 0, 0, 0])), ['columns'], 'slot 1 defaults to columns')
+    assert.deepEqual(ids(Logic.slotLayouts([0, undefined, 0, 0, 0, 0, 0])), ['rows'], 'slot 2 defaults to rows')
+    assert.deepEqual(ids(Logic.slotLayouts([0, 0, undefined, 0, 0, 0, 0])), ['quadrants'], 'slot 3 defaults to quadrants')
+    assert.deepEqual(ids(Logic.slotLayouts([5, 0, 0, undefined, 0, 0, 0])), ['rightHalfLeftQuarters'], 'slot 4 defaults to None')
 })
 
 test('cardGrid: one row when it fits, balanced rows when not', () => {
@@ -103,7 +134,7 @@ const hit = (layouts, cols, [x, y], px = 0, py = 0) =>
     Logic.hitTestZones(layouts, cols, x, y, px, py, ...M, 0.5, 0.5)
 
 test('hitTestZones finds the zone on the card under the cursor', () => {
-    const layouts = Logic.enabledLayouts([false, false, true, true, false, false, false])
+    const layouts = Logic.slotLayouts([3, 4, 0, 0, 0, 0, 0])
     assert.deepEqual(ids(layouts), ['quadrants', 'leftHalfRightQuarters'])
     assert.deepEqual(hit(layouts, 2, zoneCentre(layouts, 1, 'topRight', 2, 300, 40), 300, 40),
         { layout: 1, zone: 'topRight' })
@@ -141,7 +172,7 @@ test('zoneRectInPopup matches cardOrigin', () => {
         }
     }
     // With the default three cards, one row, as the popup always drew them.
-    const three = Logic.enabledLayouts([])
+    const three = Logic.slotLayouts([])
     assert.deepEqual(Logic.zoneRectInPopup(three, 2, 'topRight', 3, 0, 0, cardW, cardH, gap, pad, 0.5, 0.5),
         { x: 14 + 280 + 65, y: 14, width: 65, height: 35 })
 })
@@ -199,14 +230,14 @@ test('Selector size follows the grid: one row of three by default, rows when wra
         return [evalIn(s, binding('implicitWidth')), evalIn(s, binding('implicitHeight'))]
     }
     // The popup as it always was: 3 x 130 + 2 x 10 + 2 x 14 by 70 + 2 x 14.
-    assert.deepEqual(size(Logic.enabledLayouts([]), 3), [438, 98])
-    assert.deepEqual(size(Logic.enabledLayouts([]), 3, { extraTop: 3, extraLeft: 2 }), [440, 101])
+    assert.deepEqual(size(Logic.slotLayouts([]), 3), [438, 98])
+    assert.deepEqual(size(Logic.slotLayouts([]), 3, { extraTop: 3, extraLeft: 2 }), [440, 101])
     assert.deepEqual(size(Logic.LAYOUTS, 7), [7 * 130 + 6 * 10 + 28, 98])
     assert.deepEqual(size(Logic.LAYOUTS, 4), [4 * 130 + 3 * 10 + 28, 2 * 70 + 10 + 28])
 })
 
 test('Selector lights a zone only on the highlighted card', () => {
-    const layouts = Logic.enabledLayouts([false, false, true, true, false, false, false])
+    const layouts = Logic.slotLayouts([3, 4, 0, 0, 0, 0, 0])
     const scope = selectorScope(layouts, 2, { highlightedLayout: 1, highlightedZone: 'topRight' })
     assert.equal(delegate(scope, 1).activeZone, 1, 'topRight is the second zone of the half + quarters card')
     assert.equal(delegate(scope, 0).activeZone, -1, 'the same zone on the quadrants card stays dark')

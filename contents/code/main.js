@@ -99,46 +99,57 @@ var ZONE_SLOTS = {
     bottomRight: "slotWindowQuickTileBottomRight"
 };
 
-// The config key of each card's on/off switch, in catalogue order, and its
-// default: only the first three cards are on, as before the cards were
-// configurable.
+// The config keys of the seven card positions, left to right in the popup,
+// and their defaults. A slot holds 0 (None) or a card's catalogue position
+// (1 = columns ... 7 = bottomHalfTopQuarters); by default the first three
+// cards in catalogue order, as before the cards were configurable.
 /** @type {string[]} */
-var LAYOUT_KEYS = ["layoutColumns", "layoutRows", "layoutQuadrants",
-    "layoutLeftHalfRightQuarters", "layoutRightHalfLeftQuarters",
-    "layoutTopHalfBottomQuarters", "layoutBottomHalfTopQuarters"];
-/** @type {boolean[]} */
-var LAYOUT_DEFAULTS = [true, true, true, false, false, false, false];
-// How many cards show when none is enabled (the first ones, the old popup).
+var SLOT_KEYS = ["layoutSlot1", "layoutSlot2", "layoutSlot3", "layoutSlot4",
+    "layoutSlot5", "layoutSlot6", "layoutSlot7"];
+/** @type {number[]} */
+var SLOT_DEFAULTS = [1, 2, 3, 0, 0, 0, 0];
+// How many cards show when no slot holds one (the first ones, the old popup).
 /** @type {number} */
 var DEFAULT_LAYOUT_COUNT = 3;
 
-// A boolean config value. KWin hands scripts the stored entry, so a
-// hand-edited kwinrc can give a string or a number; anything that is not
-// clearly true or false (true/false/"true"/"false"/1/0/"1"/"0") keeps the
-// default.
+// One slot's card index into LAYOUTS, or -1 for None. A missing key
+// (undefined) is the slot's default. KWin reads the entry with the numeric
+// default, so text KConfig cannot convert already arrives as that default
+// (docs/kwin-notes.md); the value is checked anyway, as a hand-edited kwinrc
+// can hold anything: an integer 0-7, as a number or a numeric string, is
+// used; anything else is None.
 /**
  * @param {*} value
- * @param {boolean} fallback
- * @returns {boolean}
+ * @param {number} fallback
+ * @returns {number}
  */
-function settingFlag(value, fallback) {
-    if (value === true || value === "true" || value === 1 || value === "1") return true;
-    if (value === false || value === "false" || value === 0 || value === "0") return false;
-    return fallback;
+function slotCard(value, fallback) {
+    if (value === undefined) value = fallback;
+    var n = NaN;
+    if (typeof value === "number") {
+        n = value;
+    } else if (typeof value === "string" && /^\s*[+-]?\d+(\.\d+)?\s*$/.test(value)) {
+        n = Number(value);
+    }
+    if (n % 1 !== 0 || n < 1 || n > LAYOUTS.length) return -1;
+    return n - 1;
 }
 
-// The cards to show, from the raw config value of each card's switch (in
-// catalogue order). With none enabled, the first DEFAULT_LAYOUT_COUNT cards:
-// an empty popup would be useless.
+// The cards to show, left to right, from the raw config value of each slot
+// (in slot order). None slots are skipped, so the cards close up; a card
+// chosen in more than one slot shows once, at its first slot. With no card
+// in any slot, the first DEFAULT_LAYOUT_COUNT cards: an empty popup would be
+// useless.
 /**
- * @param {Array<*>} flags
+ * @param {Array<*>} values
  * @returns {LayoutDef[]}
  */
-function enabledLayouts(flags) {
+function slotLayouts(values) {
     /** @type {LayoutDef[]} */
     var out = [];
-    for (var i = 0; i < LAYOUTS.length; i++) {
-        if (settingFlag(flags[i], LAYOUT_DEFAULTS[i])) out.push(LAYOUTS[i]);
+    for (var i = 0; i < SLOT_KEYS.length; i++) {
+        var card = slotCard(values[i], SLOT_DEFAULTS[i]);
+        if (card >= 0 && out.indexOf(LAYOUTS[card]) < 0) out.push(LAYOUTS[card]);
     }
     return out.length > 0 ? out : LAYOUTS.slice(0, DEFAULT_LAYOUT_COUNT);
 }

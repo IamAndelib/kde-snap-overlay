@@ -713,8 +713,7 @@ function hoverCard(env, w, layoutIndex, zoneId) {
     Workspace.cursorPos = target
     rt.onTick()
 }
-const ALL_CARDS = { layoutLeftHalfRightQuarters: true, layoutRightHalfLeftQuarters: true,
-    layoutTopHalfBottomQuarters: true, layoutBottomHalfTopQuarters: true }
+const ALL_CARDS = { layoutSlot4: 4, layoutSlot5: 5, layoutSlot6: 6, layoutSlot7: 7 }
 
 test('defaults: the three cards, one row', () => {
     const { rt } = runtime()
@@ -723,16 +722,17 @@ test('defaults: the three cards, one row', () => {
     assert.equal(rt.get('zoneSelector').width, 438, 'the popup as it always was')
 })
 
-test('the chosen cards show, in catalogue order; none chosen shows the first three', () => {
-    const { rt } = runtime({ config: { layoutRows: false, layoutBottomHalfTopQuarters: 'true' } })
-    assert.deepEqual(rt.get('layouts').map((l) => l.id), ['columns', 'quadrants', 'bottomHalfTopQuarters'])
-    const none = runtime({ config: { layoutColumns: false, layoutRows: false, layoutQuadrants: false } }).rt
+test('the chosen cards show, in slot order; none chosen shows the first three', () => {
+    const { rt } = runtime({ config: { layoutSlot1: 7, layoutSlot2: '3', layoutSlot3: 0 } })
+    assert.deepEqual(rt.get('layouts').map((l) => l.id), ['bottomHalfTopQuarters', 'quadrants'])
+    assert.deepEqual(rt.get('grid'), { cols: 2, rows: 1 })
+    const none = runtime({ config: { layoutSlot1: 0, layoutSlot2: 0, layoutSlot3: 0 } }).rt
     assert.deepEqual(none.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'])
 })
 
 test('drop on a half + quarters card snaps with the zone\'s slot', () => {
     for (const [zone, slot] of [['left', 'Left'], ['topRight', 'TopRight'], ['bottomRight', 'BottomRight']]) {
-        const env = setup({ config: { layoutLeftHalfRightQuarters: true } })
+        const env = setup({ config: { layoutSlot4: 4 } })
         assert.equal(env.rt.get('layouts')[3].id, 'leftHalfRightQuarters')
         const w = addWindow(env)
         hoverCard(env, w, 3, zone)
@@ -745,7 +745,7 @@ test('drop on a half + quarters card snaps with the zone\'s slot', () => {
 })
 
 test('only the hovered card is highlighted', () => {
-    const env = setup({ config: { layoutLeftHalfRightQuarters: true } })
+    const env = setup({ config: { layoutSlot4: 4 } })
     const w = addWindow(env)
     hoverCard(env, w, 3, 'topRight')
     assert.equal(env.rt.get('highlightedLayout'), 3)
@@ -764,7 +764,7 @@ test('only the hovered card is highlighted', () => {
 })
 
 test('leave hysteresis holds the zone of the highlighted card', () => {
-    const env = setup({ config: { layoutLeftHalfRightQuarters: true } })
+    const env = setup({ config: { layoutSlot4: 4 } })
     const w = addWindow(env)
     hoverCard(env, w, 3, 'left')
     // 3 px past the left zone's right edge, into the card's topRight: held.
@@ -787,7 +787,7 @@ test('a reconfigure that changes the cards clears the selection', () => {
     const w = addWindow(env)
     dragOntoCard(env, w)
     assert.equal(env.rt.get('highlightedLayout'), 2)
-    env.config.layoutQuadrants = false
+    env.config.layoutSlot3 = 0
     env.rt.onSettingsChanged()
     assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['columns', 'rows'])
     assert.equal(env.rt.get('highlightedZone'), '')
@@ -795,6 +795,27 @@ test('a reconfigure that changes the cards clears the selection', () => {
     finish(w)
     fireCommit(env)
     assert.deepEqual(env.calls, [], 'a card that is gone is never snapped to')
+})
+
+test('a reconfigure that changes the slot order changes the cards\' order, and the snap follows it', () => {
+    const env = setup()
+    assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'])
+    env.config.layoutSlot1 = 3
+    env.config.layoutSlot2 = 1
+    env.config.layoutSlot3 = 0
+    assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['columns', 'rows', 'quadrants'],
+        'cached until KWin reconfigures')
+    env.rt.onSettingsChanged()
+    assert.deepEqual(env.rt.get('layouts').map((l) => l.id), ['quadrants', 'columns'])
+    assert.deepEqual(env.rt.get('grid'), { cols: 2, rows: 1 })
+    // The leftmost card is now quadrants: its topLeft zone snaps to the top-left quarter.
+    const w = addWindow(env)
+    hoverCard(env, w, 0, 'topLeft')
+    assert.equal(env.rt.get('highlightedLayout'), 0)
+    assert.equal(env.rt.get('highlightedZone'), 'topLeft')
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [{ slot: 'TopLeft', window: w }])
 })
 
 test('moving to a narrower screen re-wraps and clears the selection', () => {
