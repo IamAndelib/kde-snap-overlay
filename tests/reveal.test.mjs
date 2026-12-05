@@ -71,3 +71,14 @@ test('trigger band: margin 0 is exactly the popup; never wider than the screen',
     assert.deepEqual(Logic.bandSpan(0, 1920, W, 0), { left: 960 - W / 2, right: 960 + W / 2 })
     assert.deepEqual(Logic.bandSpan(100, 500, W, 60), { left: 100, right: 600 })
 })
+
+test('a two-row popup under a stacked monitor stays hidden above every monitor', () => {
+    // Two rows: popupH 186. The lower screen's popup shares its top edge
+    // with the monitor above, so it parks above that monitor, clear of it.
+    const H2 = 186
+    const lower = R(0, 1080, 1920, 1080)
+    const r = Logic.revealPositions(lower, [R(0, 0, 1920, 1080)], 737, W, H2, PEEK, C)
+    assert.equal(r.shared, true)
+    assert.ok(r.retracted <= 0 - H2 - C, 'hidden above the upper monitor, shadow included')
+    assert.equal(r.peek, r.retracted, 'no peek on a shared edge')
+})

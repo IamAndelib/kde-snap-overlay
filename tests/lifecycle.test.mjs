@@ -755,9 +755,18 @@ test('moving to a narrower screen re-wraps and clears the selection', () => {
     hoverCard(env, w, 6, 'topRight')
     assert.deepEqual(env.rt.get('grid'), { cols: 7, rows: 1 })
     assert.equal(env.rt.get('highlightedLayout'), 6)
-    env.Workspace.cursorPos = { x: 2400, y: 600 }
+    // Cross straight into B's band, just right of where card 6's topRight
+    // zone lies on B's wrapped popup (within the leave margin of it, on the
+    // gap): the cursor is in reach of B's popup, so only retarget() can
+    // clear the old selection (the leave-margin hysteresis would otherwise
+    // hold the zone).
+    const onB = setup({ screens: [mkOutput('B', 1920, 0, 960, 1080)], config: ALL_CARDS })
+    hoverCard(onB, addWindow(onB), 0, 'left')  // a drag on B lays its popup out
+    const zone = overZone(onB.rt, 6, 'topRight')
+    env.Workspace.cursorPos = { x: zone.x + 32.5 + 3, y: zone.y }
     env.rt.onTick()
     assert.deepEqual(env.rt.get('grid'), { cols: 4, rows: 2 })
+    assert.equal(env.rt.get('retracted'), false, 'the cursor is in the band of B')
     assert.equal(env.rt.get('highlightedZone'), '')
     assert.equal(env.rt.get('highlightedLayout'), -1)
     // A first-row card on the wrapped popup selects and snaps there.
@@ -767,4 +776,33 @@ test('moving to a narrower screen re-wraps and clears the selection', () => {
     finish(w)
     fireCommit(env)
     assert.deepEqual(env.calls.at(-1), { slot: 'Left', window: w })
+})
+
+test('a zone on the second row keeps the popup up and snaps', () => {
+    const env = setup({ screens: [mkOutput('A', 0, 0, 960, 1080)], config: ALL_CARDS })
+    const w = addWindow(env, { width: 200 })
+    assert.deepEqual(env.rt.get('grid'), { cols: 4, rows: 2 })
+    hoverCard(env, w, 5, 'bottomLeft')
+    // Below the 150 px trigger band: only the popup itself holds it up.
+    assert.ok(env.Workspace.cursorPos.y > env.rt.get('activationDistance'), 'the second row is below the band')
+    assert.equal(env.rt.get('retracted'), false)
+    assert.equal(env.rt.get('highlightedLayout'), 5)
+    assert.equal(env.rt.get('highlightedZone'), 'bottomLeft')
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [{ slot: 'BottomLeft', window: w }])
+})
+
+test('the popup holds only inside its rect plus the leave margin', () => {
+    const env = setup({ screens: [mkOutput('A', 0, 0, 960, 1080)], config: ALL_CARDS })
+    const w = addWindow(env)
+    hoverCard(env, w, 5, 'bottomLeft')
+    const g = env.rt.get('zoneSelector').mapToGlobal()
+    const h = env.rt.get('zoneSelector').height
+    env.Workspace.cursorPos = { x: g.x + 50, y: g.y + h + 5 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('retracted'), false, '5 px below the popup is still in reach')
+    env.Workspace.cursorPos = { x: g.x + 50, y: g.y + h + 8 }
+    env.rt.onTick()
+    assert.equal(env.rt.get('retracted'), true, 'past the margin, below the band: retracted')
 })
