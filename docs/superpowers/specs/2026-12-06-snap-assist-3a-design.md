@@ -1,6 +1,6 @@
 # Stage 3a: Snap Assist, mouse only (design)
 
-Status: draft for the owner's approval (2026-12-06); the input model below was agreed with the owner the same day. Stage 3 of the three agreed stages, split by the owner into 3a (this) and 3b (wider window choices, minimized windows, badges; later, only if wanted). Stage 3's roadmap paragraph is in `2026-12-05-settings-page-and-layout-cards-design.md`; KWin facts behind this design are recorded at the end and go into `docs/kwin-notes.md`.
+Status: approved by the owner (2026-12-06), with the setting off by default (opt in). Stage 3 of the three agreed stages, split by the owner into 3a (this) and 3b (wider window choices, minimized windows, badges; later, only if wanted). Stage 3's roadmap paragraph is in `2026-12-05-settings-page-and-layout-cards-design.md`; KWin facts behind this design are recorded at the end and go into `docs/kwin-notes.md`.
 
 ## Intent
 
@@ -14,7 +14,7 @@ After a window is snapped into a zone, the owner wants the rest of the screen to
 - A click on a card tiles that window into that zone. A card can also be dragged and dropped onto any highlighted zone; it is tiled there.
 - After each placement the suggestions move to the next empty zone. When no empty zone or no window to offer is left, the assist ends and the last window placed gets the focus.
 - Mouse only. No keyboard handling and no close button.
-- One setting on the settings page: Snap Assist on or off.
+- One setting on the settings page: Snap Assist on or off, off by default (opt in; owner's decision).
 
 ## Non-goals (3a)
 
@@ -57,7 +57,7 @@ Order: reading order of the zones' geometry.
 
 **When it ends early.** A click on a highlighted empty zone outside the cards; any change of the active window to a window the assist did not place (the user clicked, or under focus follows mouse moved onto, another window, the desktop or a taskbar entry, used Alt+Tab, or a new window opened; a window the assist just placed may take the focus, e.g. by appearing under the pointer, without ending it), a desktop switch on that monitor, a monitor change, a new window drag starting, the snapped window leaving its tile (untiled, maximized, moved, closed), the setting turned off by a reconfigure. A click inside the window that already has the focus does not end it (KWin tells scripts nothing about such a click); the panel then simply stays in the empty zone until one of the above. On ending, every thumbnail is destroyed.
 
-**Setting.** `snapAssist` (Bool, default on: it is the feature, and Windows has it on), on the settings page in a "Snap Assist" group: "Suggest windows for the empty zones after a snap", with a wrapped tooltip in the page's style. Read like the other settings (load and reconfigure).
+**Setting.** `snapAssist` (Bool, default off: users opt in; owner's decision, 2026-12-06), on the settings page in a "Snap Assist" group: "Suggest windows for the empty zones after a snap", with a wrapped tooltip in the page's style. Read like the other settings (load and reconfigure).
 
 **Code shape.** Pure decisions in `contents/code/main.js` with unit tests: the zones considered for a snap, which are empty given occupied rectangles, reading order, whether a window is offered. The assist's windows in their own QML component(s) under `contents/ui/components/`; `main.qml` wires the snap detection and lifecycle in its existing style (`connectSignal`, guarded handlers, `debugLog` lines).
 
