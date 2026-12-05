@@ -1,0 +1,244 @@
+// Snap Assist's windows: one per empty zone, lit with the zone overlay's
+// look, the first (in reading order) holding a card for each window
+// offered; and the copy that follows a dragged card. Created by main.qml's
+// Loader only while an assist is open, so every window and thumbnail here
+// goes when it ends.
+//
+// The zone windows take the mouse over their zone: a click there outside
+// the cards is the assist's (dismissed), and under focus follows mouse the
+// pointer crossing a zone is over this window, which never takes focus
+// (KWin's internal windows don't), not over a window underneath. No
+// Qt.Popup or Qt.ToolTip flag: those make KWin give the window a popup
+// grab. A press on a card keeps the pointer on that window until the
+// release (KWin's implicit grab), so a drag follows the global cursor and
+// hit-tests the zones' rects.
+//
+// Picks and dismissals are emitted on the next event loop turn: main.qml
+// may end the assist in response, destroying these windows, and no mouse
+// handler of theirs may still be running then.
+import QtQuick
+import org.kde.kwin as KWin
+
+import "../../code/main.js" as Logic
+
+Item {
+    id: assist
+
+    // The empty zones, [{id, rect: {x, y, width, height}}] in reading
+    // order (global px); the first holds the cards.
+    property var zones: []
+    // The windows offered, one card each, in this order.
+    property var windows: []
+
+    // A card chose a zone for its window: a click (the zone holding the
+    // cards) or a drop on an empty zone.
+    signal picked(var window, string zoneId)
+    // A click on an empty zone outside the cards.
+    signal dismissed()
+
+    // The card being dragged (its window, null when none), the cursor, the
+    // empty zone under it ("" when none) and the copy's size.
+    property var dragWindow: null
+    property point dragPos: Qt.point(0, 0)
+    property string dragZone: ""
+    property size dragSize: Qt.size(0, 0)
+
+    readonly property string titlePrefix: "kde-snap-overlay assist "
+
+    function zoneById(id) {
+        for (var i = 0; i < zones.length; i++) {
+            if (zones[i].id === id) {
+                return zones[i]
+            }
+        }
+        return null
+    }
+
+    // The empty zone containing the global point (x, y), "" when none.
+    function zoneAt(x, y) {
+        for (var i = 0; i < zones.length; i++) {
+            var r = zones[i].rect
+            if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
+                return zones[i].id
+            }
+        }
+        return ""
+    }
+
+    function pick(window, zoneId) {
+        Qt.callLater(function () { assist.picked(window, zoneId) })
+    }
+
+    function dismiss() {
+        Qt.callLater(function () { assist.dismissed() })
+    }
+
+    function dragMove(window, width, height) {
+        var c = KWin.Workspace.cursorPos
+        dragWindow = window
+        dragSize = Qt.size(Math.round(width * 0.6), Math.round(height * 0.6))
+        dragPos = Qt.point(c.x, c.y)
+        dragZone = zoneAt(c.x, c.y)
+    }
+
+    // A drag ended: dropped on an empty zone, that window goes there;
+    // anywhere else (or a cancel), the card simply stays.
+    function dragEnd(window, canceled) {
+        var c = KWin.Workspace.cursorPos
+        var zone = canceled ? "" : zoneAt(c.x, c.y)
+        dragWindow = null
+        dragZone = ""
+        if (zone !== "") {
+            pick(window, zone)
+        }
+    }
+
+    // The zone windows follow the zone ids: a zone filled loses its window,
+    // the others keep theirs (no unmap and remap of every highlight after
+    // each placement).
+    ListModel {
+        id: zoneModel
+    }
+
+    function syncZones() {
+        var ids = zones.map(function (z) { return z.id })
+        for (var i = zoneModel.count - 1; i >= 0; i--) {
+            if (ids.indexOf(zoneModel.get(i).zoneId) < 0) {
+                zoneModel.remove(i)
+            }
+        }
+        ids.forEach(function (id) {
+            for (var j = 0; j < zoneModel.count; j++) {
+                if (zoneModel.get(j).zoneId === id) {
+                    return
+                }
+            }
+            zoneModel.append({ zoneId: id })
+        })
+    }
+
+    onZonesChanged: syncZones()
+    // A new list rebuilds the cards, the dragged one included, so its
+    // release never arrives: drop the drag (its copy goes, nothing placed).
+    onWindowsChanged: {
+        dragWindow = null
+        dragZone = ""
+    }
+    Component.onCompleted: syncZones()
+
+    Instantiator {
+        model: zoneModel
+
+        delegate: Window {
+            id: zoneWindow
+
+            property string zoneId: model.zoneId
+            readonly property var zone: assist.zoneById(zoneId)
+            readonly property bool holdsCards: assist.zones.length > 0 && assist.zones[0].id === zoneId
+
+            title: assist.titlePrefix + zoneId
+            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
+            color: "transparent"
+            // Not transient for the (usually hidden) popup dialog.
+            transientParent: null
+            x: zone ? zone.rect.x : 0
+            y: zone ? zone.rect.y : 0
+            width: zone ? zone.rect.width : 1
+            height: zone ? zone.rect.height : 1
+            visible: zone !== null
+
+            // The zone overlay's look; stronger while a dragged card is over it.
+            Rectangle {
+                anchors.fill: parent
+                radius: 12
+                color: zoneColors.overlayFill
+                border.color: zoneColors.overlayBorder
+                border.width: 2
+            }
+
+            ColorHelper {
+                id: zoneColors
+                fillAlpha: assist.dragWindow !== null && assist.dragZone === zoneWindow.zoneId
+                    ? Logic.OVERLAY_BORDER_ALPHA : Logic.OVERLAY_FILL_ALPHA
+                borderAlpha: Logic.OVERLAY_BORDER_ALPHA
+            }
+
+            // A click on the zone, outside the cards (they sit above).
+            MouseArea {
+                anchors.fill: parent
+                onClicked: assist.dismiss()
+            }
+
+            Loader {
+                anchors.fill: parent
+                active: zoneWindow.holdsCards
+
+                sourceComponent: Item {
+                    id: panel
+
+                    readonly property var grid: Logic.assistCardGrid(assist.windows.length, width, height)
+                    readonly property int gridW: grid.cols * grid.cardW + Math.max(grid.cols - 1, 0) * Logic.ASSIST_GAP
+                    readonly property int gridH: grid.rows * grid.cardH + Math.max(grid.rows - 1, 0) * Logic.ASSIST_GAP
+
+                    // Centred in the zone; scrolls when the cards are at
+                    // their minimum and still don't fit.
+                    Flickable {
+                        x: Math.round((panel.width - width) / 2)
+                        y: Math.round((panel.height - height) / 2)
+                        width: panel.gridW
+                        height: Math.min(panel.gridH, Math.max(panel.height - 2 * Logic.ASSIST_PADDING, 0))
+                        contentWidth: panel.gridW
+                        contentHeight: panel.gridH
+                        interactive: panel.grid.scroll
+                        clip: panel.grid.scroll
+
+                        Grid {
+                            columns: Math.max(panel.grid.cols, 1)
+                            spacing: Logic.ASSIST_GAP
+
+                            Repeater {
+                                model: assist.windows
+
+                                AssistCard {
+                                    required property var modelData
+
+                                    width: panel.grid.cardW
+                                    height: panel.grid.cardH
+                                    window: modelData
+                                    onChosen: assist.pick(modelData, zoneWindow.zoneId)
+                                    onDragStarted: assist.dragMove(modelData, width, height)
+                                    onDragMoved: assist.dragMove(modelData, width, height)
+                                    onDragEnded: function (canceled) { assist.dragEnd(modelData, canceled) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // The copy following a dragged card: input-transparent, so the pointer
+    // is never over it.
+    Window {
+        title: assist.titlePrefix + "drag"
+        flags: Qt.WindowTransparentForInput | Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
+        color: "transparent"
+        transientParent: null
+        x: Math.round(assist.dragPos.x - width / 2)
+        y: Math.round(assist.dragPos.y - height / 2)
+        width: Math.max(assist.dragSize.width, 1)
+        height: Math.max(assist.dragSize.height, 1)
+        visible: assist.dragWindow !== null
+
+        Loader {
+            anchors.fill: parent
+            active: assist.dragWindow !== null
+
+            sourceComponent: AssistCard {
+                window: assist.dragWindow
+                interactive: false
+            }
+        }
+    }
+}
