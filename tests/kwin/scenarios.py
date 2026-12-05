@@ -1292,6 +1292,10 @@ def s_assist_drag_card_to_zone(sb_factory):
         check(aw is not None, "after the drop: assist windows %s, expected topRight and bottomLeft"
               % sorted(assist_windows(sb)))
         check(active_caption(sb) == "A", "%s became active before the assist ended" % active_caption(sb))
+        # The copy and its thumbnail are built at the copy's size (not 1x1,
+        # which leaves the thumbnail without a texture).
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings during the card drag: %s" % warnings)
 
 
 def s_assist_drag_survives_refresh(sb_factory):
@@ -1527,6 +1531,8 @@ def s_assist_other_monitor_windows_not_offered(sb_factory):
         check(near(rect(sb.window("A")["geo"]), zone_rect(g0, "left")), "setup: A not snapped left on Virtual-0")
         aw = assist_on(sb, ["right"])
         check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
+        check(len(assist_left(sb)) == 1, "assist windows KWin knows: %s, expected only Virtual-0's right"
+              % assist_left(sb))
         check(aw["right"]["output"] == "Virtual-0" and near(rect(aw["right"]["geo"]), zone_rect(g0, "right")),
               "assist window right on %s at %s, expected Virtual-0's right half %s"
               % (aw["right"]["output"], aw["right"]["geo"], zone_rect(g0, "right")))
@@ -1842,6 +1848,52 @@ def s_assist_dim_inactive(sb_factory):
         check(same_colour(seen, fill), "with Dim Inactive the lit zone reads %s, the zone overlay %s" % (seen, fill))
 
 
+def s_assist_minimized_offered_window(sb_factory):
+    """An offered window minimized while the assist is open leaves the
+    cards at once: the one card left offers the other window, which a click
+    places; the minimized one stays minimized and untiled (KWin's
+    Tile.manage would tile it hidden, and completing would unminimize it)."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"])
+        first, second = offered(sb, ["A", "B", "C"], ["A"])
+        sb.probe("win(%s).minimized = true; return 1" % json.dumps(first))
+        check(wait_for(lambda: not sb.window(first)["visible"]), "setup: %s did not minimize" % first)
+        time.sleep(0.4)
+        shot(sb, "assist-minimized")
+        # One card now, centred in the zone (two would leave a gap there).
+        click(sb, *assist_card_centre(aw["right"], 1, 0))
+        check(near(rect(sb.window(second)["geo"]), zone_rect(g, "right")),
+              "%s at %s, expected the right half (the minimized %s still offered?)"
+              % (second, sb.window(second)["geo"], first))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        w = sb.window(first)
+        check(not w["visible"] and w["tile"] is None, "the minimized %s: visible %s, tile %s"
+              % (first, w["visible"], w["tile"]))
+        check(active_caption(sb) == second, "active %s, expected the placed %s" % (active_caption(sb), second))
+
+
+def s_assist_placed_window_closes(sb_factory):
+    """A window the assist placed closing while it is still open lights its
+    zone again at once: KWin's tiles drop a closing window (Tile::unmanage)
+    before the script hears of it."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s not placed top-right (at %s)" % (picked, sb.window(picked)["geo"]))
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: assist windows %s after the pick" % sorted(assist_windows(sb)))
+        sb.probe("win(%s).closeWindow(); return 1" % json.dumps(picked))
+        check(wait_for(lambda: sb.window(picked) is None), "setup: %s did not close" % picked)
+        aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
+        check(aw is not None, "after the placed %s closed: assist windows %s, expected its zone lit again"
+              % (picked, sorted(assist_windows(sb))))
+        check(near(rect(aw["topRight"]["geo"]), zone_rect(g, "topRight")),
+              "the relit zone at %s, expected %s" % (aw["topRight"]["geo"], zone_rect(g, "topRight")))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+
+
 def s_assist_thumbnails_freed(sb_factory):
     """After an assist ends (by a click on its empty zone, then by filling
     up), none of its windows is left and the log shows no thumbnail or
@@ -1917,6 +1969,8 @@ SCENARIOS = [
     s_assist_click_other_window_works,
     s_assist_desktop_switch_ends,
     s_assist_dim_inactive,
+    s_assist_minimized_offered_window,
+    s_assist_placed_window_closes,
     s_assist_thumbnails_freed,
 ]
 
