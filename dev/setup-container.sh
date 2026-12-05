@@ -47,4 +47,4 @@ npm install --global --prefix "$VENV" --no-fund --no-audit --loglevel=error type
 
 echo
 echo "Done. Tools: node $(node --version), kwin $(rpm -q --qf '%{VERSION}' kwin),"
-echo "$VENV/bin/pyside6-qmllint, $VENV/bin/actionlint, $VENV/bin/pyflakes, $VENV/bin/tsc."
+echo "/usr/lib64/qt6/bin/qmllint, $VENV/bin/actionlint, $VENV/bin/pyflakes, $VENV/bin/tsc."

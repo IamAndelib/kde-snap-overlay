@@ -132,7 +132,7 @@ If `topGap` is raised too high it is clamped so the popup's card row always land
 
 Off by default. Tick *Suggest windows for the empty zones after a snap* in the *Snap Assist* group of the settings page (or set `snapAssist` to `true`), then reload KWin's configuration or log in again (see Settings).
 
-After a window snaps into one of KWin's quick tiles, the empty zones on that screen light up in the zone overlay's look, and the next empty zone, in reading order (top to bottom, then left to right), shows a card for each other window you could put there: a live picture of the window with its icon and title. Click a card and the window is tiled into that zone; the cards then move on to the next empty zone. You can also drag a card onto any lit zone.
+After a window snaps into one of KWin's quick tiles, the other empty zones of that layout light up in the zone overlay's look, and the next empty zone, in reading order (top to bottom, then left to right), shows a card for each other window you could put there: a live picture of the window with its icon and title. Click a card and the window is tiled into that zone; the cards then move on to the next empty zone. You can also drag a card onto any lit zone.
 
 - **When it opens.** After a drop on the popup, a KWin edge or corner snap, or Meta+arrow, if there is an empty zone and a window to offer. Meta+Shift+arrow, which only moves a snapped window to another screen, does not open it, and neither does cancelling a drag with Escape. The cards offer your other normal windows on the same screen and virtual desktop, most recently used first; minimized, fixed-size, fullscreen and skip-taskbar windows are left out.
 - **Mouse only.** There is no keyboard handling and no close button.

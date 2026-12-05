@@ -21,7 +21,7 @@ distrobox enter dev -- ./dev/setup-container.sh
 | Settings page matches the script (`main.xml`, `config.ui`, `main.qml`) | in `node --test tests/*.test.mjs` (`tests/settings.test.mjs`) | Always |
 | Settings form loads | `QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py` (container only: needs PySide6; CI only lints it) | Settings page changes |
 | Type check of `main.js` | `node tests/typecheck.mjs` (TypeScript 6.0.3, strict, on the JSDoc types) | Always |
-| Multi-monitor scenarios in a real KWin | `python3 -I tests/kwin/scenarios.py` (about 6 min; `--list`, `-k NAME`) | Anything touching screens, the reveal, the drop or KWin's tiles |
+| Multi-monitor scenarios in a real KWin | `python3 -I tests/kwin/scenarios.py` (about 6 min; `--list`, `-k NAME`) | Anything touching screens, the reveal, the drop, KWin's tiles or Snap Assist |
 | QML lint | `/usr/lib64/qt6/bin/qmllint contents/ui/main.qml contents/ui/components/*.qml` | QML changes |
 | Shell | `bash -n` and `shellcheck` on `install.sh package.sh dev/*.sh` | Script changes |
 | Test bed | `/opt/kso-tools/bin/pyflakes tests/kwin/*.py tests/config_ui_load.py` | Test bed changes |
