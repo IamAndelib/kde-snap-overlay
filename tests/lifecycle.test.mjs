@@ -806,3 +806,25 @@ test('the popup holds only inside its rect plus the leave margin', () => {
     env.rt.onTick()
     assert.equal(env.rt.get('retracted'), true, 'past the margin, below the band: retracted')
 })
+
+test('the band never extends above the work area (a top panel\'s strip)', () => {
+    const env = setup()
+    const w = addWindow(env)
+    env.Workspace._active = w
+    w.move = true
+    w.interactiveMoveResizeStarted.emit()
+    w.x = 700
+    // A 44 px top panel: the work area starts below the screen's top, and the
+    // popup peeks from the real top edge, so its rect (+ the 6 px margin)
+    // reaches below screenArea.y while the cursor still sits on the panel.
+    env.rt.set('screenArea', { x: 0, y: 44, width: 1920, height: 1036 })
+    const sel = env.rt.get('zoneSelector')
+    sel.mapToGlobal = () => ({ x: 741, y: 44 - sel.height + 15 })
+    assert.equal(env.rt.get('retracted'), true, 'setup: the popup is parked at the drag start')
+    env.Workspace.cursorPos = { x: 960, y: 30 }
+    const g = sel.mapToGlobal()
+    assert.ok(30 >= g.y - 6 && 30 <= g.y + sel.height + 6, 'setup: the cursor is inside the popup rect + margin')
+    env.rt.onTick()
+    assert.equal(env.rt.get('retracted'), true, 'the panel strip is not band')
+    assert.equal(env.rt.get('highlightedZone'), '')
+})
