@@ -99,40 +99,11 @@ test('the README settings table lists every key with its default', () => {
     }
 })
 
-// The pictures in the card legend are drawn from the same zone
-// fractions as the popup's cards, so a changed catalogue shows up here.
+// The card catalogue, so the drop-downs can be checked against it.
 const Logic = new Function(logic.replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { LAYOUTS, zoneRectFrac }')()
+    '\nreturn { LAYOUTS }')()
 
 const unescapeXml = (s) => s.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-
-test('the settings page shows a picture of every card, matching its zones', () => {
-    const order = [...ui.matchAll(/name="cardPicture_(\w+)"/g)].map((m) => m[1])
-    assert.deepEqual(order, Logic.LAYOUTS.map((l) => l.id), 'one picture per card, in catalogue order')
-    const W = 48, H = 27, INSET = 1.5
-    for (const card of Logic.LAYOUTS) {
-        const block = new RegExp(`class="QLabel"\\s+name="cardPicture_${card.id}"[\\s\\S]*?</widget>`).exec(ui)
-        assert.ok(block, `picture for ${card.id}`)
-        assert.ok(/<property name="toolTip">\s*<string>[^<]+<\/string>/.test(block[0]), `${card.id} picture tooltip`)
-        const data = /data:image\/svg\+xml;base64,([A-Za-z0-9+/=]+)/.exec(unescapeXml(block[0]))
-        assert.ok(data, `${card.id} picture data URI`)
-        const svg = Buffer.from(data[1], 'base64').toString('utf8')
-        assert.match(svg, /width="48"/)
-        assert.match(svg, /height="27"/)
-        const rects = [...svg.matchAll(/<rect\b([^>]*)\/>/g)].map((m) => {
-            const a = (n) => Number(new RegExp(`\\b${n}="(-?[\\d.]+)"`).exec(m[1])[1])
-            return { x: a('x'), y: a('y'), w: a('width'), h: a('height') }
-        })
-        assert.equal(rects.length, card.zones.length, `${card.id} rect count`)
-        card.zones.forEach((z, i) => {
-            const f = Logic.zoneRectFrac(z.id, 0.5, 0.5)
-            const want = { x: f.fx * W + INSET, y: f.fy * H + INSET, w: f.fw * W - 2 * INSET, h: f.fh * H - 2 * INSET }
-            for (const k of ['x', 'y', 'w', 'h']) {
-                assert.ok(Math.abs(rects[i][k] - want[k]) <= 0.2, `${card.id} zone ${z.id} ${k}: ${rects[i][k]} vs ${want[k]}`)
-            }
-        })
-    }
-})
 
 test('every setting has a tooltip on its label and its widget, wrapped to a readable width', () => {
     // Qt word-wraps only rich text and ignores CSS width on paragraphs, but honours a table width.
@@ -173,30 +144,12 @@ const prop = (block, name) => {
 }
 const widgetBlock = (name) => new RegExp(`<widget class="\\w+"\\s+name="${name}"[\\s\\S]*?</widget>`).exec(ui)?.[0]
 
-test('the card legend: each picture directly followed by its name, two pairs a row, catalogue order', () => {
-    const names = [...ui.matchAll(/<widget class="\w+"\s+name="(\w+)"/g)].map((m) => m[1])
-    const items = [...ui.matchAll(/<item row="(\d+)" column="(\d+)">\s*<widget class="(\w+)" name="(cardPicture|cardName)_(\w+)"/g)]
-    Logic.LAYOUTS.forEach((card, i) => {
-        const at = names.indexOf('cardPicture_' + card.id)
-        assert.ok(at >= 0, `cardPicture_${card.id}`)
-        assert.equal(names[at + 1], 'cardName_' + card.id, `cardPicture_${card.id} is followed by its name`)
-        const tip = prop(widgetBlock('cardPicture_' + card.id), 'toolTip')
-        assert.equal(prop(widgetBlock('cardName_' + card.id), 'text'), tip, `${card.id} name is its picture's tooltip`)
-        const pic = items.find((m) => m[4] === 'cardPicture' && m[5] === card.id)
-        const name = items.find((m) => m[4] === 'cardName' && m[5] === card.id)
-        assert.ok(pic && name, `${card.id} legend grid items`)
-        assert.equal(name[3], 'QLabel', `cardName_${card.id} is a QLabel`)
-        assert.deepEqual([Number(pic[1]), Number(pic[2])], [Math.floor(i / 2), (i % 2) * 2], `${card.id} picture cell`)
-        assert.deepEqual([Number(name[1]), Number(name[2])], [Math.floor(i / 2), (i % 2) * 2 + 1], `${card.id} name cell`)
-    })
-    assert.equal(names.filter((n) => n.startsWith('cardName_')).length, 7)
-})
-
 test('each card position is a drop-down: None, then the seven cards in catalogue order', () => {
-    const cardNames = Logic.LAYOUTS.map((l) => prop(widgetBlock('cardPicture_' + l.id), 'toolTip'))
-    assert.deepEqual(cardNames, ['Columns (left / right)', 'Rows (top / bottom)', 'Quadrants',
+    // Hard-coded, in catalogue order: the names the drop-downs show.
+    const cardNames = ['Columns (left / right)', 'Rows (top / bottom)', 'Quadrants',
         'Left half + right quarters', 'Right half + left quarters', 'Top half + bottom quarters',
-        'Bottom half + top quarters'])
+        'Bottom half + top quarters']
+    assert.equal(cardNames.length, Logic.LAYOUTS.length, 'one name per card in the catalogue')
     const ordinals = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th']
     for (let n = 1; n <= 7; n++) {
         const k = `layoutSlot${n}`
@@ -219,12 +172,11 @@ test('each card position is a drop-down: None, then the seven cards in catalogue
     assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((n) => entries[`layoutSlot${n}`].def), ['1', '2', '3', '0', '0', '0', '0'])
 })
 
-test('the card position rows come in order, after the legend, and the card check boxes are gone', () => {
+test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {
     const at = (name) => ui.indexOf(`name="${name}"`)
     const slots = [1, 2, 3, 4, 5, 6, 7].map((n) => at(`kcfg_layoutSlot${n}`))
     slots.forEach((p, i) => assert.ok(p > 0 && (i === 0 || p > slots[i - 1]), `kcfg_layoutSlot${i + 1} in order`))
-    assert.ok(at('cardName_bottomHalfTopQuarters') < slots[0], 'the legend comes before the drop-downs')
-    assert.ok(at('cardsNote') < at('cardPicture_columns'), 'the explanation comes first')
+    assert.ok(at('cardsNote') < slots[0], 'the explanation comes before the drop-downs')
     assert.doesNotMatch(ui, /kcfg_layout(?!Slot)\w+/, 'no card check box left')
     assert.equal(prop(widgetBlock('cardsNote'), 'text'), 'The popup shows these cards from left to right, in this ' +
         'order (top to bottom). Choose None to leave a position empty. A card chosen twice is shown once. ' +
@@ -249,4 +201,9 @@ test('the description fits the KWin Scripts row', () => {
     // A long description squeezes the row's About and Configure buttons into the overflow menu.
     const d = JSON.parse(read('metadata.json')).KPlugin.Description
     assert.ok(d.length > 0 && d.length <= 60, `${d.length} characters`)
+})
+
+test('the card legend is gone: no picture or name labels, no inline images', () => {
+    assert.doesNotMatch(ui, /cardPicture_|cardName_/, 'no legend widgets')
+    assert.doesNotMatch(ui, /data:image/, 'no inline images')
 })
