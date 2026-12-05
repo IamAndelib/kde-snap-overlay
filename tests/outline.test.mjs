@@ -57,10 +57,25 @@ test('the outline draws our zone look', () => {
     assert.match(qml, /radius: 12\b/)
     assert.match(qml, /border\.width: 2\b/)
     assert.ok(!/FrameSvgItem|KSvg/.test(qml), 'no SVG frame')
-    const alphas = [...qml.matchAll(/Kirigami\.Theme\.highlightColor,\s*([0-9.]+)\)/g)].map((m) => Number(m[1]))
-    assert.deepEqual(alphas.sort(), [constant('OVERLAY_FILL_ALPHA'), constant('OVERLAY_BORDER_ALPHA')].sort())
-    assert.match(qml, /color: Qt\.alpha\(Kirigami\.Theme\.highlightColor, 0\.5\)/)
-    assert.match(qml, /border\.color: Qt\.alpha\(Kirigami\.Theme\.highlightColor, 0\.85\)/)
+    // Each alpha against its own main.js constant, so swapping them is caught.
+    const alpha = (prop) => {
+        const m = new RegExp('(?:^|\\s)' + prop.replace('.', '\\.') +
+            ': Qt\\.alpha\\(Kirigami\\.Theme\\.highlightColor, ([0-9.]+)\\)', 'm').exec(qml)
+        assert.ok(m, prop + ' is the highlight colour at an alpha')
+        return Number(m[1])
+    }
+    assert.equal(alpha('color'), constant('OVERLAY_FILL_ALPHA'), 'fill alpha')
+    assert.equal(alpha('border.color'), constant('OVERLAY_BORDER_ALPHA'), 'border alpha')
+    assert.equal(constant('OVERLAY_FILL_ALPHA'), 0.5)
+    assert.equal(constant('OVERLAY_BORDER_ALPHA'), 0.85)
+})
+
+test("ColorHelper's overlay defaults equal main.js's constants", () => {
+    // main.qml sets them from main.js; the defaults match so a reused ColorHelper can't diverge.
+    const helper = read('contents/ui/components/ColorHelper.qml')
+    const prop = (name) => Number(new RegExp('property real ' + name + ': ([0-9.]+)').exec(helper)?.[1])
+    assert.equal(prop('fillAlpha'), constant('OVERLAY_FILL_ALPHA'))
+    assert.equal(prop('borderAlpha'), constant('OVERLAY_BORDER_ALPHA'))
 })
 
 test("the outline keeps KWin's licence", () => {
