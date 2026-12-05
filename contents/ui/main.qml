@@ -1290,6 +1290,22 @@ PlasmaCore.Dialog {
             }
         }
 
+        // Snap Assist's windows (the lit empty zones, the cards, the drag
+        // copy), created only while an assist is open: closing it destroys
+        // them and their thumbnails. SnapAssist emits a pick or a dismissal
+        // after its own handlers have returned, so ending the assist here
+        // never destroys an item mid-handler.
+        Loader {
+            active: popup.assistActive
+
+            sourceComponent: Components.SnapAssist {
+                zones: popup.assistEmpty
+                windows: popup.assistWindows
+                onPicked: function (window, zoneId) { popup.placeInZone(window, zoneId) }
+                onDismissed: popup.endAssist("click")
+            }
+        }
+
         Timer {
             id: pollTimer
             interval: 16

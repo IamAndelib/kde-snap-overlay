@@ -1075,6 +1075,244 @@ def s_edge_highlight_second_monitor(sb_factory):
         check(empty_left == 0, "something drawn on Virtual-0 (alpha %d)" % empty_left)
 
 
+# ---- Snap Assist ------------------------------------------------------------------
+
+# Every assist window's title starts with this (contents/ui/components/SnapAssist.qml):
+# "kde-snap-overlay assist <zoneId>" for an empty zone, "... drag" for the drag copy.
+ASSIST_TITLE = "kde-snap-overlay assist "
+# The card grid's sizes, as in main.js (ASSIST_* constants, assistCardGrid).
+ASSIST_PADDING, ASSIST_GAP = 24, 16
+ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W = 320, 160
+ASSIST_CAPTION_H, ASSIST_THUMB_RATIO = 40, 0.625
+ASSIST_ON = {"snapAssist": "true"}
+
+
+def assist_windows(sb):
+    """The visible assist windows, by the end of their title: a zone id,
+    or "drag" for the copy following a dragged card."""
+    return {w["caption"][len(ASSIST_TITLE):]: w for w in sb.state()["windows"]
+            if w["caption"].startswith(ASSIST_TITLE) and w["visible"]}
+
+
+def wait_for(cond, timeout=3.0, step=0.1):
+    """Poll `cond` until it returns something truthy (returned) or time runs out (None)."""
+    end = time.time() + timeout
+    while True:
+        value = cond()
+        if value or time.time() >= end:
+            return value or None
+        time.sleep(step)
+
+
+def assist_card_grid(count, width, height):
+    """main.js assistCardGrid: (cols, rows, cardW, cardH, scroll)."""
+    inner_w, inner_h = width - 2 * ASSIST_PADDING, height - 2 * ASSIST_PADDING
+    for card_w in range(ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W - 1, -1):
+        card_h = int(card_w * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H)
+        cols = min(count, (inner_w + ASSIST_GAP) // (card_w + ASSIST_GAP))
+        if cols < 1:
+            continue
+        rows = -(-count // cols)
+        if rows * card_h + (rows - 1) * ASSIST_GAP <= inner_h:
+            return cols, rows, card_w, card_h, False
+    cols = max(1, min(count, (inner_w + ASSIST_GAP) // (ASSIST_CARD_MIN_W + ASSIST_GAP)))
+    return cols, -(-count // cols), ASSIST_CARD_MIN_W, int(ASSIST_CARD_MIN_W * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H), True
+
+
+def assist_card_centre(zone_win, count, index):
+    """Centre of card `index` of `count` in the assist window hosting the
+    cards: the grid is centred in the zone, rows of `cols` filled left to
+    right (no scrolling: the scenarios offer a few windows)."""
+    x, y, w, h = rect(zone_win["geo"])
+    cols, rows, card_w, card_h, scroll = assist_card_grid(count, w, h)
+    check(not scroll, "assist_card_centre: %d cards scroll in %dx%d" % (count, w, h))
+    grid_w = cols * card_w + (cols - 1) * ASSIST_GAP
+    grid_h = rows * card_h + (rows - 1) * ASSIST_GAP
+    col, row = index % cols, index // cols
+    return (x + (w - grid_w) / 2 + col * (card_w + ASSIST_GAP) + card_w / 2,
+            y + (h - grid_h) / 2 + row * (card_h + ASSIST_GAP) + card_h / 2)
+
+
+def offered(sb, captions, exclude):
+    """The test windows the assist offers, in its card order: most recently
+    used (top of KWin's stacking order) first, without those in `exclude`
+    (the snapped window and those placed so far)."""
+    order = [w["caption"] for w in sb.state()["windows"] if w["caption"] in captions]
+    return [c for c in reversed(order) if c not in exclude]
+
+
+def click(sb, x, y):
+    sb.pointer.move(x, y)
+    time.sleep(0.1)
+    sb.pointer.button(True)
+    time.sleep(0.05)
+    sb.pointer.button(False)
+    time.sleep(0.4)
+
+
+def active_caption(sb):
+    act = [w["caption"] for w in sb.state()["windows"] if w["active"]]
+    return act[0] if act else None
+
+
+def open_assist(sb, captions, snapped, zone, expect, geos=None):
+    """Open each window in `captions` (snapped last, so it is on top; at
+    `geos[caption]` if given, else cascaded), snap `snapped` into `zone`
+    through the popup and wait for the assist on the zones `expect`.
+    Returns (screen geometry, assist windows)."""
+    g = screen_of(sb, "Virtual-0")
+    for i, c in enumerate(captions + [snapped]):
+        sb.open_window(c, *(geos or {}).get(c, (200 + 60 * i, 150 + 50 * i, 700, 450)))
+    snap_via_popup(sb, snapped, titlebar(sb, snapped), (g[0] + g[2] / 2, 40), zone, "assist-" + zone)
+    w = sb.window(snapped)
+    check(near(rect(w["geo"]), zone_rect(g, zone)), "setup: %s not snapped %s (at %s)" % (snapped, zone, w["geo"]))
+    aw = wait_for(lambda: assist_windows(sb))
+    check(aw is not None and set(aw) == set(expect),
+          "assist windows %s, expected %s" % (sorted(aw or {}), sorted(expect)))
+    for z in expect:
+        check(near(rect(aw[z]["geo"]), zone_rect(g, z)),
+              "assist window %s at %s, expected the zone %s" % (z, aw[z]["geo"], zone_rect(g, z)))
+    return g, aw
+
+
+def pick_card(sb, captions, exclude, host, count, index=0):
+    """Click card `index` (of `count`) in the assist window `host`; returns
+    the caption of the window that card offers (see offered)."""
+    order = offered(sb, captions, exclude)
+    check(len(order) >= count, "setup: %d windows to offer, expected %d" % (len(order), count))
+    shot(sb, "assist-pick-%s" % host["caption"].split()[-1])
+    click(sb, *assist_card_centre(host, count, index))
+    return order[index]
+
+
+def s_assist_popup_columns(sb_factory):
+    """Snap Assist after a popup drop on the columns' left zone: the right
+    half lights, a click on the first card tiles that window there in
+    KWin's tile, the assist closes and that window gets the focus."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"])
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        picked = pick_card(sb, ["A", "B", "C"], ["A"], aw["right"], 2)
+        gone = wait_for(lambda: not assist_windows(sb))
+        w = sb.window(picked)
+        check(near(rect(w["geo"]), zone_rect(g, "right")) and w["tile"] is not None
+              and near(rect(w["tile"]), zone_rect(g, "right")),
+              "the first card's window %s is at %s (tile %s), expected KWin's right tile %s"
+              % (picked, w["geo"], w["tile"], zone_rect(g, "right")))
+        check(gone, "assist windows left after the last zone was filled: %s" % sorted(assist_windows(sb)))
+        check(active_caption(sb) == picked, "active window %s, expected the placed %s"
+              % (active_caption(sb), picked))
+
+
+def s_assist_quadrants_moves_on(sb_factory):
+    """Quadrants: three empty zones; each click fills the zone holding the
+    cards and the cards move on to the next; the last click closes the
+    assist and focuses the last window placed (nothing before that)."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        remaining = ["topRight", "bottomLeft", "bottomRight"]
+        placed = ["A"]
+        for n, zone in enumerate(["topRight", "bottomLeft", "bottomRight"]):
+            picked = pick_card(sb, caps, placed, aw[zone], 3 - n)
+            placed.append(picked)
+            remaining.remove(zone)
+            w = sb.window(picked)
+            check(near(rect(w["geo"]), zone_rect(g, zone)),
+                  "click %d: %s at %s, expected %s %s" % (n + 1, picked, w["geo"], zone, zone_rect(g, zone)))
+            if remaining:
+                aw = wait_for(lambda: (lambda a: a if set(a) == set(remaining) else None)(assist_windows(sb)))
+                check(aw is not None, "after click %d: assist windows %s, expected %s"
+                      % (n + 1, sorted(assist_windows(sb)), remaining))
+                check(active_caption(sb) == "A", "after click %d: %s became active before the assist ended"
+                      % (n + 1, active_caption(sb)))
+        check(wait_for(lambda: not assist_windows(sb)), "assist windows left after the last zone was filled")
+        check(active_caption(sb) == picked, "active window %s, expected the last placed %s"
+              % (active_caption(sb), picked))
+
+
+def s_assist_drag_card_to_zone(sb_factory):
+    """A card dragged onto another empty zone (not the one holding the
+    cards) tiles its window there; a small input-transparent copy follows
+    the cursor during the drag."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = offered(sb, caps, ["A"])[0]
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        during = assist_windows(sb)
+        shot(sb, "assist-drag")
+        sb.release()
+        drag = during.get("drag")
+        check(drag is not None and contains(rect(drag["geo"]), *target),
+              "no drag copy under the cursor %s during the drag (assist windows %s)" % (target, sorted(during)))
+        w = sb.window(picked)
+        check(near(rect(w["geo"]), zone_rect(g, "bottomRight")),
+              "dragged card's window %s at %s, expected bottomRight %s" % (picked, w["geo"],
+                                                                         zone_rect(g, "bottomRight")))
+        aw = wait_for(lambda: (lambda a: a if set(a) == {"topRight", "bottomLeft"} else None)(assist_windows(sb)))
+        check(aw is not None, "after the drop: assist windows %s, expected topRight and bottomLeft"
+              % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active before the assist ended" % active_caption(sb))
+
+
+def s_assist_drag_survives_refresh(sb_factory):
+    """An offered window closing while a card is dragged rebuilds the
+    cards: the drag is dropped (its copy goes, nothing is placed) and the
+    assist stays open for the rest."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        dragged, other = offered(sb, caps, ["A"])[:2]
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        before = rect(sb.window(dragged)["geo"])
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.probe("win(%s).closeWindow(); return 1" % json.dumps(other))
+        closed = wait_for(lambda: sb.window(other) is None)
+        sb.release()
+        check(closed, "setup: %s did not close" % other)
+        aw = assist_windows(sb)
+        check("drag" not in aw, "the drag copy stayed up after the cards were rebuilt")
+        check(set(aw) == {"topRight", "bottomLeft", "bottomRight"},
+              "assist windows %s, expected all three zones still empty" % sorted(aw))
+        check(near(rect(sb.window(dragged)["geo"]), before), "%s moved though its drag was dropped" % dragged)
+
+
+def s_assist_click_empty_zone_ends(sb_factory):
+    """A click on a lit empty zone outside the cards is the assist's: it
+    closes the assist, nothing moves, nothing is activated, even with
+    another window under that point."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        # B reaches under the click point, near the right zone's bottom-right corner.
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"], geos={"B": (1920 - 700, 1080 - 450, 700, 450)})
+        point = (g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(contains(rect(sb.window("B")["geo"]), *point), "setup: B is not under the click point")
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        before = {c: rect(sb.window(c)["geo"]) for c in ("A", "B", "C")}
+        click(sb, *point)
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click on its empty zone")
+        after = {c: rect(sb.window(c)["geo"]) for c in ("A", "B", "C")}
+        check(after == before, "windows moved: %s -> %s" % (before, after))
+        check(active_caption(sb) == "A", "the click reached %s (active), not the assist" % active_caption(sb))
+
+
+def s_assist_off_by_default(sb_factory):
+    """Without the setting (the default) a snap opens no assist."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        snap_via_popup(sb, "A", titlebar(sb, "A"), (g[0] + g[2] / 2, 40), "left", "assist-off")
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "left")), "setup: A not snapped left")
+        time.sleep(0.8)
+        check(not assist_windows(sb), "assist shown with the setting off: %s" % sorted(assist_windows(sb)))
+        check("assist open" not in sb.log_text(), "the assist opened with the setting off")
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -1111,6 +1349,12 @@ SCENARIOS = [
     s_edge_highlight_script_removed,
     s_edge_highlight_default,
     s_edge_highlight_second_monitor,
+    s_assist_popup_columns,
+    s_assist_quadrants_moves_on,
+    s_assist_drag_card_to_zone,
+    s_assist_drag_survives_refresh,
+    s_assist_click_empty_zone_ends,
+    s_assist_off_by_default,
 ]
 
 
