@@ -66,7 +66,7 @@ You can also install it from the **KDE Store** via **System Settings → Window 
 
 ## Settings
 
-Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has four groups: the layout cards, the popup, the zone overlay and troubleshooting.
+Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has five groups: the layout cards, the popup, the zone overlay, Snap Assist and troubleshooting.
 
 Changes take effect at your next login, or right away after reloading KWin's configuration:
 
@@ -127,6 +127,23 @@ right half top half   bottom half
 Seven cards on a wide screen sit in one row. On a screen too narrow for that, the cards wrap into balanced rows (seven cards that fit six per row become 4 + 3), the popup stays centred, and a shorter last row is centred too. While you drag, the trigger band includes the popup itself, so the second row stays reachable.
 
 If `topGap` is raised too high it is clamped so the popup's card row always lands inside the trigger band. Sideways, the band always contains the whole popup, whatever `activationMargin` is.
+
+## Snap Assist
+
+Off by default. Tick *Suggest windows for the empty zones after a snap* in the *Snap Assist* group of the settings page (or set `snapAssist` to `true`), then reload KWin's configuration or log in again (see Settings).
+
+After a window snaps into one of KWin's quick tiles, the empty zones on that screen light up in the zone overlay's look, and the next empty zone, in reading order (top to bottom, then left to right), shows a card for each other window you could put there: a live picture of the window with its icon and title. Click a card and the window is tiled into that zone; the cards then move on to the next empty zone. You can also drag a card onto any lit zone.
+
+- **When it opens.** After a drop on the popup, a KWin edge or corner snap, or Meta+arrow, if there is an empty zone and a window to offer. Meta+Shift+arrow, which only moves a snapped window to another screen, does not open it, and neither does cancelling a drag with Escape. The cards offer your other normal windows on the same screen and virtual desktop, most recently used first; minimized, fixed-size, fullscreen and skip-taskbar windows are left out.
+- **Mouse only.** There is no keyboard handling and no close button.
+- **How it ends.** When every zone is filled or no window is left to offer, the last window you placed gets the focus. It ends without activating anything when you click a lit zone outside the cards, focus moves to another window (a click, focus follows mouse, Alt+Tab, a new window), you switch the virtual desktop on that screen, start dragging a window, or the snapped window leaves its tile. A click anywhere else works as usual and ends it through the focus change it causes. The lit zones take the mouse (they are windows that never take focus), so a click on one ends the assist and goes no further.
+- **Limits.**
+  - A click inside the window that already has the focus doesn't end the assist: KWin tells scripts nothing about it. The cards then stay in the empty zone until something above happens.
+  - Another script, window rule or tiling tool that quick-tiles windows looks like Meta+arrow, so it opens the assist too. Turn the setting off if that gets in the way.
+  - Without OpenGL compositing KWin draws no window pictures, so a card shows the icon and title only.
+  - It works on the snapped window's screen and its current virtual desktop only; windows from other screens, other desktops and minimized windows are not offered.
+  - KWin's custom tiles (Meta+T, Shift-drop) and layouts quick tiles can't express are not covered.
+  - With a great many windows the cards shrink to a minimum and the panel scrolls; a click in a gap between cards doesn't end the assist, a click on the zone's padding does.
 
 ## Edge-tiling highlight
 
@@ -194,7 +211,7 @@ The popup's panel is the Plasma dialog's default theme background (theme translu
 
 ## Limitations
 
-- Mouse drags only (no keyboard shortcuts). X11 is untested.
+- Mouse drags only (no keyboard shortcuts), and Snap Assist is mouse only too. X11 is untested.
 - Windows KWin can't tile (fixed-size dialogs, fullscreen windows) get no popup.
 - With no quick-tiled window on a screen, the preview assumes KWin's default 50/50 grid (KWin doesn't expose its quick-tile layout to scripts any other way); that is also KWin's own state then.
 - A Meta+drag snap activates the dropped window (KWin's tile actions act on the active window).
