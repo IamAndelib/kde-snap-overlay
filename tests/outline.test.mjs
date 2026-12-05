@@ -52,9 +52,9 @@ test("the outline keeps KWin's behaviour", () => {
 })
 
 test('the outline window counts as a popup in KWin, without a popup grab', () => {
-    // KWin's Dim Inactive (and Translucency's inactive rule) skip popups
-    // only; the zone overlay is one (Qt.Popup), so the highlight must be one
-    // too or it reads darker beside it. Qt.ToolTip carries the popup bits
+    // KWin's Dim Inactive skips popups only; the zone overlay is one
+    // (Qt.Popup), so the highlight must be one too or it reads darker beside
+    // it (s_edge_highlight_dim_inactive in tests/kwin is the real guard). Qt.ToolTip carries the popup bits
     // (InternalWindow::isPopupWindow) but no grab (hasPopupGrab) and stays out
     // of Qt's own popup list (type() is ToolTip, not Popup).
     const flags = qml.match(/^\s*flags:\s*(.+)$/m)
