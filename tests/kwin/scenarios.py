@@ -1807,6 +1807,41 @@ def s_assist_desktop_switch_ends(sb_factory):
         check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
 
 
+def s_assist_dim_inactive(sb_factory):
+    """With KWin's Dim Inactive effect on, the lit empty zone reads exactly
+    as the zone overlay, undimmed. The effect dims every window that is not
+    the active one unless KWin counts it as a popup; the assist's windows
+    must be (Qt.ToolTip, as the edge highlight's), without a popup grab:
+    the card click still lands."""
+    dim = {"diminactiveEnabled": "true"}
+    with sb_factory(outputs=1, script_config=ASSIST_ON, plugins=dim) as sb:
+        check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", "diminactive") == "true",
+              "precondition: KWin did not load the diminactive effect")
+        geos = {"B": (40, 100, 600, 400), "C": (80, 500, 600, 400)}
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"], geos=geos)
+        # Low in the right half: below the cards, clear of every window
+        # and of the border; zone_fill reads the overlay at the same point.
+        probe = (g[0] + g[2] * 0.85, g[1] + g[3] * 0.75)
+        check(contains(rect(aw["right"]["geo"]), *probe), "setup: the probe point is outside the lit zone")
+        check(not any(contains(rect(sb.window(c)["geo"]), *probe) for c in "ABC"),
+              "setup: a window lies under the probe point")
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        time.sleep(0.4)  # past any fade-in
+        seen = rgba_at(sb.capture(), *probe)
+        shot(sb, "assist-dim-inactive")
+        picked = pick_card(sb, ["A", "B", "C"], ["A"], aw["right"], 2)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "right")),
+              "the card click did not place %s (at %s)" % (picked, sb.window(picked)["geo"]))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        # The reference: the zone overlay over the same, now empty, half,
+        # dragging the window left over (A minimized too: it covers that
+        # window's titlebar).
+        sb.probe("win(%s).minimized = true; win('A').minimized = true; return 1" % json.dumps(picked))
+        fill = zone_fill(sb, [c for c in "BC" if c != picked][0], g)
+        check(fill[3] > 0, "setup: no zone overlay fill read (%s)" % (fill,))
+        check(same_colour(seen, fill), "with Dim Inactive the lit zone reads %s, the zone overlay %s" % (seen, fill))
+
+
 def s_assist_thumbnails_freed(sb_factory):
     """After an assist ends (by a click on its empty zone, then by filling
     up), none of its windows is left and the log shows no thumbnail or
@@ -1881,6 +1916,7 @@ SCENARIOS = [
     s_assist_ffm_other_window_ends,
     s_assist_click_other_window_works,
     s_assist_desktop_switch_ends,
+    s_assist_dim_inactive,
     s_assist_thumbnails_freed,
 ]
 

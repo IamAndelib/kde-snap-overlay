@@ -7,11 +7,15 @@
 // The zone windows take the mouse over their zone: a click there outside
 // the cards is the assist's (dismissed), and under focus follows mouse the
 // pointer crossing a zone is over this window, which never takes focus
-// (KWin's internal windows don't), not over a window underneath. No
-// Qt.Popup or Qt.ToolTip flag: those make KWin give the window a popup
-// grab. A press on a card keeps the pointer on that window until the
-// release (KWin's implicit grab), so a drag follows the global cursor and
-// hit-tests the zones' rects.
+// (KWin's internal windows don't), not over a window underneath. Every
+// window here carries Qt.ToolTip, as the edge highlight (outline.qml)
+// does: KWin then counts it as a popup, so Dim Inactive leaves the lit
+// zones and cards undimmed like the zone overlay. Qt.ToolTip gives no
+// popup grab (InternalWindow::hasPopupGrab excludes it; Qt.Popup alone
+// would grab), and an internal window's layer is the overlay layer
+// whatever its flags. A press on a card keeps the pointer on that window
+// until the release (KWin's implicit grab), so a drag follows the global
+// cursor and hit-tests the zones' rects.
 //
 // Picks and dismissals are emitted on the next event loop turn: main.qml
 // may end the assist in response, destroying these windows, and no mouse
@@ -137,7 +141,7 @@ Item {
             readonly property bool holdsCards: assist.zones.length > 0 && assist.zones[0].id === zoneId
 
             title: assist.titlePrefix + zoneId
-            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
+            flags: Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.ToolTip
             color: "transparent"
             // Not transient for the (usually hidden) popup dialog.
             transientParent: null
@@ -222,7 +226,7 @@ Item {
     // is never over it.
     Window {
         title: assist.titlePrefix + "drag"
-        flags: Qt.WindowTransparentForInput | Qt.BypassWindowManagerHint | Qt.FramelessWindowHint
+        flags: Qt.WindowTransparentForInput | Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.ToolTip
         color: "transparent"
         transientParent: null
         x: Math.round(assist.dragPos.x - width / 2)
