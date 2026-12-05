@@ -6,7 +6,7 @@
 
 A small [KWin script](https://develop.kde.org/docs/plasma/kwin/) for KDE Plasma 6 (Wayland) that shows Plasma's built-in tiling layouts — like Windows' Snap Layouts — in a popup at the top of the screen while you drag a window.
 
-When you drag a window into the top edge of the screen, a translucent panel appears near the top-center with three layout cards — columns, rows and quadrants — covering the 8 native quick-tile zones (left, right, top, bottom, and the four corners). Drop on a layout and KWin's **native quick-tiling** is applied via `Workspace.slotWindowQuickTile*()`, so window sticking and adjacent-resize-on-edge behavior work exactly as with KWin's own edge tiling.
+When you drag a window into the top edge of the screen, a translucent panel appears near the top-center with layout cards (by default columns, rows and quadrants; four more are optional) covering the 8 native quick-tile zones (left, right, top, bottom, and the four corners). Drop on a layout and KWin's **native quick-tiling** is applied via `Workspace.slotWindowQuickTile*()`, so window sticking and adjacent-resize-on-edge behavior work exactly as with KWin's own edge tiling.
 
 ## Demo
 
@@ -64,10 +64,36 @@ qdbus6 org.kde.KWin /KWin reconfigure
 
 You can also install it from the **KDE Store** via **System Settings → Window Management → KWin Scripts → Get New Scripts…**, and enable/disable it any time by ticking *KDE Snap Overlay* and pressing *Apply*.
 
-## Configuration
+## Settings
+
+Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has four groups: the layout cards, the popup, the zone overlay and troubleshooting.
+
+Changes take effect at your next login, or right away after reloading KWin's configuration:
+
+```sh
+qdbus6 org.kde.KWin /KWin reconfigure   # qdbus-qt6 on Fedora and its derivatives
+```
+
+(KWin's own settings dialog doesn't tell KWin to reload, so Apply alone changes nothing until one of those happens.)
+
+For scripting, or without the page, set the same keys in `kwinrc`:
+
+```sh
+kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key activationDistance 150
+kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key topGap 25
+kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key layoutQuadrants false
+qdbus6 org.kde.KWin /KWin reconfigure
+```
 
 | Key                  | Default | Range | Meaning                                              |
 | -------------------- | ------- | ----- | ---------------------------------------------------- |
+| `layoutColumns`      | true    | true/false | Show the columns card (left / right). If none of the seven cards is on, the first three are shown |
+| `layoutRows`         | true    | true/false | Show the rows card (top / bottom) |
+| `layoutQuadrants`    | true    | true/false | Show the quadrants card (four corners) |
+| `layoutLeftHalfRightQuarters` | false | true/false | Show the left half + right quarters card |
+| `layoutRightHalfLeftQuarters` | false | true/false | Show the right half + left quarters card |
+| `layoutTopHalfBottomQuarters` | false | true/false | Show the top half + bottom quarters card |
+| `layoutBottomHalfTopQuarters` | false | true/false | Show the bottom half + top quarters card |
 | `activationDistance` | 150     | 100–400 | Band below the top edge (px) in which the popup appears |
 | `topGap`             | 25      | 0–(activationDistance−84−frame) | Resting offset between the top edge and the popup panel. The maximum keeps the whole card row inside the trigger band: 84 px of cards and padding plus the theme's dialog frame (4 px with Breeze, so 62 by default) |
 | `showDistance`       | 75      | topGap+10–activationDistance−10 | Cursor distance from the top edge below which the popup fully drops (beyond it, only the peek sliver shows). Default matches KZones' trigger distance |
@@ -78,12 +104,27 @@ You can also install it from the **KDE Store** via **System Settings → Window 
 | `highlightOpacity`   | 50      | 5–100 | Opacity (%) of the overlay's accent fill (FancyZones' highlightOpacity); the border stays near-opaque |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 
-```sh
-kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key activationDistance 150
-kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key topGap 25
-kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key activationMargin 60
-qdbus6 org.kde.KWin /KWin reconfigure
+### Layout cards
+
+The popup shows the cards you tick, always in this order. Every zone on every card is one of KWin's eight quick tiles, so a drop snaps exactly as KWin's own tiling does.
+
 ```
+columns    rows       quadrants  left half
+┌───┬───┐  ┌───────┐  ┌───┬───┐  ┌───┬───┐
+│   │   │  │       │  │   │   │  │   │   │
+│   │   │  ├───────┤  ├───┼───┤  │   ├───┤
+│   │   │  │       │  │   │   │  │   │   │
+└───┴───┘  └───────┘  └───┴───┘  └───┴───┘
+
+right half top half   bottom half
+┌───┬───┐  ┌───────┐  ┌───┬───┐
+│   │   │  │       │  │   │   │
+├───┤   │  ├───┬───┤  ├───┴───┤
+│   │   │  │   │   │  │       │
+└───┴───┘  └───┴───┘  └───────┘
+```
+
+Seven cards on a wide screen sit in one row. On a screen too narrow for that, the cards wrap into balanced rows (seven cards that fit six per row become 4 + 3), the popup stays centred, and a shorter last row is centred too. While you drag, the trigger band includes the popup itself, so the second row stays reachable.
 
 If `topGap` is raised too high it is clamped so the popup's card row always lands inside the trigger band. Sideways, the band always contains the whole popup, whatever `activationMargin` is.
 
@@ -123,7 +164,7 @@ The popup's panel is the Plasma dialog's default theme background (theme translu
 
 - **Popup doesn't appear**: confirm it's enabled — `kreadconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled` should print `true` — then reconfigure. Check KWin's log: `journalctl --user -b | grep kwin_wayland`.
 - **Loaded?**: `qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded kde-snap-overlay` should print `true`.
-- **Config not applying**: make sure you use the `Script-kde-snap-overlay` group (that's where KWin scripts read their config) and reconfigure after changing values.
+- **Config not applying**: settings changed on the page or with `kwriteconfig6` apply at the next login, or right after `qdbus6 org.kde.KWin /KWin reconfigure` (`qdbus-qt6` on Fedora). If you edit `kwinrc` by hand, use the `Script-kde-snap-overlay` group (that's where KWin scripts read their config).
 
 ## Limitations
 
@@ -141,7 +182,7 @@ python3 -I tests/kwin/scenarios.py  # multi-monitor scenarios in a real, headles
 ./install.sh                        # install/upgrade the working tree, then log out and back in
 ```
 
-With `debugLog` on (see Configuration), `journalctl --user -f | grep kde-snap-overlay` shows the grid source per drag, overlay engage/switch, and any skipped snap. Setup, testing, conventions and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md); the architecture and behaviour contract in [docs/architecture.md](docs/architecture.md); the KWin internals the script relies on in [docs/kwin-notes.md](docs/kwin-notes.md). Releases publish automatically when `main` carries a new `metadata.json` version with a matching [CHANGELOG](CHANGELOG.md) section.
+With `debugLog` on (see Settings), `journalctl --user -f | grep kde-snap-overlay` shows the grid source per drag, overlay engage/switch, and any skipped snap. Setup, testing, conventions and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md); the architecture and behaviour contract in [docs/architecture.md](docs/architecture.md); the KWin internals the script relies on in [docs/kwin-notes.md](docs/kwin-notes.md). Releases publish automatically when `main` carries a new `metadata.json` version with a matching [CHANGELOG](CHANGELOG.md) section.
 
 ## License
 

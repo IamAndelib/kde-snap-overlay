@@ -19,7 +19,7 @@ distrobox enter dev -- ./dev/setup-container.sh
 | --- | --- | --- |
 | Unit and lifecycle tests | `node --test tests/*.test.mjs` | Always |
 | Settings page matches the script (`main.xml`, `config.ui`, `main.qml`) | in `node --test tests/*.test.mjs` (`tests/settings.test.mjs`) | Always |
-| Settings form loads | `QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py` (container only: needs PySide6) | Settings page changes |
+| Settings form loads | `QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py` (container only: needs PySide6; CI only lints it) | Settings page changes |
 | Type check of `main.js` | `node tests/typecheck.mjs` (TypeScript 6.0.3, strict, on the JSDoc types) | Always |
 | Multi-monitor scenarios in a real KWin | `python3 -I tests/kwin/scenarios.py` (about 3 min; `--list`, `-k NAME`) | Anything touching screens, the reveal, the drop or KWin's tiles |
 | QML lint | `/opt/kso-tools/bin/pyside6-qmllint contents/ui/main.qml` | QML changes |
@@ -27,7 +27,9 @@ distrobox enter dev -- ./dev/setup-container.sh
 | Test bed | `/opt/kso-tools/bin/pyflakes tests/kwin/*.py tests/config_ui_load.py` | Test bed changes |
 | Workflows | `/opt/kso-tools/bin/actionlint .github/workflows/*.yml` | Workflow changes |
 
-CI runs all of these except the KWin scenarios, qmllint and the form-load test (it needs PySide6, which only the container has).
+CI runs all of these except the KWin scenarios, qmllint and the form-load test. `tests/config_ui_load.py` is linted in CI (pyflakes) but only ever run in the container, because it needs PySide6.
+
+The unit suites are `layouts` (the card catalogue, the row layout and hit testing), `lifecycle`, `quicktiles`, `reveal` and `settings`; run `node --test tests/*.test.mjs` for the current count.
 
 - **The unit harness** (`tests/lifecycle.test.mjs`) takes the real functions (declared at 4-space indent) and the config settings out of `main.qml` and runs them against a fake KWin. It fails with "harness drift" when something it relies on disappears. New popup-level state must also be declared in its scope.
 - **The type check** runs `tsc` over a copy of `contents/code/main.js` with the QML-only `.pragma library` line commented out; KWin still runs the plain JavaScript, so the types live in JSDoc comments. Give new functions in `main.js` `@param`/`@returns` types. `main.qml`'s own functions stay with qmllint.
@@ -37,6 +39,8 @@ CI runs all of these except the KWin scenarios, qmllint and the form-load test (
 ## Try it in a real session
 
 `./install.sh` installs or upgrades the working tree and enables it. With a distrobox, `dev/preview.sh` (run on the host) runs the tests in the container first and installs a preview stamped `<version>-preview.<commit>`; `dev/preview.sh --restore` puts the release back. Either way, **log out and back in**: KWin keeps running a loaded script's old code until the session ends.
+
+To try the settings page, install a preview (log out and back in), then open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press **Configure**. Pressing Apply only writes `kwinrc`; KWin picks the values up at the next login, or right away after `qdbus-qt6 org.kde.KWin /KWin reconfigure` (`qdbus6` where it has that name). Edit `contents/config/main.xml`, `contents/ui/config.ui` and `main.qml`'s `readSetting` calls together: `tests/settings.test.mjs` fails when they or the README table disagree.
 
 To see what the script does, turn on its log:
 
@@ -67,7 +71,7 @@ It reports the grid source per drag and screen (`grid h=… v=… source=quick-t
 `main` is the release branch: a push that carries a `metadata.json` version without a GitHub release publishes one (`release.yml`).
 
 1. Bump `KPlugin.Version` in `metadata.json` (1.8.0, then 1.8.1 or 1.9.0).
-2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD` (add an empty `## [Unreleased]` again after the release); its body becomes the release notes. Keep the existing shape: a headline, then **Fixes**, **Hardening**, **Under the hood**, **Requirements**, and an install line.
+2. Rename `## [Unreleased]` in `CHANGELOG.md` to `## [x.y.z] - YYYY-MM-DD` (add an empty `## [Unreleased]` again after the release); its body becomes the release notes. Keep the existing shape: a headline, then **Changes**, **Fixes**, **Hardening**, **Under the hood**, **Requirements**, and an install line.
 3. Run `./package.sh --force`, commit the new `.kwinscript`, `git rm` the previous one, and update the file name in the README's install options.
 4. After a real-session check, merge to `main`. The release workflow refuses to publish if the CHANGELOG section is missing or the committed package doesn't match the source.
 5. Upload the package to the KDE Store by hand.
