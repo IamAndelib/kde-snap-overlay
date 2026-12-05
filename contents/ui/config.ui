@@ -5,7 +5,7 @@
  <layout class="QVBoxLayout" name="rootLayout">
   <item>
    <widget class="QLabel" name="noteLabel">
-    <property name="text"><string>Changes take effect at your next login, or right away after running &lt;tt&gt;qdbus-qt6 org.kde.KWin /KWin reconfigure&lt;/tt&gt;.</string></property>
+    <property name="text"><string>Changes take effect at your next login, or right away after running &lt;tt&gt;qdbus6 org.kde.KWin /KWin reconfigure&lt;/tt&gt; (&lt;tt&gt;qdbus-qt6&lt;/tt&gt; on Fedora).</string></property>
     <property name="textFormat"><enum>Qt::RichText</enum></property>
     <property name="wordWrap"><bool>true</bool></property>
     <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
@@ -131,7 +131,7 @@
      </item>
      <item row="4" column="1">
       <widget class="QSpinBox" name="kcfg_peekHeight">
-       <property name="toolTip"><string>How much of the popup shows while it only peeks. The script keeps this within a limit set by the popup's height.</string></property>
+       <property name="toolTip"><string>How much of the popup shows while it only peeks.</string></property>
        <property name="suffix"><string> px</string></property>
        <property name="minimum"><number>10</number></property>
        <property name="maximum"><number>78</number></property>

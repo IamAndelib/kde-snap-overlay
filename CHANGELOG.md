@@ -16,7 +16,7 @@ A settings page, four more layout cards, and rows for screens too narrow for all
 
 **Under the hood**
 - `contents/config/main.xml` and `contents/ui/config.ui` for KWin's generic scripted config module; `Logic.enabledLayouts`, `cardGrid` and `cardOrigin` in `main.js` give one source of card positions for drawing and hit testing.
-- Unit suites: 74 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
+- Unit suites: 77 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
 - `tests/kwin`: 28 scenarios, with new ones for the half + quarters card, the band with seven cards, rows on a narrow screen and settings applying on reconfigure.
 
 ## [1.9.0] - 2026-11-14
