@@ -16,7 +16,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sandbox import KEY_ESC, Sandbox, missing_requirements  # noqa: E402
+from sandbox import KEY_ESC, RGBA_BYTE_ORDER, Sandbox, missing_requirements  # noqa: E402
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
 CARD_W, CARD_H, GAP, PAD = 130, 70, 10, 14
@@ -910,6 +910,128 @@ def s_meta_drag_cross(sb_factory):
               "W at %s, expected %s" % (w["geo"], zone_rect(g1, "bottomLeft")))
 
 
+# ---- the edge-tiling highlight (contents/outline/outline.qml) ----------------------
+
+def rgba_at(cap, x, y):
+    """The (r, g, b, a) KWin captured at (x, y) of a Sandbox.capture()
+    (premultiplied: the empty desktop is (0, 0, 0, 0))."""
+    raw, _, _, stride, fmt = cap
+    o = int(y) * stride + int(x) * 4
+    r, g, b, a = raw[o:o + 4]
+    return (r, g, b, a) if fmt in RGBA_BYTE_ORDER else (b, g, r, a)
+
+
+def same_colour(a, b, tol=4):
+    return all(abs(p - q) <= tol for p, q in zip(a, b))
+
+
+def zone_fill(sb, caption, screen_geo):
+    """The zone overlay's fill on that screen as KWin draws it, the colour
+    our edge-tiling highlight must show (same Kirigami highlight colour,
+    same alpha): drag `caption` into the band, hover the right half's zone,
+    read a pixel deep in it, then Escape so nothing snaps."""
+    x, y, w, h = screen_geo
+    sb.drag([titlebar(sb, caption), (x + w / 2, y + 190), (x + w / 2, y + 40)], release=False)
+    p = popup(sb)
+    check(p is not None, "setup: popup not shown for the reference fill")
+    sb.hover(*zone_point(p, "right"), ms=450)
+    check(overlay(sb) is not None, "setup: zone overlay not engaged for the reference fill")
+    # Lower right, clear of the dragged window (top centre) and the border.
+    fill = rgba_at(sb.capture(), x + w * 0.85, y + h * 0.75)
+    sb.pointer.key(True, KEY_ESC)
+    sb.pointer.key(False, KEY_ESC)
+    time.sleep(0.2)
+    sb.release()
+    check(fill[3] > 0, "setup: the zone overlay drew nothing at the reference point")
+    check(sb.window(caption)["tile"] is None, "setup: Escape did not cancel the reference drag")
+    return fill
+
+
+def edge_highlight(sb, caption, edge_point, via):
+    """Drag `caption` by its titlebar through `via` to `edge_point` (where
+    KWin quick-tiles), hold without releasing, and return the capture."""
+    sb.drag([titlebar(sb, caption), via, edge_point], release=False, hold_ms=600)
+    check(sb.window(caption)["move"], "setup: KWin is not moving the window at the edge")
+    return sb.capture()
+
+
+def tinted_span(cap, y, colour):
+    """(first, last) x on row y showing `colour`, or None."""
+    xs = [x for x in range(cap[1]) if same_colour(rgba_at(cap, x, y), colour)]
+    return (xs[0], xs[-1]) if xs else None
+
+
+def _edge_highlight_left(sb_factory, ours):
+    """One monitor, a drag held at the left edge; returns what the
+    highlight drew at a point deep in the left half, the zone overlay's
+    fill, the empty desktop there, the tinted span of that row and where the
+    window landed."""
+    with sb_factory(outputs=1, outline=ours) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 700, 300, 800, 500)
+        # Deep in the left half, above where the dragged window ends up
+        # (its titlebar follows the cursor to y = 540).
+        probe = (g[0] + g[2] * 0.3, g[1] + 300)
+        background = rgba_at(sb.capture(), *probe)
+        check(background[3] == 0, "precondition: %s should show the empty desktop, reads %s"
+              % (probe, background))
+        fill = zone_fill(sb, "W", g)
+        cap = edge_highlight(sb, "W", (g[0], g[1] + 540), (g[0] + 400, g[1] + 540))
+        shot(sb, "edge-highlight-%s" % ("ours" if ours else "default"))
+        sb.release()
+        w = sb.window("W")
+        check(near(rect(w["geo"]), zone_rect(g, "left")),
+              "setup: KWin did not quick-tile W to the left half (W at %s)" % w["geo"])
+        return rgba_at(cap, *probe), fill, background, tinted_span(cap, probe[1], fill), g
+
+
+def s_edge_highlight_ours(sb_factory):
+    """With our outline.qml in the user data dir, KWin's edge-tiling
+    highlight (a drag held at the left edge) is drawn like the zone
+    overlay: the Kirigami highlight colour at 50 %, over the left half."""
+    seen, fill, background, span, g = _edge_highlight_left(sb_factory, ours=True)
+    check(not same_colour(seen, background), "no highlight drawn: %s reads the desktop %s" % (seen, background))
+    check(same_colour(seen, fill), "highlight reads %s, expected the zone overlay's fill %s" % (seen, fill))
+    check(abs(seen[3] - 128) <= 6, "highlight alpha %d, expected ~128 (50 %%)" % seen[3])
+    half = g[0] + g[2] / 2
+    check(span is not None and span[0] <= g[0] + 4 and half - 8 <= span[1] < half,
+          "the tinted row spans %s, expected the left half [%d, %d)" % (span, g[0], half))
+
+
+def s_edge_highlight_default(sb_factory):
+    """Without our file KWin still draws its own highlight, and it does not
+    read as our tint: the override is what changes it."""
+    seen, fill, background, span, _ = _edge_highlight_left(sb_factory, ours=False)
+    check(not same_colour(seen, background), "KWin's default highlight not drawn: %s reads the desktop %s"
+          % (seen, background))
+    check(max(abs(p - q) for p, q in zip(seen, fill)) > 24 and span is None,
+          "KWin's default highlight %s reads like our tint %s (tinted row %s)" % (seen, fill, span))
+
+
+def s_edge_highlight_second_monitor(sb_factory):
+    """Side by side, a drag held at the right monitor's outer (right)
+    edge: our tint fills that monitor's right half and nothing else."""
+    with sb_factory(outputs=2, outline=True) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        check(g1[0] == g0[0] + g0[2] and g1[1] == g0[1], "setup: Virtual-1 is not right of Virtual-0")
+        sb.open_window("W", g1[0] + 300, g1[1] + 300, 800, 500)
+        fill = zone_fill(sb, "W", g1)
+        right = g1[0] + g1[2]
+        cap = edge_highlight(sb, "W", (right - 1, g1[1] + 540), (right - 400, g1[1] + 540))
+        empty_left = sb.max_alpha(g0[0], g0[1], g0[0] + g0[2], g0[1] + g0[3])
+        shot(sb, "edge-highlight-second-monitor")
+        sb.release()
+        w = sb.window("W")
+        check(near(rect(w["geo"]), zone_rect(g1, "right")),
+              "setup: KWin did not quick-tile W to Virtual-1's right half (W at %s)" % w["geo"])
+        # Row 300: above the dragged window, whose titlebar follows the cursor to y = 540.
+        span = tinted_span(cap, g1[1] + 300, fill)
+        half = g1[0] + g1[2] / 2
+        check(span is not None and half <= span[0] <= half + 8 and right - 8 <= span[1] < right,
+              "the tinted row spans %s, expected Virtual-1's right half [%d, %d)" % (span, half, right))
+        check(empty_left == 0, "something drawn on Virtual-0 (alpha %d)" % empty_left)
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -941,6 +1063,9 @@ SCENARIOS = [
     s_desktop_switch_other_monitor,
     s_hotplug_mid_drag,
     s_meta_drag_cross,
+    s_edge_highlight_ours,
+    s_edge_highlight_default,
+    s_edge_highlight_second_monitor,
 ]
 
 

@@ -174,13 +174,17 @@ class Wayland:
 
 class Sandbox:
     def __init__(self, outputs=2, width=1920, height=1080, script_config=None,
-                 windows_config=None, desktops=1, keep=False):
+                 windows_config=None, desktops=1, outline=False, keep=False):
         self.outputs = outputs
         self.width = width
         self.height = height
         self.script_config = {"debugLog": "true", **(script_config or {})}
         self.windows_config = windows_config or {}
         self.desktops = desktops
+        # outline=True puts the script's edge-tiling highlight where KWin
+        # looks first (XDG_DATA_HOME/kwin/outline/plasma/outline.qml), as
+        # install.sh does; KWin loads it at the session's first highlight.
+        self.outline = outline
         self.keep = keep
         self.procs = []
         self.clients = []
@@ -254,6 +258,10 @@ class Sandbox:
         shutil.copytree(REPO / "contents", stage / "contents")
         subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(stage)],
                        env=env, check=True, capture_output=True)
+        if self.outline:
+            target = self.root / "data" / "kwin" / "outline" / "plasma"
+            target.mkdir(parents=True)
+            shutil.copy(REPO / "contents" / "outline" / "outline.qml", target)
 
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--nopidfile",
                                 "--address=unix:path=" + str(self.root / "bus")],
