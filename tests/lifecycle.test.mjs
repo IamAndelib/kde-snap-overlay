@@ -1572,6 +1572,29 @@ test('successive snaps open one assist', () => {
     assert.equal(env.logs.filter((l) => l.includes('assist open')).length, 2)
 })
 
+// Workspace::updateWindowVisibilityAndActivateOnDesktopChange: before
+// announcing a switch, KWin requests each window's tile of the new desktop
+// (none for a window on all desktops tiled on another desktop, its old tile
+// again on the way back), which looks like a keyboard snap
+// (tests/kwin: s_assist_desktop_switch_ends).
+test('a desktop switch cancels a snap waiting on that monitor', () => {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B] })
+    const [a] = [addWindow(env), addWindow(env)]
+    env.placeInTile(a, env.tilesOf(A).left)
+    assert.equal(env.timers.assist.running, true, 'setup: a tile change outside a drag counts as a snap')
+    env.Workspace.currentDesktopChanged.emit(D2, D1, B)
+    assert.equal(env.timers.assist.running, true, 'another monitor\'s switch leaves it')
+    env.Workspace.currentDesktopChanged.emit(D2, D1, A)
+    assert.equal(env.timers.assist.running, false)
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    // Without per-output desktops KWin names no output.
+    keySnap(env, a, 'right')
+    env.Workspace.currentDesktopChanged.emit(D1)
+    assert.equal(env.timers.assist.running, false)
+})
+
 test('no assist when the popup snap did not happen', () => {
     const env = assistSetup()
     const other = addWindow(env)
