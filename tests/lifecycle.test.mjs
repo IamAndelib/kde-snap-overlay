@@ -94,7 +94,7 @@ const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, heig
 const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'assistActive', 'assistScreen',
     'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
-    'snapWindow', 'snapSource', 'snapCardZones']
+    'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
@@ -231,7 +231,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
-        var snapWindow = null, snapSource = "", snapCardZones = [];
+        var snapWindow = null, snapSource = "", snapCardZones = [], dragStartTile = null;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
@@ -1184,27 +1184,61 @@ test('KWin edge snap opens the assist', () => {
 })
 
 // Window::finishInteractiveMoveResize(cancel): moveResize(initial geometry),
-// then setQuickTileMode(initial mode) restores the tile.
+// then setQuickTileMode(initial mode) requests the original tile again.
+// The window was untiled to its restore size on the first step, so that
+// moveResize is a size change: XdgSurfaceWindow::moveResizeInternal only
+// schedules a configure, and the position follows the client's ack, after
+// the finish. Either way the window is back in the tile it started in.
 test('an Escape cancel restoring a tile opens nothing', () => {
-    const env = assistSetup()
-    const [a] = [addWindow(env), addWindow(env)]
+    for (const positionBack of [false, true]) {
+        const env = assistSetup()
+        const [a] = [addWindow(env), addWindow(env)]
+        keySnap(env, a, 'left')
+        settle(env)
+        call(env, 'endAssist', 'test')
+        const tile = a.tile
+        const start = { x: a.x, y: a.y }
+        startDrag(env, a)
+        env.placeInTile(a, null) // untiled on the first step, move still true
+        a.x += 300
+        env.Workspace.cursorPos = { x: 1200, y: 600 }
+        env.rt.onTick()
+        finish(a, () => {
+            if (positionBack) {
+                a.x = start.x
+                a.y = start.y
+            }
+            env.placeInTile(a, tile)
+        })
+        assert.equal(env.timers.assist.running, false, 'position back: ' + positionBack)
+        settle(env)
+        assert.equal(st(env, 'assistActive'), false, 'position back: ' + positionBack)
+    }
+})
+
+// The same zone on another monitor is another tile: a snap.
+test('a tiled window dragged to the same zone on another monitor opens the assist there', () => {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B] })
+    const a = addWindow(env)
+    addWindow(env, { output: B, x: 2300 })
     keySnap(env, a, 'left')
     settle(env)
-    call(env, 'endAssist', 'test')
-    const tile = a.tile
-    const start = { x: a.x, y: a.y }
+    assert.equal(st(env, 'assistActive'), false, 'setup: nothing to offer on A')
+    env.Workspace._active = a
     startDrag(env, a)
-    env.placeInTile(a, null) // untiled on the first step, move still true
-    a.x += 300
-    env.Workspace.cursorPos = { x: 1200, y: 600 }
+    env.placeInTile(a, null)
+    a.x += 1500
+    env.Workspace.cursorPos = { x: 1922, y: 500 }
     env.rt.onTick()
     finish(a, () => {
-        a.x = start.x
-        a.y = start.y
-        env.placeInTile(a, tile)
+        a.output = B
+        env.placeInTile(a, env.tilesOf(B).left)
     })
     settle(env)
-    assert.equal(st(env, 'assistActive'), false)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(st(env, 'assistScreen'), B)
+    assert.deepEqual(emptyIds(env), ['right'])
 })
 
 test('keyboard snap opens the assist, a move to another monitor in the same zone does not', () => {
