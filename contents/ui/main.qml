@@ -88,10 +88,6 @@ PlasmaCore.Dialog {
     // upstream redraws zone switches instantly and hides instantly, and so
     // do we. 0 = instant.
     readonly property int overlayFadeIn: Logic.clampNumber(readSetting("overlayFadeIn", 200), 200, 0, 1000)
-    // Alpha of the overlay's accent fill — FancyZones' highlightOpacity
-    // (default 50). The border stays near-opaque; colors remain the live
-    // Kirigami tokens.
-    readonly property real highlightOpacity: Logic.clampNumber(readSetting("highlightOpacity", 50), 50, 5, 100) / 100
     // Journal diagnostics (grid source per drag/screen, overlay engage/
     // switch/map, skipped snaps), off by default. Read with:
     //   journalctl --user -b | grep kde-snap-overlay
@@ -894,8 +890,9 @@ PlasmaCore.Dialog {
 
                 Components.ColorHelper {
                     id: overlayHelper
-                    // FancyZones' highlightOpacity (default 50) on the fill.
-                    fillAlpha: popup.highlightOpacity
+                    // One fixed look, shared with the edge-tiling highlight.
+                    fillAlpha: Logic.OVERLAY_FILL_ALPHA
+                    borderAlpha: Logic.OVERLAY_BORDER_ALPHA
                 }
             }
         }

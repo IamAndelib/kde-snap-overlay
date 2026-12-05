@@ -87,12 +87,6 @@
             <min>0</min>
             <max>1000</max>
         </entry>
-        <entry name="highlightOpacity" type="Int">
-            <label>Fill opacity</label>
-            <default>50</default>
-            <min>5</min>
-            <max>100</max>
-        </entry>
         <entry name="debugLog" type="Bool">
             <label>Log diagnostics to the journal</label>
             <default>false</default>

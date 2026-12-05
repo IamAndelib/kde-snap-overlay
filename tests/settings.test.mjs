@@ -58,7 +58,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 16)
+    assert.equal(Object.keys(q).length, 15)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -99,6 +99,13 @@ test('the README settings table lists every key with its default', () => {
     }
 })
 
+test('the removed highlightOpacity setting appears nowhere', () => {
+    for (const [name, text] of Object.entries({ 'main.xml': xml, 'config.ui': ui, 'main.qml': qml })) {
+        assert.doesNotMatch(text, /highlightOpacity/, name)
+    }
+    assert.doesNotMatch(readme.match(/\| `\w+`[^\n]*\n/g).join(''), /highlightOpacity/, 'README settings table')
+})
+
 // The card catalogue, so the drop-downs can be checked against it.
 const Logic = new Function(logic.replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { LAYOUTS }')()
@@ -136,7 +143,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 16)
+    assert.equal(checked, 15)
 })
 
 // The text of a widget's string property, XML-unescaped.
