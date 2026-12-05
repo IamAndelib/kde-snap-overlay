@@ -177,7 +177,7 @@ Each card's zones never overlap and together cover the screen, and every zone is
 ## Calls made (for the owner to check)
 
 - The settings page applies changes at the next login or after a KWin reconfigure, and says so; making the dialog itself trigger a reconfigure is not possible without a custom C++ module.
-- New card keys are named `layout<CardName>`; card order is fixed; with no card checked the popup falls back to the first three.
+- New card keys are named `layout<CardName>`; card order is fixed (superseded: see "Revision (2026-12-06): card order"); with no card checked the popup falls back to the first three.
 - A setting changed during a drag applies at once.
 - Rows are balanced (4 + 3, not 6 + 1) and the last row is centred; there is no "cards per row" setting.
 - The band includes the popup (needed for a second row; no effect on one row).
