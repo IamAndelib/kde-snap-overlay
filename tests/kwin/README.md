@@ -1,6 +1,6 @@
 # Real-KWin test bed
 
-Multi-monitor behaviour can't be unit-tested against a fake: which monitor a snap lands on, what KWin draws on which output, how outputs announce themselves. These scenarios run the working tree's script inside a real, headless KWin with one to three virtual monitors and check what KWin actually did; a few single-monitor scenarios cover what only a real KWin shows (the first map, Escape, pixels).
+Multi-monitor behaviour can't be unit-tested against a fake: which monitor a snap lands on, what KWin draws on which output, how outputs announce themselves. These scenarios run the working tree's script inside a real, headless KWin with one to three virtual monitors and check what KWin actually did; a few single-monitor scenarios cover what only a real KWin shows (the first map, Escape, pixels, KWin's edge-tiling highlight).
 
 ## Run
 
@@ -37,5 +37,6 @@ python3 -I tests/kwin/scenarios.py --shots DIR  # also save screenshots of key m
 - Add an `s_name(sb_factory)` function with a docstring (its first sentence is what `--list` shows) and list it in `SCENARIOS`.
 - Assert the scenario's own preconditions with `check(...)` ("setup: ..." / "precondition: ..."), so it can't pass without creating the situation it is about.
 - Prove it guards something: it must fail on the code before the fix (`KSO_ROOT`).
+- KWin's edge-tiling highlight: `outline=True` puts `contents/outline/outline.qml` in the sandbox's `XDG_DATA_HOME/kwin/outline/plasma/` before KWin starts, as `install.sh` does; without it KWin draws its default. `rgba_at()` reads a pixel off `sb.capture()` (premultiplied; the empty desktop is `(0, 0, 0, 0)`) and `zone_fill()` the zone overlay's fill, the colour our highlight must match. While shown, the highlight is a caption-less internal window as tall as the screen, so `overlay()` would mistake it for the zone overlay.
 - Settings: start the sandbox with `script_config={...}`, or change them mid-scenario with `sb.set_script_config(key=value)` (written to the sandbox kwinrc, as the KWin Scripts dialog does) followed by `sb.reconfigure()`, which returns once KWin has emitted `configChanged` (the D-Bus call only starts KWin's 200 ms reconfigure timer).
 - Prefer KWin's state (`sb.state()`, `sb.window()`, `popup()`, `overlay()`) over timing. Where timing matters, widen the margin through the script's config (`script_config={"highlightDelay": "500"}`) rather than sleeping less.
