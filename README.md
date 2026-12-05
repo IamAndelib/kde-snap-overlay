@@ -131,20 +131,22 @@ If `topGap` is raised too high it is clamped so the popup's card row always land
 
 When you drag a window to a screen edge, KWin shows its own tiling highlight. This script ships a replacement that is drawn like the zone overlay (the same accent colour at 50 % fill, rounded corners and a border), so the popup's preview and the edge preview look alike.
 
-- **What it changes.** Only that highlight. KWin loads it from a separate file, `~/.local/share/kwin/outline/plasma/outline.qml`, which the installer places for you (no setting is written to `kwinrc`). The change shows after your next login.
-- **It stays when you uninstall the script from System Settings or the KDE Store.** Those tools remove only the script, not this file, so the new highlight remains. To get KWin's default back, run this and log out and back in:
+- **What it changes.** Only that highlight. KWin loads it from a separate file, `~/.local/share/kwin/outline/plasma/outline.qml`, which the installer places for you (no setting is written to `kwinrc`). The change shows after your next login. The paths here assume the usual data folder, `~/.local/share`; if you have set `$XDG_DATA_HOME`, the file lives in that folder instead (`install.sh` follows it), so use that folder in the commands below.
+- **It stays when you uninstall the script from System Settings or the KDE Store.** Those tools remove only the script, not this file, so the new highlight remains. To get KWin's default back, run this, then log out and back in:
 
   ```sh
-  rm ~/.local/share/kwin/outline/plasma/outline.qml
+  f=~/.local/share/kwin/outline/plasma/outline.qml; [ ! -L "$f" ] && grep -qs 'kde-snap-overlay outline' "$f" && rm "$f"
   ```
 
-  `./install.sh --uninstall` does the same for you.
-- **Installed from the KDE Store or a `.kwinscript` file?** Those do not place the file. To get the highlight, run this once and log out and back in:
+  It removes the file only if it is ours (its first line says `kde-snap-overlay outline`). `./install.sh --uninstall` does the same for you.
+- **Installed from the KDE Store or a `.kwinscript` file?** Those do not place the file. To get the highlight, run this once, then log out and back in:
 
   ```sh
-  install -Dm644 ~/.local/share/kwin/scripts/kde-snap-overlay/contents/outline/outline.qml ~/.local/share/kwin/outline/plasma/outline.qml
+  dst=~/.local/share/kwin/outline/plasma/outline.qml; [ ! -L "$dst" ] && { [ ! -e "$dst" ] || grep -qs 'kde-snap-overlay outline' "$dst"; } && install -Dm644 ~/.local/share/kwin/scripts/kde-snap-overlay/contents/outline/outline.qml "$dst"
   ```
-- **Your own file is safe.** If a different `outline.qml` is already there (one that is not ours), the installer and uninstaller never overwrite or delete it.
+
+  It copies the file only if nothing is there yet or the file there is ours; otherwise it does nothing.
+- **Your own file is safe.** If a different `outline.qml` is already there (one that is not ours, or a link to a file somewhere else), the installer, the uninstaller and the commands above never overwrite or delete it.
 
 ## Uninstall
 
@@ -159,9 +161,11 @@ or manually:
 ```sh
 kwriteconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled false
 kpackagetool6 --type KWin/Script --remove kde-snap-overlay
-rm -f ~/.local/share/kwin/outline/plasma/outline.qml
+f=~/.local/share/kwin/outline/plasma/outline.qml; [ ! -L "$f" ] && grep -qs 'kde-snap-overlay outline' "$f" && rm "$f"
 qdbus6 org.kde.KWin /KWin reconfigure
 ```
+
+The third line removes the highlight file only if it is ours. KWin loads the highlight once per session, so its default highlight comes back after your next login, not with the reconfigure.
 
 ## How it works
 
