@@ -129,23 +129,44 @@ test('the settings page shows a picture of every card, matching its zones', () =
     }
 })
 
-test('every setting has a tooltip on its label and its widget', () => {
+test('every setting has a tooltip on its label and its widget, wrapped to a readable width', () => {
     const cardKeys = new Set(Logic.LAYOUTS.map((l) => 'layout' + l.id[0].toUpperCase() + l.id.slice(1)))
-    const tip = (block) => /<property name="toolTip">\s*<string>([^<]+)<\/string>/.exec(block)?.[1].trim()
+    // Qt word-wraps only rich text and ignores CSS width on paragraphs, but honours a table width.
+    const inner = (block, what) => {
+        const raw = /<property name="toolTip">\s*<string>([^<]+)<\/string>/.exec(block)?.[1]
+        assert.ok(raw, `${what} tooltip`)
+        const m = /^<table width="300"><tr><td>(.+)<\/td><\/tr><\/table>$/.exec(unescapeXml(raw.trim()))
+        assert.ok(m, `${what} tooltip is wrapped in a 300 px table`)
+        assert.ok(m[1].trim(), `${what} tooltip text`)
+        return m[1]
+    }
     let checked = 0
     for (const k of Object.keys(entries)) {
         if (cardKeys.has(k)) continue
         const w = new RegExp(`name="kcfg_${k}"[\\s\\S]*?</widget>`).exec(ui)[0]
-        assert.ok(tip(w), `${k} widget tooltip`)
+        const text = inner(w, `${k} widget`)
         const label = new RegExp(`name="label_${k}"[\\s\\S]*?</widget>`).exec(ui)
         // The log check box carries its own text, so it has no separate label.
         if (entries[k].type !== 'Bool') {
             assert.ok(label, `${k} label`)
-            assert.ok(tip(label[0]), `${k} label tooltip`)
+            assert.equal(inner(label[0], `${k} label`), text, `${k} label and widget share the text`)
         }
         checked++
     }
     assert.equal(checked, 9)
+})
+
+test('each card picture sits on its own check box\'s row, picture left of the check box', () => {
+    const items = [...ui.matchAll(/<item row="(\d+)" column="(\d+)">\s*<widget class="(\w+)" name="(cardPicture_|kcfg_layout)(\w+)"/g)]
+    for (const card of Logic.LAYOUTS) {
+        const Id = card.id[0].toUpperCase() + card.id.slice(1)
+        const pic = items.find((m) => m[4] === 'cardPicture_' && m[5] === card.id)
+        const box = items.find((m) => m[4] === 'kcfg_layout' && m[5] === Id)
+        assert.ok(pic && box, `${card.id} picture and check box items`)
+        assert.equal(pic[1], box[1], `${card.id} picture row`)
+        assert.equal(pic[2], '0', `${card.id} picture column`)
+        assert.equal(box[2], '1', `${card.id} check box column`)
+    }
 })
 
 test('the description fits the KWin Scripts row', () => {
