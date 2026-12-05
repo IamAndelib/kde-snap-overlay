@@ -9,7 +9,7 @@ This is the first of three stages agreed with the owner. Stage 2 (our look for K
 KDE Snap Overlay should stay as native as possible: it uses what KWin provides and only builds what KWin lacks. Two things are missing today:
 
 1. **A settings page.** All nine settings are only reachable with `kwriteconfig6`. KWin has a standard settings dialog for scripts (the Configure button under System Settings › Window Management › KWin Scripts); the script should use it.
-2. **More layout cards.** The popup offers columns, rows and quadrants. KWin's quick tiling has exactly eight shapes (left, right, top, bottom and the four quarters), so four more combinations are fully native: a half plus the two quarters beside it, in each direction. Users pick which cards the popup shows.
+2. **More layout cards.** This reverses the 1.9.0 decision recorded in CLAUDE.md ("user-selectable/custom layouts: rejected") at the owner's request on 2026-12-05, limited to native quick-tile combinations; CLAUDE.md's history is updated with the release. The popup offers columns, rows and quadrants. KWin's quick tiling has exactly eight shapes (left, right, top, bottom and the four quarters), so four more combinations are fully native: a half plus the two quarters beside it, in each direction. Users pick which cards the popup shows.
 
 Stage 3 (Snap Assist) needs the settings page for its options, which is why it comes first.
 
@@ -19,6 +19,7 @@ Stage 3 (Snap Assist) needs the settings page for its options, which is why it c
 - Settings that take effect without a re-login whenever KWin reconfigures (and at the next login otherwise), with the page saying so.
 - Seven layout cards available: columns, rows, quadrants, and left half + right quarters, right half + left quarters, top half + bottom quarters, bottom half + top quarters. Users choose which appear; the default is today's three, so nobody's popup changes unless they ask.
 - Every card snaps with KWin's native quick tiling, exactly as today.
+- On a screen too narrow for all chosen cards in one row, the cards wrap into balanced rows, the popup stays centred, and every card stays reachable.
 
 ## Non-goals
 
@@ -133,9 +134,16 @@ Each card's zones never overlap and together cover the screen, and every zone is
 - `main.qml`: `highlightedZone` stays the zone id (the overlay rectangle, the dwell and the drop use only the zone); a new `highlightedLayout` (card index, -1 when none) says which card is lit. The 6 px leave hysteresis uses the rectangle of the highlighted (card, zone). `clearZoneState` resets both.
 - `Selector.qml` / `Indicator.qml`: a zone is lit when its card index equals `highlightedLayout` and its id equals `highlightedZone`, so the same zone in another card stays dark.
 
-**Popup size.** The popup width follows the number of cards (`n × 130 + (n − 1) × 10 + 2 × 14` plus the frame; 7 cards ≈ 1006 px with Breeze). The trigger band already measures from the popup (`bandSpan`), so it follows automatically. `topGap`'s clamp depends only on the card row height, which does not change. On a screen narrower than the popup plus the band margin the band is clamped to the screen, as today.
+**Popup layout: one row, or balanced rows when the screen is too narrow.** (Owner's decision 2026-12-05, after a look at PlasmaZones, which uses a fixed column count with scrolling and left-aligned last rows.)
+- Cards keep their fixed size (130 × 70). `maxCols` = how many cards fit the drag screen's MaximizeArea width minus the frame, the padding and a small side margin; `rows = ceil(n / maxCols)`; `cols = ceil(n / rows)`, so the rows are balanced (7 cards that fit 6 per row become 4 + 3, not 6 + 1). With the default three cards, or all seven on a normal screen, there is one row and nothing changes.
+- The popup stays centred on the screen; a shorter last row is centred within it.
+- **One source of card positions.** A pure function `Logic.cardOrigin(index, count, cols, cardW, cardH, gap)` returns each card's offset in the card grid. The Selector positions its cards with it (instead of a `Row`), and `zoneRectInPopup` / `hitTestZones` use the same function, so what is drawn and what is hit can never disagree (PlasmaZones reads drawn positions back because its computed ones drifted from the drawing).
+- The popup height follows the rows (`rows × 70 + (rows − 1) × 10 + 2 × 14` plus the frame). The hidden, peek and resting positions already derive from the popup's height (`Logic.revealPositions`), so they follow.
+- **The band includes the popup.** A second row would reach below the default 150 px band (two rows end about 193 px down), and leaving the band retracts the popup. So the cursor counts as in the band whenever it is over the popup (with the existing 6 px leave margin), as well as inside the band itself. A single row is already inside the band, so this changes nothing today. (PlasmaZones does the same: its keep-visible area is the popup's rectangle, enlarged.)
+- `topGap`'s clamp keeps the *first* row inside the band, as today; later rows rely on the band including the popup. The trigger band's sideways reach still measures from the popup's width (`bandSpan`).
+- No scrolling: seven cards in balanced rows never exceed a screen's height.
 
-**Behaviour contract** (`docs/architecture.md`) gains: "The popup shows the layout cards chosen in the settings (default: columns, rows, quadrants); each zone of every card is a KWin quick tile." The Selection clause gets "a zone is selected on the card it is drawn on". Nothing else changes.
+**Behaviour contract** (`docs/architecture.md`) gains: "The popup shows the layout cards chosen in the settings (default: columns, rows, quadrants), in one row, or in balanced, centred rows when the screen is too narrow; each zone of every card is a KWin quick tile." The Reveal clause gains "the band also includes the popup itself". The Selection clause gets "a zone is selected on the card it is drawn on". Nothing else changes.
 
 ### C. Documentation
 
@@ -147,12 +155,12 @@ Each card's zones never overlap and together cover the screen, and every zone is
 
 ## Testing
 
-- **Unit (Node):** the catalogue (zones valid, non-overlapping, covering; slots exist); `enabledLayouts` (defaults, any subset, none → first three); hit-testing with the same zone on several cards (returns the card under the cursor); `zoneRectInPopup` per card index; the popup width for n cards.
+- **Unit (Node):** the catalogue (zones valid, non-overlapping, covering; slots exist); `enabledLayouts` (defaults, any subset, none → first three); the row layout (`maxCols` from the screen width, balanced rows, a centred last row, `cardOrigin` for every index); hit-testing with the same zone on several cards and on a second row (returns the card under the cursor); `zoneRectInPopup` per card index; the popup size for n cards and r rows; the band including the popup.
 - **Lifecycle harness:** drag and drop on each new card snaps with the right slot; the highlight lights only the hovered card; settings re-evaluate after `configChanged`; config defaults and fallbacks for the seven new keys.
 - **Consistency test (Node, new):** the keys, types and defaults in `main.xml`, the `kcfg_` widgets in `config.ui`, the `readSetting` calls in `main.qml` and the README table all agree; every `main.xml` entry has a widget and vice versa.
 - **Form load test (container, PySide6 from `/opt/kso-tools`):** `QUiLoader` loads `config.ui` without errors and finds every `kcfg_` widget. Runs in the container (CI does not install PySide6).
-- **tests/kwin scenarios (real KWin):** snapping through a "half + quarters" card on one and two monitors lands in the right quick tile; with all seven cards enabled the popup is wider and the band follows it; changing a setting in kwinrc and calling `reconfigure` changes the script's behaviour without a reload (this also proves the README's corrected claim).
-- **Mutation checks:** the per-card highlight (light the zone on every card), the fallback to three cards, and the reconfigure re-read (drop the `Options` connection) must each fail a test.
+- **tests/kwin scenarios (real KWin):** snapping through a "half + quarters" card on one and two monitors lands in the right quick tile; with all seven cards enabled the popup is wider and the band follows it; on a narrow scaled output (1920 × 1080 at 200 %, 960 px logical) the seven cards wrap to 4 + 3, the popup stays on that output, and a zone on the second row keeps the popup up and snaps; changing a setting in kwinrc and calling `reconfigure` changes the script's behaviour without a reload (this also proves the README's corrected claim).
+- **Mutation checks:** the per-card highlight (light the zone on every card), the fallback to three cards, the reconfigure re-read (drop the `Options` connection), the band including the popup (second row unreachable) and the balanced rows (6 + 1) must each fail a test.
 - **Real session (the owner, on Plasma 6.8.2, via `dev/preview.sh`):** open the settings page from System Settings, check the form, change values and apply them (reconfigure or re-login), enable the new cards and snap with each.
 
 ## Release
@@ -171,6 +179,8 @@ Each card's zones never overlap and together cover the screen, and every zone is
 - The settings page applies changes at the next login or after a KWin reconfigure, and says so; making the dialog itself trigger a reconfigure is not possible without a custom C++ module.
 - New card keys are named `layout<CardName>`; card order is fixed; with no card checked the popup falls back to the first three.
 - A setting changed during a drag applies at once.
+- Rows are balanced (4 + 3, not 6 + 1) and the last row is centred; there is no "cards per row" setting.
+- The band includes the popup (needed for a second row; no effect on one row).
 - The Meta+T layout card is left out of this stage.
 
 ## Later stages: decisions already made
