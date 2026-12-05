@@ -13,11 +13,13 @@
  *     tiles?: (Tile | null)[] | null, layoutDirection?: number}} Tile
  */
 
-// The three combined layouts shown in the popup, KZones-style. Each layout is
-// one diagram; hovering one of its zones snaps the window to that zone.
-// Zone geometry is resolved live from the current KWin tile-grid splits
-// (hSplit/vSplit) via zoneRectFrac, never from static percentages, so the
-// diagrams and the overlay track the real grid while KWin re-tiles windows.
+// The layout cards the popup can show, KZones-style. Each card is one
+// diagram; hovering one of its zones snaps the window to that zone. Every
+// zone is one of KWin's eight quick tiles, and a card's zones never overlap
+// and together cover the screen. Zone geometry is resolved live from the
+// current KWin tile-grid splits (hSplit/vSplit) via zoneRectFrac, never from
+// static percentages, so the diagrams and the overlay track the real grid
+// while KWin re-tiles windows. Fixed order; zones are in hit-test order.
 /** @type {LayoutDef[]} */
 var LAYOUTS = [
     {
@@ -42,22 +44,160 @@ var LAYOUTS = [
             { id: "bottomLeft",  slot: "slotWindowQuickTileBottomLeft"  },
             { id: "bottomRight", slot: "slotWindowQuickTileBottomRight" }
         ]
+    },
+    {
+        id: "leftHalfRightQuarters",
+        zones: [
+            { id: "left",        slot: "slotWindowQuickTileLeft"        },
+            { id: "topRight",    slot: "slotWindowQuickTileTopRight"    },
+            { id: "bottomRight", slot: "slotWindowQuickTileBottomRight" }
+        ]
+    },
+    {
+        id: "rightHalfLeftQuarters",
+        zones: [
+            { id: "right",      slot: "slotWindowQuickTileRight"      },
+            { id: "topLeft",    slot: "slotWindowQuickTileTopLeft"    },
+            { id: "bottomLeft", slot: "slotWindowQuickTileBottomLeft" }
+        ]
+    },
+    {
+        id: "topHalfBottomQuarters",
+        zones: [
+            { id: "top",         slot: "slotWindowQuickTileTop"         },
+            { id: "bottomLeft",  slot: "slotWindowQuickTileBottomLeft"  },
+            { id: "bottomRight", slot: "slotWindowQuickTileBottomRight" }
+        ]
+    },
+    {
+        id: "bottomHalfTopQuarters",
+        zones: [
+            { id: "bottom",   slot: "slotWindowQuickTileBottom"   },
+            { id: "topLeft",  slot: "slotWindowQuickTileTopLeft"  },
+            { id: "topRight", slot: "slotWindowQuickTileTopRight" }
+        ]
     }
 ];
 
-// Lookups derived once from LAYOUTS: every zone id in layout order (the
-// hit-test order), and per zone its KWin slot, owning layout index and
-// index within that layout.
+// KWin's eight quick tiles, in hit-test order (left, right, top, bottom, then
+// the corners). Fixed, independent of which cards are shown.
 /** @type {string[]} */
-var ZONE_IDS = [];
+var ZONE_IDS = ["left", "right", "top", "bottom",
+    "topLeft", "topRight", "bottomLeft", "bottomRight"];
+
+// The KWin slot that applies each zone.
+/** @type {Object<string, string>} */
+var ZONE_SLOTS = {
+    left: "slotWindowQuickTileLeft",
+    right: "slotWindowQuickTileRight",
+    top: "slotWindowQuickTileTop",
+    bottom: "slotWindowQuickTileBottom",
+    topLeft: "slotWindowQuickTileTopLeft",
+    topRight: "slotWindowQuickTileTopRight",
+    bottomLeft: "slotWindowQuickTileBottomLeft",
+    bottomRight: "slotWindowQuickTileBottomRight"
+};
+
+// The config key of each card's on/off switch, in catalogue order, and its
+// default: only the first three cards are on, as before the cards were
+// configurable.
+/** @type {string[]} */
+var LAYOUT_KEYS = ["layoutColumns", "layoutRows", "layoutQuadrants",
+    "layoutLeftHalfRightQuarters", "layoutRightHalfLeftQuarters",
+    "layoutTopHalfBottomQuarters", "layoutBottomHalfTopQuarters"];
+/** @type {boolean[]} */
+var LAYOUT_DEFAULTS = [true, true, true, false, false, false, false];
+// How many cards show when none is enabled (the first ones, the old popup).
+/** @type {number} */
+var DEFAULT_LAYOUT_COUNT = 3;
+
+// LEGACY (removed in Task 3, when the popup is wired to the enabled cards):
+// the zone lookups of the old three-card popup, over the first
+// DEFAULT_LAYOUT_COUNT cards only: every zone id in card order (the old
+// hit-test order) and per zone its owning card and index within it.
+/** @type {string[]} */
+var LEGACY_ZONE_IDS = [];
 /** @type {Object<string, ZoneInfo>} */
 var ZONES = {};
-for (var li = 0; li < LAYOUTS.length; li++) {
-    for (var zi = 0; zi < LAYOUTS[li].zones.length; zi++) {
-        var z = LAYOUTS[li].zones[zi];
-        ZONE_IDS.push(z.id);
-        ZONES[z.id] = { slot: z.slot, layout: li, index: zi };
+(function () {
+    for (var li = 0; li < DEFAULT_LAYOUT_COUNT; li++) {
+        for (var zi = 0; zi < LAYOUTS[li].zones.length; zi++) {
+            var z = LAYOUTS[li].zones[zi];
+            LEGACY_ZONE_IDS.push(z.id);
+            ZONES[z.id] = { slot: z.slot, layout: li, index: zi };
+        }
     }
+})();
+
+// A boolean config value. KWin hands scripts the stored entry, so a
+// hand-edited kwinrc can give a string or a number; anything that is not
+// clearly true or false (true/false/"true"/"false"/1/0/"1"/"0") keeps the
+// default.
+/**
+ * @param {*} value
+ * @param {boolean} fallback
+ * @returns {boolean}
+ */
+function settingFlag(value, fallback) {
+    if (value === true || value === "true" || value === 1 || value === "1") return true;
+    if (value === false || value === "false" || value === 0 || value === "0") return false;
+    return fallback;
+}
+
+// The cards to show, from the raw config value of each card's switch (in
+// catalogue order). With none enabled, the first DEFAULT_LAYOUT_COUNT cards:
+// an empty popup would be useless.
+/**
+ * @param {Array<*>} flags
+ * @returns {LayoutDef[]}
+ */
+function enabledLayouts(flags) {
+    /** @type {LayoutDef[]} */
+    var out = [];
+    for (var i = 0; i < LAYOUTS.length; i++) {
+        if (settingFlag(flags[i], LAYOUT_DEFAULTS[i])) out.push(LAYOUTS[i]);
+    }
+    return out.length > 0 ? out : LAYOUTS.slice(0, DEFAULT_LAYOUT_COUNT);
+}
+
+// Columns and rows of the card grid. Cards keep their size; as many as fit
+// the area (less `chrome`, the popup's frame, padding and side margin) go in
+// one row, and when they do not all fit the rows are balanced (7 cards that
+// fit 6 per row become 4 + 3, not 6 + 1). Always at least one cell.
+/**
+ * @param {number} count
+ * @param {number} areaWidth
+ * @param {number} cardW
+ * @param {number} gap
+ * @param {number} chrome
+ * @returns {{cols: number, rows: number}}
+ */
+function cardGrid(count, areaWidth, cardW, gap, chrome) {
+    var n = Math.max(1, count);
+    var maxCols = Math.max(1, Math.floor((areaWidth - chrome + gap) / (cardW + gap)));
+    var rows = Math.ceil(n / maxCols);
+    return { cols: Math.ceil(n / rows), rows: rows };
+}
+
+// Offset of a card within the card grid. The single source of card
+// positions: drawing and hit-testing both use it, so they cannot disagree.
+// A shorter last row is centred.
+/**
+ * @param {number} index
+ * @param {number} count
+ * @param {number} cols
+ * @param {number} cardW
+ * @param {number} cardH
+ * @param {number} gap
+ * @returns {{x: number, y: number}}
+ */
+function cardOrigin(index, count, cols, cardW, cardH, gap) {
+    var row = Math.floor(index / cols);
+    var inRow = Math.min(cols, count - row * cols);
+    return {
+        x: (index % cols) * (cardW + gap) + (cols - inRow) * (cardW + gap) / 2,
+        y: row * (cardH + gap)
+    };
 }
 
 // A config number clamped to [lo, hi]. A non-numeric value (e.g. a typo
@@ -99,7 +239,8 @@ function zoneRectFrac(zoneId, hs, vs) {
     }
 }
 
-// Index of a zone within its layout, or -1 if it is not in that layout.
+// LEGACY (removed in Task 3): index of a zone within its layout, or -1 if it
+// is not in that layout.
 /**
  * @param {string} layoutId
  * @param {string} zoneId
@@ -116,11 +257,11 @@ function zoneIndexInLayout(layoutId, zoneId) {
  * @returns {string}
  */
 function zoneSlot(zoneId) {
-    var zone = ZONES[zoneId];
-    return zone ? zone.slot : "";
+    return ZONE_SLOTS[zoneId] || "";
 }
 
-// Screen-space rectangle of a zone's mini render inside the popup.
+// LEGACY (replaced in Task 3 by a card-aware version): screen-space
+// rectangle of a zone's mini render inside the popup.
 /**
  * @param {string} zoneId
  * @param {number} popupX
@@ -202,7 +343,8 @@ function quickTilesOf(tile) {
     return tiles;
 }
 
-// Return the zone id whose card zone contains the given position, or "".
+// LEGACY (replaced in Task 3 by a card-aware version): the zone id whose
+// card zone contains the given position, or "".
 /**
  * @param {number} posX
  * @param {number} posY
@@ -217,10 +359,10 @@ function quickTilesOf(tile) {
  * @returns {string}
  */
 function hitTestZones(posX, posY, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
-    for (var i = 0; i < ZONE_IDS.length; i++) {
-        var r = zoneRectInPopup(ZONE_IDS[i], popupX, popupY, cardW, cardH, gap, pad, hs, vs);
+    for (var i = 0; i < LEGACY_ZONE_IDS.length; i++) {
+        var r = zoneRectInPopup(LEGACY_ZONE_IDS[i], popupX, popupY, cardW, cardH, gap, pad, hs, vs);
         if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
-            return ZONE_IDS[i];
+            return LEGACY_ZONE_IDS[i];
         }
     }
     return "";
