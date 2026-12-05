@@ -45,7 +45,7 @@ const fns = extract(qml)
 // re-evaluated on every read, which for these pure expressions is what a
 // QML binding yields.
 const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
-    'activationMargin', 'highlightDelay', 'overlayFadeIn', 'highlightOpacity', 'peekHeight', 'shadowClearance',
+    'activationMargin', 'highlightDelay', 'overlayFadeIn', 'peekHeight', 'shadowClearance',
     'layouts']
 const BINDINGS = ['grid']
 function extractSettings(src) {
@@ -624,7 +624,7 @@ test('startup: a throwing window does not stop the others or windowAdded', () =>
 test('config: defaults, fallback for non-numbers, clamping to each range', () => {
     const d = runtime().rt
     for (const [k, v] of Object.entries({ activationDistance: 150, topGap: 25, showDistance: 75, activationMargin: 60,
-        highlightDelay: 150, overlayFadeIn: 200, highlightOpacity: 0.5, peekHeight: 15 })) {
+        highlightDelay: 150, overlayFadeIn: 200, peekHeight: 15 })) {
         assert.equal(d.get(k), v, k)
     }
     const bad = runtime({ config: { activationDistance: 'abc', activationMargin: 'x', topGap: NaN, peekHeight: '' } }).rt
@@ -632,17 +632,28 @@ test('config: defaults, fallback for non-numbers, clamping to each range', () =>
     assert.equal(bad.get('activationMargin'), 60)
     assert.equal(bad.get('topGap'), 25)
     assert.equal(bad.get('peekHeight'), 10, "'' is the number 0, clamped up")
-    const hi = runtime({ config: { activationDistance: 999, showDistance: 5, topGap: 30, highlightOpacity: 500,
+    const hi = runtime({ config: { activationDistance: 999, showDistance: 5, topGap: 30,
         peekHeight: 999, highlightDelay: -5, activationMargin: 9999 } }).rt
     assert.equal(hi.get('activationDistance'), 400)
     assert.equal(hi.get('activationMargin'), 500)
     assert.equal(runtime({ config: { activationMargin: -5 } }).rt.get('activationMargin'), 0)
     assert.equal(hi.get('showDistance'), 40, 'at least topGap + 10')
-    assert.equal(hi.get('highlightOpacity'), 1)
     assert.equal(hi.get('peekHeight'), 78, 'popup height (98) - 20')
     assert.equal(hi.get('highlightDelay'), 0)
     // topGap keeps the card row inside the band: at most activationDistance - (pad + cardH).
     assert.equal(runtime({ config: { activationDistance: 100, topGap: 90 } }).rt.get('topGap'), 16)
+})
+
+test('the zone overlay fill is the fixed OVERLAY_FILL_ALPHA', () => {
+    assert.doesNotMatch(qml, /highlightOpacity/, 'main.qml no longer knows the old setting')
+    assert.match(qml, /fillAlpha:\s*Logic\.OVERLAY_FILL_ALPHA\b/, 'the overlay ColorHelper gets the constant')
+    assert.match(qml, /borderAlpha:\s*Logic\.OVERLAY_BORDER_ALPHA\b/, 'and the border alpha too')
+    assert.doesNotMatch(readFileSync(ROOT + '/contents/ui/components/ColorHelper.qml', 'utf8'), /withAlpha\(highColor,\s*0\.\d+\)/,
+        'ColorHelper holds no alpha literal')
+    const L = new Function(logicSrc +
+        '\nreturn { OVERLAY_FILL_ALPHA, OVERLAY_BORDER_ALPHA }')()
+    assert.equal(L.OVERLAY_FILL_ALPHA, 0.5)
+    assert.equal(L.OVERLAY_BORDER_ALPHA, 0.85)
 })
 
 test('settings re-evaluate after onSettingsChanged', () => {
@@ -679,7 +690,7 @@ test('main.qml connects Options.configChanged to onSettingsChanged', () => {
 
 test('every config-reading setting goes through readSetting and re-evaluates on reconfigure', () => {
     const keys = ['activationDistance', 'topGap', 'showDistance', 'activationMargin', 'highlightDelay',
-        'overlayFadeIn', 'highlightOpacity', 'peekHeight', 'debugLog']
+        'overlayFadeIn', 'peekHeight', 'debugLog']
     for (const k of keys) {
         assert.ok(new RegExp('readSetting\\("' + k + '"').test(qml), k + ' must be read through readSetting')
     }

@@ -82,6 +82,16 @@ var LAYOUTS = [
 
 // KWin's eight quick tiles, in hit-test order (left, right, top, bottom, then
 // the corners). Fixed, independent of which cards are shown.
+/**
+ * The zone overlay's look, one source: the popup's overlay and the edge-tiling
+ * highlight (outline.qml) draw the same translucent accent fill and border.
+ * @type {number}
+ */
+var OVERLAY_FILL_ALPHA = 0.5;
+
+/** @type {number} */
+var OVERLAY_BORDER_ALPHA = 0.85;
+
 /** @type {string[]} */
 var ZONE_IDS = ["left", "right", "top", "bottom",
     "topLeft", "topRight", "bottomLeft", "bottomRight"];
