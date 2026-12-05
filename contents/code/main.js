@@ -3,7 +3,7 @@
 // Types: JSDoc comments, checked by tests/typecheck.mjs (KWin ignores them).
 /** @typedef {{x: number, y: number, width: number, height: number}} Rect */
 /** @typedef {{fx: number, fy: number, fw: number, fh: number}} FracRect */
-/** @typedef {{id: string, slot: string}} ZoneDef */
+/** @typedef {{id: string}} ZoneDef */
 /** @typedef {{id: string, zones: ZoneDef[]}} LayoutDef */
 /** @typedef {{layout: number, zone: string}} ZoneHit */
 /**
@@ -20,61 +20,62 @@
 // current KWin tile-grid splits (hSplit/vSplit) via zoneRectFrac, never from
 // static percentages, so the diagrams and the overlay track the real grid
 // while KWin re-tiles windows. Fixed order; zones are in hit-test order.
+// A zone is only its id: ZONE_SLOTS holds the KWin slot that applies it.
 /** @type {LayoutDef[]} */
 var LAYOUTS = [
     {
         id: "columns",
         zones: [
-            { id: "left",  slot: "slotWindowQuickTileLeft"  },
-            { id: "right", slot: "slotWindowQuickTileRight" }
+            { id: "left" },
+            { id: "right" }
         ]
     },
     {
         id: "rows",
         zones: [
-            { id: "top",    slot: "slotWindowQuickTileTop"    },
-            { id: "bottom", slot: "slotWindowQuickTileBottom" }
+            { id: "top" },
+            { id: "bottom" }
         ]
     },
     {
         id: "quadrants",
         zones: [
-            { id: "topLeft",     slot: "slotWindowQuickTileTopLeft"     },
-            { id: "topRight",    slot: "slotWindowQuickTileTopRight"    },
-            { id: "bottomLeft",  slot: "slotWindowQuickTileBottomLeft"  },
-            { id: "bottomRight", slot: "slotWindowQuickTileBottomRight" }
+            { id: "topLeft" },
+            { id: "topRight" },
+            { id: "bottomLeft" },
+            { id: "bottomRight" }
         ]
     },
     {
         id: "leftHalfRightQuarters",
         zones: [
-            { id: "left",        slot: "slotWindowQuickTileLeft"        },
-            { id: "topRight",    slot: "slotWindowQuickTileTopRight"    },
-            { id: "bottomRight", slot: "slotWindowQuickTileBottomRight" }
+            { id: "left" },
+            { id: "topRight" },
+            { id: "bottomRight" }
         ]
     },
     {
         id: "rightHalfLeftQuarters",
         zones: [
-            { id: "right",      slot: "slotWindowQuickTileRight"      },
-            { id: "topLeft",    slot: "slotWindowQuickTileTopLeft"    },
-            { id: "bottomLeft", slot: "slotWindowQuickTileBottomLeft" }
+            { id: "right" },
+            { id: "topLeft" },
+            { id: "bottomLeft" }
         ]
     },
     {
         id: "topHalfBottomQuarters",
         zones: [
-            { id: "top",         slot: "slotWindowQuickTileTop"         },
-            { id: "bottomLeft",  slot: "slotWindowQuickTileBottomLeft"  },
-            { id: "bottomRight", slot: "slotWindowQuickTileBottomRight" }
+            { id: "top" },
+            { id: "bottomLeft" },
+            { id: "bottomRight" }
         ]
     },
     {
         id: "bottomHalfTopQuarters",
         zones: [
-            { id: "bottom",   slot: "slotWindowQuickTileBottom"   },
-            { id: "topLeft",  slot: "slotWindowQuickTileTopLeft"  },
-            { id: "topRight", slot: "slotWindowQuickTileTopRight" }
+            { id: "bottom" },
+            { id: "topLeft" },
+            { id: "topRight" }
         ]
     }
 ];

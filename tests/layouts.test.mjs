@@ -15,7 +15,7 @@ const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
 
 const ids = (layouts) => layouts.map((l) => l.id)
 
-test('catalogue: seven cards in order, every zone a quick zone with its slot', () => {
+test('catalogue: seven cards in order, every zone a quick zone with a slot in ZONE_SLOTS', () => {
     assert.deepEqual(ids(Logic.LAYOUTS), ['columns', 'rows', 'quadrants',
         'leftHalfRightQuarters', 'rightHalfLeftQuarters', 'topHalfBottomQuarters', 'bottomHalfTopQuarters'])
     assert.deepEqual(Logic.LAYOUTS.map((l) => l.zones.map((z) => z.id)), [
@@ -25,7 +25,8 @@ test('catalogue: seven cards in order, every zone a quick zone with its slot', (
     for (const l of Logic.LAYOUTS) {
         for (const z of l.zones) {
             assert.ok(Logic.ZONE_IDS.includes(z.id), z.id)
-            assert.equal(z.slot, Logic.zoneSlot(z.id))
+            assert.deepEqual(Object.keys(z), ['id'], 'a zone is only its id')
+            assert.match(Logic.zoneSlot(z.id), /^slotWindowQuickTile\w+$/, z.id + ' has a slot in ZONE_SLOTS')
         }
     }
     assert.equal(Logic.zoneSlot('topRight'), 'slotWindowQuickTileTopRight')
