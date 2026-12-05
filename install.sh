@@ -40,26 +40,38 @@ reconfigure_kwin() {
     fi
 }
 
-outline_is_ours() {
-    [ -f "$OUTLINE_DST" ] && grep -q "$OUTLINE_MARKER" "$OUTLINE_DST"
+# Something is at the target, a dangling symlink included ([ -e ] alone misses one).
+outline_present() {
+    [ -e "$OUTLINE_DST" ] || [ -L "$OUTLINE_DST" ]
 }
 
+# We only ever write a regular file, so any symlink there is foreign, even one to a
+# file carrying the marker: cp would write through it and rm would delete the link.
+outline_is_ours() {
+    [ ! -L "$OUTLINE_DST" ] && [ -f "$OUTLINE_DST" ] && grep -qF -- "$OUTLINE_MARKER" "$OUTLINE_DST"
+}
+
+# Never fatal: the highlight is an extra, so a failure here warns and the script
+# install still completes and enables.
 install_outline() {
-    if [ -e "$OUTLINE_DST" ] && ! outline_is_ours; then
+    if outline_present && ! outline_is_ours; then
         echo ">>> $OUTLINE_DST exists and is not ours; leaving it untouched."
         return 0
     fi
     echo ">>> Installing the edge-tiling highlight..."
-    mkdir -p "$(dirname "$OUTLINE_DST")"
-    cp "$OUTLINE_SRC" "$OUTLINE_DST"
-    echo "    The highlight change shows after the next login."
+    if mkdir -p "$(dirname "$OUTLINE_DST")" && cp "$OUTLINE_SRC" "$OUTLINE_DST"; then
+        echo "    The highlight change shows after the next login."
+    else
+        echo "Warning: could not install the edge-tiling highlight at $OUTLINE_DST;" \
+            "the script itself is installed." >&2
+    fi
 }
 
 remove_outline() {
     if outline_is_ours; then
         rm -f "$OUTLINE_DST"
         echo ">>> Removed the edge-tiling highlight; KWin's default shows after the next login."
-    elif [ -e "$OUTLINE_DST" ]; then
+    elif outline_present; then
         echo ">>> $OUTLINE_DST is not ours; leaving it untouched."
     fi
 }
