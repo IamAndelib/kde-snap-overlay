@@ -7,6 +7,13 @@
 /** @typedef {{id: string, zones: ZoneDef[]}} LayoutDef */
 /** @typedef {{layout: number, zone: string}} ZoneHit */
 /**
+ * The KWin Window properties Snap Assist reads. A missing one counts as failing.
+ * @typedef {{normalWindow?: boolean, resizeable?: boolean, fullScreen?: boolean,
+ *     minimized?: boolean, skipTaskbar?: boolean, skipSwitcher?: boolean, output?: any,
+ *     onAllDesktops?: boolean, desktops?: any[]}} AssistWindow
+ */
+/** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
+/**
  * The parts of a KWin Tile read here: its Q_PROPERTYs (docs/kwin-notes.md).
  * Only custom (Meta+T) tiles have layoutDirection.
  * @typedef {{relativeGeometry?: Rect | null, parent?: Tile | null,
@@ -440,4 +447,154 @@ function revealPositions(screen, others, popupX, popupW, popupH, peekHeight, cle
         retracted: retracted,
         peek: shared ? retracted : screen.y - popupH + peekHeight
     };
+}
+
+// Snap Assist: after a snap, the empty zones and the windows to offer for them.
+// All pure; main.qml feeds in what KWin reports.
+
+// The half facing a half, and the two quarters that make up each half.
+/** @type {Object<string, string>} */
+var OPPOSITE_HALF = { left: "right", right: "left", top: "bottom", bottom: "top" };
+
+/** @type {Object<string, string[]>} */
+var HALF_QUARTERS = {
+    left: ["topLeft", "bottomLeft"],
+    right: ["topRight", "bottomRight"],
+    top: ["topLeft", "topRight"],
+    bottom: ["bottomLeft", "bottomRight"]
+};
+
+// Whether two quick tiles share screen area. Judged on an even split: the
+// topology of the eight tiles does not depend on where the split lines are.
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+function zonesOverlap(a, b) {
+    if (ZONE_IDS.indexOf(a) < 0 || ZONE_IDS.indexOf(b) < 0) return false;
+    var ra = zoneRectFrac(a, 0.5, 0.5);
+    var rb = zoneRectFrac(b, 0.5, 0.5);
+    return ra.fx < rb.fx + rb.fw && rb.fx < ra.fx + ra.fw &&
+        ra.fy < rb.fy + rb.fh && rb.fy < ra.fy + ra.fh;
+}
+
+// Zone ids top to bottom, then left to right (stable for equal positions).
+/**
+ * @param {string[]} ids
+ * @returns {string[]}
+ */
+function readingOrder(ids) {
+    return ids.map(function (id, i) {
+        var r = zoneRectFrac(id, 0.5, 0.5);
+        return { id: id, i: i, x: r.fx, y: r.fy };
+    }).sort(function (a, b) {
+        return (a.y - b.y) || (a.x - b.x) || (a.i - b.i);
+    }).map(function (e) { return e.id; });
+}
+
+// The empty zones to offer after a snap, in reading order. "card": the zones
+// of the card the window was dropped on, minus any that overlap an occupied
+// zone (a partly filled zone is not offered). "kwin": the half or quarter
+// KWin's own tiling used; a half offers the opposite half, or its quarters
+// where that is partly taken. `occupied` includes `snapped`.
+/**
+ * @param {string} source "card" or "kwin"
+ * @param {string} snapped
+ * @param {string[]} cardZones
+ * @param {string[]} occupied
+ * @returns {string[]}
+ */
+function assistZones(source, snapped, cardZones, occupied) {
+    if (ZONE_IDS.indexOf(snapped) < 0) return [];
+    /** @param {string} z */
+    var free = function (z) {
+        if (ZONE_IDS.indexOf(z) < 0) return false;
+        for (var i = 0; i < occupied.length; i++) {
+            if (zonesOverlap(z, occupied[i])) return false;
+        }
+        return true;
+    };
+    /** @type {string[]} */
+    var out;
+    if (source === "card") {
+        out = cardZones.filter(function (z) { return z !== snapped && free(z); });
+    } else if (OPPOSITE_HALF[snapped]) {
+        var opposite = OPPOSITE_HALF[snapped];
+        out = free(opposite) ? [opposite] : HALF_QUARTERS[opposite].filter(free);
+    } else {
+        out = ["topLeft", "topRight", "bottomLeft", "bottomRight"].filter(function (z) {
+            return z !== snapped && free(z);
+        });
+    }
+    return readingOrder(out);
+}
+
+// A zone change not made by a drag drop: a keyboard quick-tile.
+/**
+ * @param {string} prevZone
+ * @param {string} newZone
+ * @returns {boolean}
+ */
+function isKeyboardSnap(prevZone, newZone) {
+    return newZone !== "" && newZone !== prevZone;
+}
+
+// Whether a window may be offered for an empty zone. `output` and the
+// entries of `desktops` are compared by identity, like KWin hands them out.
+/**
+ * @param {AssistWindow} w
+ * @param {{output: any, desktop: any, snapped: any, occupied: any[]}} ctx
+ * @returns {boolean}
+ */
+function isAssistCandidate(w, ctx) {
+    if (!w || w === ctx.snapped || ctx.occupied.indexOf(w) >= 0) return false;
+    if (!w.normalWindow || !w.resizeable || w.fullScreen || w.minimized ||
+            w.skipTaskbar || w.skipSwitcher) return false;
+    if (w.output !== ctx.output) return false;
+    return !!w.onAllDesktops || (!!w.desktops && w.desktops.indexOf(ctx.desktop) >= 0);
+}
+
+// Assist card sizes, in pixels.
+/** @type {number} */
+var ASSIST_PADDING = 24;
+/** @type {number} */
+var ASSIST_GAP = 16;
+/** @type {number} */
+var ASSIST_CARD_MAX_W = 320;
+/** @type {number} */
+var ASSIST_CARD_MIN_W = 160;
+/** @type {number} */
+var ASSIST_CAPTION_H = 40;
+/** @type {number} */
+var ASSIST_THUMB_RATIO = 0.625;
+
+// The card grid for `count` windows in a zone of width x height: the largest
+// uniform card (at most the maximum) with every card in view; at the minimum
+// width, as many columns as fit and scrolling.
+/**
+ * @param {number} count
+ * @param {number} width
+ * @param {number} height
+ * @returns {AssistGrid}
+ */
+function assistCardGrid(count, width, height) {
+    if (count <= 0) return { cols: 0, rows: 0, cardW: 0, cardH: 0, scroll: false };
+    var innerW = width - 2 * ASSIST_PADDING;
+    var innerH = height - 2 * ASSIST_PADDING;
+    /** @type {AssistGrid} */
+    var grid = { cols: 1, rows: count, cardW: ASSIST_CARD_MIN_W,
+        cardH: Math.floor(ASSIST_CARD_MIN_W * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H), scroll: true };
+    for (var cardW = ASSIST_CARD_MAX_W; cardW >= ASSIST_CARD_MIN_W; cardW--) {
+        var cardH = Math.floor(cardW * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H);
+        var cols = Math.min(count, Math.floor((innerW + ASSIST_GAP) / (cardW + ASSIST_GAP)));
+        if (cols < 1) continue;
+        var rows = Math.ceil(count / cols);
+        if (rows * cardH + (rows - 1) * ASSIST_GAP <= innerH) {
+            return { cols: cols, rows: rows, cardW: cardW, cardH: cardH, scroll: false };
+        }
+    }
+    grid.cols = Math.max(1, Math.min(count, Math.floor((innerW + ASSIST_GAP) / (ASSIST_CARD_MIN_W + ASSIST_GAP))));
+    grid.rows = Math.ceil(count / grid.cols);
+    return grid;
 }
