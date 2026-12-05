@@ -49,6 +49,12 @@ function extractSettings(src) {
         while (i + 1 < lines.length && /^ {5,}\S/.test(lines[i + 1])) expr += ' ' + lines[++i].trim()
         found[m[1]] = expr
     }
+    // A direct KWin.readConfig has no configRevision dependency in QML, so it
+    // would never re-evaluate on reconfigure, which the harness's cache would
+    // hide: refuse it here.
+    for (const [n, e] of Object.entries(found)) {
+        assert.ok(!/KWin\.readConfig/.test(e), n + ' reads KWin.readConfig directly; use readSetting')
+    }
     // Each setting is a value cached per configRevision, like a QML binding
     // that depends on it through readSetting: re-evaluated only when
     // configRevision changed since its last read.
@@ -609,4 +615,20 @@ test('main.qml connects Options.configChanged to onSettingsChanged', () => {
     const blocks = [...qml.matchAll(/Connections \{([^}]*)\}/g)].map((m) => m[1])
     assert.ok(blocks.some((b) => /target:\s*Options\b/.test(b) && /onConfigChanged[\s\S]*onSettingsChanged\(\)/.test(b)),
         'no Connections { target: Options } calling onSettingsChanged()')
+})
+
+test('every config-reading setting goes through readSetting and re-evaluates on reconfigure', () => {
+    const keys = ['activationDistance', 'topGap', 'showDistance', 'activationMargin', 'highlightDelay',
+        'overlayFadeIn', 'highlightOpacity', 'peekHeight', 'debugLog']
+    for (const k of keys) {
+        assert.ok(new RegExp('readSetting\\("' + k + '"').test(qml), k + ' must be read through readSetting')
+    }
+    assert.ok(!/KWin\.readConfig\(/.test(qml.replace(/^    function readSetting[\s\S]*?\n    }\n/m, '')),
+        'main.qml reads KWin.readConfig outside readSetting')
+    const { rt, config } = runtime()
+    const before = rt.get('peekHeight')
+    config.peekHeight = 30
+    assert.equal(rt.get('peekHeight'), before)
+    rt.onSettingsChanged()
+    assert.equal(rt.get('peekHeight'), 30)
 })

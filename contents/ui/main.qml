@@ -97,7 +97,7 @@ PlasmaCore.Dialog {
     readonly property int pad: 14
     readonly property int popupH: cardH + 2 * pad
     // Visible sliver while the popup peeks (KZones showed 15px of panel).
-    readonly property int peekHeight: Logic.clampNumber(KWin.readConfig("peekHeight", 15), 15, 10, popupH - 20)
+    readonly property int peekHeight: Logic.clampNumber(readSetting("peekHeight", 15), 15, 10, popupH - 20)
     // Extra room above the edge for the retracted dialog: the theme shadow
     // (Breeze: about 10px below the frame) is painted outside the window.
     readonly property int shadowClearance: 40
