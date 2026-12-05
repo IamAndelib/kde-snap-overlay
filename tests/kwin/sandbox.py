@@ -40,6 +40,12 @@ QML = shutil.which("qml") or "/usr/lib64/qt6/bin/qml"
 BTN_LEFT = 0x110
 KEY_ESC = 1
 KEY_LEFTMETA = 125
+# Linux input key codes for the shortcuts the scenarios press (shortcut()).
+KEY_LEFTSHIFT = 42
+KEY_UP = 103
+KEY_PAGEUP = 104
+KEY_LEFT = 105
+KEY_RIGHT = 106
 PROTOCOLS = "/usr/share/plasma-wayland-protocols/"
 
 
@@ -552,6 +558,19 @@ class Sandbox:
         if meta:
             self.pointer.key(False, KEY_LEFTMETA)
         time.sleep(0.4)
+
+    def shortcut(self, *keys, gap_ms=20, settle=0.4):
+        """Press `keys` in order, then release them in reverse, as a person
+        types a chord (shortcut(KEY_LEFTMETA, KEY_LEFT) is Meta+Left). KWin
+        sees them as one fake input device's keyboard, so its global
+        shortcuts fire as on a real keyboard."""
+        for key in keys:
+            self.pointer.key(True, key)
+            time.sleep(gap_ms / 1000)
+        for key in reversed(keys):
+            self.pointer.key(False, key)
+            time.sleep(gap_ms / 1000)
+        time.sleep(settle)
 
     def hover(self, x, y, ms=300, steps=6):
         """Glide from the current pointer position to (x, y), then rest."""
