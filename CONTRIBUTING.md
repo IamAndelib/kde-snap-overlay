@@ -29,7 +29,7 @@ distrobox enter dev -- ./dev/setup-container.sh
 
 CI runs all of these except the KWin scenarios, qmllint and the form-load test. `tests/config_ui_load.py` is linted in CI (pyflakes) but only ever run in the container, because it needs PySide6.
 
-The unit suites are `layouts` (the card catalogue, the row layout and hit testing), `lifecycle`, `quicktiles`, `reveal` and `settings`; run `node --test tests/*.test.mjs` for the current count.
+The unit suites are `layouts` (the card catalogue, the row layout and hit testing), `lifecycle`, `outline` (the edge-highlight QML), `quicktiles`, `reveal` and `settings`; run `node --test tests/*.test.mjs` for the current count.
 
 - **The unit harness** (`tests/lifecycle.test.mjs`) takes the real functions (declared at 4-space indent) and the config settings out of `main.qml` and runs them against a fake KWin. It fails with "harness drift" when something it relies on disappears. New popup-level state must also be declared in its scope. Its fake Selector sits where `main.qml`'s `y` binding puts the dialog (retracted, peek or fully shown) and the slide is instant, so a hover needs a tick to reveal the popup and another to hit a card (`hoverAt`, `hoverCard`).
 - **The type check** runs `tsc` over a copy of `contents/code/main.js` with the QML-only `.pragma library` line commented out; KWin still runs the plain JavaScript, so the types live in JSDoc comments. Give new functions in `main.js` `@param`/`@returns` types. `main.qml`'s own functions stay with qmllint.

@@ -95,3 +95,11 @@ Verified in `Plasma/6.8`.
 - These signals exist in 6.4 and master: `windowAdded`, `windowRemoved`, `currentDesktopChanged` and `screensChanged` on Workspace; `frameGeometryChanged`, `requestedTileChanged`, `tileChanged`, `maximizedAboutToChange`, `quickTileModeChanged` and `interactiveMoveResize{Started,Stepped,Finished}` on Window.
 - `Window.move` and `Window.resize` are Q_PROPERTYs (`isInteractiveMove`/`isInteractiveResize`).
 - KWin's trimmed `org.kde.plasma.core` module for scripts lacks `FrameSvgItem` and `PlasmaCore.Types.NormalBackground`, so the cards are painted with Kirigami colours.
+
+## The edge-tiling highlight (outline.qml)
+
+Verified in `Plasma/6.8` (`src/outline.cpp`, `src/qml/outline/plasma/outline.qml`).
+- `OutlineVisual::show()` loads one QML file, located with `QStandardPaths::locate(GenericDataLocation, kwinrc [Outline] QmlPath)`, default `kwin/outline/plasma/outline.qml`. The user data directory (`~/.local/share`) is searched before the system ones, so a personal file at that path wins and deleting it restores KWin's default.
+- The component is created once, on the first highlight of the session: a new or removed file applies at the next login.
+- The QML gets a context property `outline` with `geometry`, `visualParentGeometry` (where to grow from), `unifiedGeometry` (the window to cover) and `active`. The default is a `Window` with a `KSvg.FrameSvgItem` (`widgets/translucentbackground`) animated from `visualParentGeometry` to `geometry` over `Kirigami.Units.longDuration`, `Easing.InOutCubic`.
+- It runs in KWin's QML engine, outside our script: it cannot read our settings or import `main.js`. `contents/outline/outline.qml` therefore repeats the overlay's alphas, and `tests/outline.test.mjs` compares them with `main.js`.
