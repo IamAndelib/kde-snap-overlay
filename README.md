@@ -42,7 +42,7 @@ cd kde-snap-overlay
 ./install.sh
 ```
 
-When upgrading, log out and back in afterwards — KWin can keep running the old version of a loaded script until the session ends.
+This also installs the [edge-tiling highlight](#edge-tiling-highlight). When upgrading, log out and back in afterwards — KWin can keep running the old version of a loaded script until the session ends.
 
 ### Option C: manual
 
@@ -127,17 +127,39 @@ Seven cards on a wide screen sit in one row. On a screen too narrow for that, th
 
 If `topGap` is raised too high it is clamped so the popup's card row always lands inside the trigger band. Sideways, the band always contains the whole popup, whatever `activationMargin` is.
 
+## Edge-tiling highlight
+
+When you drag a window to a screen edge, KWin shows its own tiling highlight. This script ships a replacement that is drawn like the zone overlay (the same accent colour at 50 % fill, rounded corners and a border), so the popup's preview and the edge preview look alike.
+
+- **What it changes.** Only that highlight. KWin loads it from a separate file, `~/.local/share/kwin/outline/plasma/outline.qml`, which the installer places for you (no setting is written to `kwinrc`). The change shows after your next login.
+- **It stays when you uninstall the script from System Settings or the KDE Store.** Those tools remove only the script, not this file, so the new highlight remains. To get KWin's default back, run this and log out and back in:
+
+  ```sh
+  rm ~/.local/share/kwin/outline/plasma/outline.qml
+  ```
+
+  `./install.sh --uninstall` does the same for you.
+- **Installed from the KDE Store or a `.kwinscript` file?** Those do not place the file. To get the highlight, run this once and log out and back in:
+
+  ```sh
+  install -Dm644 ~/.local/share/kwin/scripts/kde-snap-overlay/contents/outline/outline.qml ~/.local/share/kwin/outline/plasma/outline.qml
+  ```
+- **Your own file is safe.** If a different `outline.qml` is already there (one that is not ours), the installer and uninstaller never overwrite or delete it.
+
 ## Uninstall
 
 ```sh
 ./install.sh --uninstall
 ```
 
+This also removes the edge-tiling highlight file (when it is ours). If you uninstall from System Settings or the KDE Store instead, see [Edge-tiling highlight](#edge-tiling-highlight) to restore KWin's default.
+
 or manually:
 
 ```sh
 kwriteconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled false
 kpackagetool6 --type KWin/Script --remove kde-snap-overlay
+rm -f ~/.local/share/kwin/outline/plasma/outline.qml
 qdbus6 org.kde.KWin /KWin reconfigure
 ```
 
