@@ -254,6 +254,12 @@ PlasmaCore.Dialog {
     // Set while the assist itself calls Tile.manage: the tile changes that
     // causes are neither a snap nor the snapped window leaving its tile.
     property bool assistOwnTileChange: false
+    // A window just placed, and its zone, until KWin has applied the tile
+    // (on Wayland the geometry follows the client's ack): the zone stays
+    // lit until then, so under focus follows mouse the pointer is never
+    // left over the window behind it in between.
+    property var assistArriving: null
+    property string assistArrivingZone: ""
     // The latest snap, waiting out assistTimer before the assist opens.
     property var snapWindow: null
     property string snapSource: ""
@@ -513,6 +519,12 @@ PlasmaCore.Dialog {
             lastQuickZones[windowKey(window)] = quickZoneOf(window)
             connectSignal(window, "requestedTileChanged", function() {
                 onTileRequested(window)
+            })
+            // Snap Assist: a window it placed reaching its tile.
+            connectSignal(window, "frameGeometryChanged", function() {
+                if (window === assistArriving) {
+                    onAssistArrival(false)
+                }
             })
         } catch (e) {
             // This window simply gets no popup.
@@ -819,6 +831,9 @@ PlasmaCore.Dialog {
             endAssist("snapped")
         } else if (assistPlaced.indexOf(window) >= 0) {
             assistPlaced = assistPlaced.filter(function (w) { return w !== window })
+            if (window === assistArriving) {
+                onAssistArrival(true)
+            }
         } else if (assistWindows.indexOf(window) >= 0) {
             assistExcluded = assistExcluded.concat([window])
             refreshAssist()
@@ -1091,9 +1106,10 @@ PlasmaCore.Dialog {
     // Tile an offered window into an empty zone with KWin's own tiling
     // (Tile.manage), then raise it; no activation. A window KWin refuses
     // (no longer resizable, gone to another desktop) is no longer offered.
-    // Either way the assist is worked out again. Returns whether it took.
+    // Either way the assist is worked out again, after a placement once the
+    // window fills its tile (no pick meanwhile). Returns whether it took.
     function placeInZone(window, zoneId) {
-        if (!assistActive || assistWindows.indexOf(window) < 0
+        if (!assistActive || assistArriving || assistWindows.indexOf(window) < 0
             || !assistEmpty.some(function (z) { return z.id === zoneId })) {
             return false
         }
@@ -1118,8 +1134,44 @@ PlasmaCore.Dialog {
         if (debugLog) {
             console.info("[kde-snap-overlay] assist place", zoneId, placed ? "tiled" : "refused by KWin")
         }
+        if (placed && !fillsTile(window, tile)) {
+            // Moved on once KWin has applied the tile (onAssistArrival).
+            assistArriving = window
+            assistArrivingZone = zoneId
+            assistArriveTimer.restart()
+            return placed
+        }
         refreshAssist()
         return placed
+    }
+
+    // Whether a window fills its tile (inside it, short of the tile's
+    // padding by at most a pixel).
+    function fillsTile(window, tile) {
+        try {
+            var g = window.frameGeometry
+            var t = tile.absoluteGeometry
+            var inset = 2 * (tile.padding || 0) + 1
+            return g.x >= t.x - 1 && g.y >= t.y - 1
+                && g.x + g.width <= t.x + t.width + 1 && g.y + g.height <= t.y + t.height + 1
+                && g.width >= t.width - inset && g.height >= t.height - inset
+        } catch (e) {
+            return true
+        }
+    }
+
+    // The window just placed changed geometry (or `force`: it closed, or
+    // assistArriveTimer ran out, e.g. a window that cannot fill its tile):
+    // once it fills its tile the assist moves on.
+    function onAssistArrival(force) {
+        var window = assistArriving
+        if (!window || (!force && !fillsTile(window, assistTiles[assistArrivingZone]))) {
+            return
+        }
+        assistArriving = null
+        assistArrivingZone = ""
+        assistArriveTimer.stop()
+        refreshAssist()
     }
 
     // Close the assist (assistActive false frees its windows and their
@@ -1143,6 +1195,9 @@ PlasmaCore.Dialog {
         assistSource = ""
         assistCardZones = []
         assistExcluded = []
+        assistArriving = null
+        assistArrivingZone = ""
+        assistArriveTimer.stop()
         if (debugLog) {
             console.info("[kde-snap-overlay] assist end", reason)
         }
@@ -1325,6 +1380,14 @@ PlasmaCore.Dialog {
             id: assistTimer
             interval: 150
             onTriggered: openAssist()
+        }
+
+        // Snap Assist: the longest wait for KWin to apply a placement
+        // before the assist moves on regardless.
+        Timer {
+            id: assistArriveTimer
+            interval: 300
+            onTriggered: onAssistArrival(true)
         }
 
         // Dwell timer for the fullscreen overlay (FancyZones-style rest):
