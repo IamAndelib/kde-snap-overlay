@@ -18,8 +18,10 @@ for tool in "$KPACKAGE" "$KWRITE"; do
         exit 1
     fi
 done
-# Our edge-tiling highlight: a separate file KWin loads from the user's data dir. It is
-# ours only if it carries the marker; any other file there is never touched.
+# Our edge-tiling highlight: a separate file KWin loads from the user's data dir. It draws
+# with contents/outline/Frame.qml from the installed package, so it falls back to KWin's
+# own look once the package is gone. It is ours only if it carries the marker; any other
+# file there is never touched.
 OUTLINE_SRC="$SCRIPT_DIR/contents/outline/outline.qml"
 OUTLINE_DST="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/outline/plasma/outline.qml"
 OUTLINE_MARKER="kde-snap-overlay outline"

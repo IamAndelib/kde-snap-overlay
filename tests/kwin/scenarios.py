@@ -1014,6 +1014,33 @@ def s_edge_highlight_dim_inactive(sb_factory):
           % (seen, fill))
 
 
+def _edge_highlight_pixel(sb_factory, **sandbox):
+    """One monitor, a drag held at the left edge: (what the highlight drew
+    deep in the left half, the empty desktop there). No zone overlay, so it
+    also runs without the script."""
+    with sb_factory(outputs=1, **sandbox) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 700, 300, 800, 500)
+        probe = (g[0] + g[2] * 0.3, g[1] + 300)
+        background = rgba_at(sb.capture(), *probe)
+        cap = edge_highlight(sb, "W", (g[0], g[1] + 540), (g[0] + 400, g[1] + 540))
+        sb.release()
+        check(near(rect(sb.window("W")["geo"]), zone_rect(g, "left")),
+              "setup: KWin did not quick-tile W to the left half (W at %s)" % sb.window("W")["geo"])
+        return rgba_at(cap, *probe), background
+
+
+def s_edge_highlight_script_removed(sb_factory):
+    """Our outline.qml left behind after the script is removed (its package
+    gone) draws KWin's own highlight, dimmed by Dim Inactive as KWin's is:
+    the same pixel as with no file at all."""
+    dim = {"diminactiveEnabled": "true"}
+    left, background = _edge_highlight_pixel(sb_factory, outline=True, script=False, plugins=dim)
+    default, _ = _edge_highlight_pixel(sb_factory, outline=False, script=False, plugins=dim)
+    check(not same_colour(left, background), "no highlight drawn: %s reads the desktop %s" % (left, background))
+    check(same_colour(left, default), "without the script our file draws %s, KWin's default %s" % (left, default))
+
+
 def s_edge_highlight_default(sb_factory):
     """Without our file KWin still draws its own highlight, and it does not
     read as our tint: the override is what changes it."""
@@ -1081,6 +1108,7 @@ SCENARIOS = [
     s_meta_drag_cross,
     s_edge_highlight_ours,
     s_edge_highlight_dim_inactive,
+    s_edge_highlight_script_removed,
     s_edge_highlight_default,
     s_edge_highlight_second_monitor,
 ]
