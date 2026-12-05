@@ -8,7 +8,7 @@ A settings page, four more layout cards in the order you choose, and rows for sc
 
 **Changes**
 - **Settings page.** System Settings → Window Management → KWin Scripts → KDE Snap Overlay → Configure now opens a page for every setting, in four groups: layout cards, popup, zone overlay and troubleshooting. Existing keys and defaults are unchanged, so nothing changes until you open it. Every setting has a tooltip. The note at the top of the page just says changes take effect at your next login; the README has the command that applies them right away. The script's description in the KWin Scripts list is now short, so its About and Configure buttons stay visible.
-- **Seven layout cards, in your order.** Besides columns, rows and quadrants (the defaults), you can show left half + right quarters, right half + left quarters, top half + bottom quarters and bottom half + top quarters, in any order: the page has seven drop-downs, *1st card* to *7th card*, whose top-to-bottom order is the popup's left-to-right order (the new `layoutSlot1` … `layoutSlot7` keys: 0 None, 1–7 a card). A None position is skipped and the cards close up, a card chosen twice shows once, and with every position None the first three show. A zone is lit only on the card you are over.
+- **Seven layout cards, in your order.** Besides columns, rows and quadrants (the defaults), you can show left half + right quarters, right half + left quarters, top half + bottom quarters and bottom half + top quarters, in any order: the page has seven drop-downs, *1st card* to *7th card*, whose top-to-bottom order is the popup's left-to-right order (the new `layoutSlot1` … `layoutSlot7` keys: 0–6 a card by catalogue index, 7 None). The 1st position always has a card (it offers no None; in the others None is the last choice), so the popup is never empty. A None position is skipped and the cards close up, with no gap, and a card chosen twice shows once. A zone is lit only on the card you are over.
 - **Rows on narrow screens.** When the chosen cards don't fit one row, they wrap into balanced rows (seven that fit six become 4 + 3); the popup stays centred and a shorter last row is centred. The trigger band now includes the popup itself, so a second row stays reachable.
 
 **Fixes**
@@ -16,8 +16,8 @@ A settings page, four more layout cards in the order you choose, and rows for sc
 
 **Under the hood**
 - `contents/config/main.xml` and `contents/ui/config.ui` for KWin's generic scripted config module; `Logic.slotLayouts`, `cardGrid` and `cardOrigin` in `main.js` give one source of card positions for drawing and hit testing.
-- Unit suites: 91 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
-- `tests/kwin`: 29 scenarios, with new ones for the half + quarters card, the band with seven cards, rows on a narrow screen, settings applying on reconfigure and the card order.
+- Unit suites: 90 tests, including new `layouts` and `settings` suites (the settings test keeps `main.xml`, `config.ui`, `main.qml` and the README table in agreement). `tests/config_ui_load.py` loads the form in the dev container and is linted in CI.
+- `tests/kwin`: 30 scenarios, with new ones for the half + quarters card, the band with seven cards, rows on a narrow screen, settings applying on reconfigure, the card order and a None between cards closing up.
 
 ## [1.9.0] - 2026-11-14
 

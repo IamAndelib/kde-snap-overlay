@@ -57,10 +57,14 @@ def main():
             if combo is None:
                 problems.append("no drop-down named " + name)
                 continue
-            if combo.count() != len(CARD_IDS) + 1:
-                problems.append("%s has %d items, expected %d" % (name, combo.count(), len(CARD_IDS) + 1))
-            elif combo.itemText(0) != "None":
-                problems.append("%s item 0 is %r, expected 'None'" % (name, combo.itemText(0)))
+            # Slot 1 holds the seven cards; slots 2-7 the seven cards, then None.
+            want = len(CARD_IDS) + (0 if n == 1 else 1)
+            if combo.count() != want:
+                problems.append("%s has %d items, expected %d" % (name, combo.count(), want))
+            elif n == 1 and combo.findText("None") >= 0:
+                problems.append(name + " offers None (position 1 always has a card)")
+            elif n > 1 and combo.itemText(want - 1) != "None":
+                problems.append("%s last item is %r, expected 'None'" % (name, combo.itemText(want - 1)))
             if combo.currentIndex() != slot_defaults.get("layoutSlot%d" % n, -1):
                 problems.append("%s shows item %d, expected its main.xml default %s"
                                 % (name, combo.currentIndex(), slot_defaults.get("layoutSlot%d" % n)))

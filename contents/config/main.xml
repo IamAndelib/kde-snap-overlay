@@ -5,43 +5,43 @@
     <group name="">
         <entry name="layoutSlot1" type="Int">
             <label>1st card</label>
-            <default>1</default>
+            <default>0</default>
             <min>0</min>
-            <max>7</max>
+            <max>6</max>
         </entry>
         <entry name="layoutSlot2" type="Int">
             <label>2nd card</label>
-            <default>2</default>
+            <default>1</default>
             <min>0</min>
             <max>7</max>
         </entry>
         <entry name="layoutSlot3" type="Int">
             <label>3rd card</label>
-            <default>3</default>
+            <default>2</default>
             <min>0</min>
             <max>7</max>
         </entry>
         <entry name="layoutSlot4" type="Int">
             <label>4th card</label>
-            <default>0</default>
+            <default>7</default>
             <min>0</min>
             <max>7</max>
         </entry>
         <entry name="layoutSlot5" type="Int">
             <label>5th card</label>
-            <default>0</default>
+            <default>7</default>
             <min>0</min>
             <max>7</max>
         </entry>
         <entry name="layoutSlot6" type="Int">
             <label>6th card</label>
-            <default>0</default>
+            <default>7</default>
             <min>0</min>
             <max>7</max>
         </entry>
         <entry name="layoutSlot7" type="Int">
             <label>7th card</label>
-            <default>0</default>
+            <default>7</default>
             <min>0</min>
             <max>7</max>
         </entry>
