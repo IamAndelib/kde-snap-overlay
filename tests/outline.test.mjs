@@ -42,7 +42,6 @@ test("the outline keeps KWin's behaviour", () => {
     for (const s of [
         'outline.unifiedGeometry', 'outline.visualParentGeometry', 'outline.geometry',
         'visible: outline.active',
-        'Qt.BypassWindowManagerHint | Qt.FramelessWindowHint',
         'onUnifiedGeometryChanged', 'Kirigami.Units.longDuration',
         'QuickWindow.Window', 'function setGeometry(geometry)',
     ]) assert.ok(qml.includes(s), 'missing ' + s)
@@ -50,6 +49,18 @@ test("the outline keeps KWin's behaviour", () => {
     for (const p of ['x', 'y', 'width', 'height']) {
         assert.match(qml, new RegExp('Behavior on ' + p + ' \\{'), 'Behavior on ' + p)
     }
+})
+
+test('the outline window counts as a popup in KWin, without a popup grab', () => {
+    // KWin's Dim Inactive (and Translucency's inactive rule) skip popups
+    // only; the zone overlay is one (Qt.Popup), so the highlight must be one
+    // too or it reads darker beside it. Qt.ToolTip carries the popup bits
+    // (InternalWindow::isPopupWindow) but no grab (hasPopupGrab) and stays out
+    // of Qt's own popup list (type() is ToolTip, not Popup).
+    const flags = qml.match(/^\s*flags:\s*(.+)$/m)
+    assert.ok(flags, 'a flags line')
+    const set = flags[1].split('|').map((f) => f.trim())
+    assert.deepEqual(set.sort(), ['Qt.BypassWindowManagerHint', 'Qt.FramelessWindowHint', 'Qt.ToolTip'])
 })
 
 test('the outline draws our zone look', () => {
