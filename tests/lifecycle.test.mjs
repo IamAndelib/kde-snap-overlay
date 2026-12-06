@@ -1991,26 +1991,61 @@ test('focus follows mouse: a window on top of its layer counts its own transient
     assert.equal(st(env, 'assistActive'), false, 'c raised to the top of its layer ends it')
 })
 
+// KWin keeps a window's dialogs above it (constrainedStackingOrder): a
+// non-modal dialog of the window on top is the top of the layer, and
+// hovering it, or its main window again, raises nothing.
+test('focus follows mouse: hovering a dialog of the window on top, or that window again, ends nothing', () => {
+    const env = assistSetup({ focusPolicy: 1 })
+    const [b, c, d, a] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+    const dialog = mkWindow(env.Workspace)
+    dialog.transientFor = a
+    dropOnCard(env, a, 2, 'topLeft')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup: the assist is open')
+    assert.equal(env.Workspace.stackingOrder.at(-1), dialog, 'setup: a\'s dialog on top, a under it')
+    env.Workspace.activeWindow = dialog
+    assert.equal(st(env, 'assistActive'), true, 'hovering a\'s dialog ends nothing')
+    env.Workspace.activeWindow = c
+    env.Workspace.activeWindow = a
+    restacked(env)
+    assert.equal(st(env, 'assistActive'), true, 'nor hovering a again, under its dialog')
+    env.Workspace.activeWindow = d
+    raise(env, b)
+    env.Workspace.activeWindow = b
+    assert.equal(st(env, 'assistActive'), false, 'a click raising b still ends it')
+})
+
 test('focus follows mouse: placed windows and the hand-off to the snapped window still end nothing', () => {
     const { env, a, b } = openHover()
     call(env, 'placeInZone', b, 'topRight')
     raise(env, b)
+    restacked(env) // the snapped a, still focused, covered by b
     env.Workspace.activeWindow = b // under the pointer
     restacked(env)
     assert.equal(st(env, 'assistActive'), true, 'a placed window raised and focused ends nothing')
     b.deleted = true
     env.Workspace.activeWindow = a // KWin hands the focus on: no raise
     assert.equal(st(env, 'assistActive'), true, 'closing: still open')
+    // b gone (the exemption with it): a, on top now without a raise, moving
+    // in the stack from below (a lower window closing) ends nothing.
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== b)
+    b.tile.windows = b.tile.windows.filter((x) => x !== b)
+    env.Workspace.windowRemoved.emit(b)
+    assert.equal(st(env, 'assistActive'), true, 'setup: b closed, the assist open')
+    const lower = env.Workspace.stackingOrder[0]
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.slice(1)
+    lower.deleted = true
+    restacked(env)
+    assert.equal(st(env, 'assistActive'), true, 'a restack of the handed-back snapped window ends nothing')
 })
 
-test('click to focus: a focus change ends it, raised or not, and no restack is watched', () => {
-    const { env, a, c } = openHover(0)
+test('click to focus: a focus change ends it, raised or not', () => {
+    const { env, c } = openHover(0)
     env.Workspace.activeWindow = c
     assert.equal(st(env, 'assistActive'), false, 'any activation ends it, as always')
     const n = openHover(0)
     n.env.Workspace.activeWindow = null
     assert.equal(st(n.env, 'assistActive'), false, 'even of nothing')
-    assert.ok(a)
 })
 
 // The restack watch is connected only while an assist is open under a

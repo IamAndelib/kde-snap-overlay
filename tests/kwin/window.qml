@@ -1,9 +1,12 @@
 // A plain test window for the KWin sandbox. The title comes from the last
 // command-line argument, so the driver can find the window by caption;
-// --fixed-size makes it non-resizable (minimum = maximum size).
+// --fixed-size makes it non-resizable (minimum = maximum size); --dialog
+// also opens a small non-modal dialog, transient for it, titled
+// "<title> dialog".
 import QtQuick
 
 Window {
+    id: main
     readonly property var args: Qt.application.arguments
     readonly property bool fixedSize: args.indexOf("--fixed-size") >= 0
 
@@ -16,4 +19,13 @@ Window {
     maximumHeight: fixedSize ? 500 : 16777215
     color: "#3b6ea5"
     title: args[args.length - 1]
+
+    Window {
+        transientParent: main
+        visible: main.args.indexOf("--dialog") >= 0
+        width: 300
+        height: 200
+        color: "#a5763b"
+        title: main.title + " dialog"
+    }
 }

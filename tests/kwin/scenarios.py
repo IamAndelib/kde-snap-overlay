@@ -2051,6 +2051,42 @@ def s_assist_ffm_hover_other_windows(sb_factory):
               "the assist ended %s, expected once, done" % assist_lines(sb, since))
 
 
+def s_assist_ffm_hover_dialog(sb_factory):
+    """Focus follows mouse: the snapped A has a non-modal dialog, which KWin
+    keeps above it; the pointer resting on the dialog, on P, then on A again
+    gives each the focus and keeps the assist open (nothing is raised)."""
+    with sb_factory(outputs=1, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        _tiled_top_right(sb)
+        sb.open_window("D", 300, 250, 500, 350, dialog=True)
+        dialog = "D dialog"
+        check(sb.window(dialog) is not None, "setup: D's dialog did not open")
+        sb.probe("workspace.activeWindow = win('D'); return 1")
+        sb.settle(0.2)
+        check(active_caption(sb) == "D", "setup: D does not have the focus (active %s)" % active_caption(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        g = screen_of(sb, "Virtual-0")
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile D left")
+        check(assist_on(sb, ["bottomRight"]) is not None, "setup: assist windows %s, expected bottomRight"
+              % sorted(assist_windows(sb)))
+        order = [w["caption"] for w in sb.state()["windows"] if not w["caption"].startswith(ASSIST_TITLE)]
+        check(order[-1] == dialog and order[-2] == "D", "setup: D's dialog not on top, over D: %s" % order)
+        # Inside D's half, clear of the lit zone's windows (they would take the pointer).
+        sb.probe("win(%s).frameGeometry = {x: 200, y: 300, width: 300, height: 200}; return 1" % json.dumps(dialog))
+        sb.settle(0.3)
+        d = rect(sb.window(dialog)["geo"])
+        check(contains(zone_rect(g, "left"), d[0] + d[2] / 2, d[1] + d[3] / 2),
+              "setup: D's dialog at %s, not over D's half" % (d,))
+        since = len(sb.log_text())
+        for caption, point in ((dialog, (d[0] + d[2] / 2, d[1] + d[3] / 2)), ("P", (1440, 270)),
+                               ("D", (100, 900))):
+            check(contains(rect(sb.window(caption)["geo"]), *point), "setup: %s is not under %s" % (caption, point))
+            sb.hover(*point, ms=800, steps=12)
+            check(active_caption(sb) == caption, "setup: focus follows mouse did not activate %s (active %s)"
+                  % (caption, active_caption(sb)))
+            check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on %s ended the assist: %s"
+                  % (caption, assist_lines(sb, since)))
+
+
 def s_assist_ffm_click_other_window_ends(sb_factory):
     """Focus follows mouse: the pointer resting on another window outside
     the empty zones (P, tiled top-right) gives it the focus and keeps the
@@ -3698,6 +3734,7 @@ SCENARIOS = [
     s_assist_other_monitor_retile_keeps,
     s_assist_ffm_cross_to_cards,
     s_assist_ffm_hover_other_windows,
+    s_assist_ffm_hover_dialog,
     s_assist_ffm_click_other_window_ends,
     s_assist_ffm_click_snapped_after_pick,
     s_assist_ffm_quick_click_ends,

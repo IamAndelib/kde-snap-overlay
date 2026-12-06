@@ -541,10 +541,11 @@ class Sandbox:
 
     # ---- windows ------------------------------------------------------------
 
-    def open_window(self, caption, x, y, w, h, fixed_size=False):
+    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False):
         """A test window (window.qml); fixed_size makes it 800x500 and not
-        resizable."""
-        args = ["--fixed-size"] if fixed_size else []
+        resizable; dialog also opens its non-modal dialog, "<caption> dialog"
+        (KWin places it)."""
+        args = (["--fixed-size"] if fixed_size else []) + (["--dialog"] if dialog else [])
         p = subprocess.Popen([QML, str(HERE / "window.qml"), "--", *args, caption], env=self._env(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.clients.append(p)

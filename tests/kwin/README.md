@@ -54,7 +54,7 @@ On one 1920x1080 monitor with 8 windows open: 200 scripted window moves and resi
 | --- | --- |
 | `sandbox.py` | `Sandbox`: one `kwin_wayland --virtual --output-count N` with its own D-Bus bus and HOME/XDG dirs, the script installed and enabled with `debugLog`. Drives the pointer through `org_kde_kwin_fake_input` (pywayland), reads KWin's state by loading small JS probe scripts over D-Bus, and captures screenshots through ScreenShot2. |
 | `outputctl.c` | Moves, rescales and disables outputs through `kde_output_management_v2`. It is C because KWin (6.7 and later) announces output devices with a server-created object, which pywayland can't receive. Built on the fly. |
-| `window.qml` | A plain test window (Breeze-decorated by KWin, so drags start on a real titlebar). |
+| `window.qml` | A plain test window (Breeze-decorated by KWin, so drags start on a real titlebar); `open_window(..., dialog=True)` also opens a non-modal dialog transient for it, `<caption> dialog`. |
 | `panel.qml` | A layer-shell top panel with an exclusive zone, standing in for a Plasma panel. |
 | `scenarios.py` | The scenarios and the runner. |
 | `stress.py` | The seeded random stress for Snap Assist (see Stress); imports the sandbox and the scenarios' helpers. |
