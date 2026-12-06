@@ -2469,8 +2469,7 @@ def s_assist_pick_during_arrival(sb_factory):
             check(cards == ["C", "B"], "setup %d ms: cards %s, expected C then B" % (delay, cards))
             # A point on C's card both with two cards and with C alone (once
             # B's wait is over): the click lands on C whichever the assist
-            # shows then. (A card alone sits where the grid starts, so it is
-            # there even before the grid has laid out new cards.)
+            # shows then.
             r2 = assist_card_rect(aw["topRight"], 2, 0)
             r1 = assist_card_rect(aw["topRight"], 1, 0)
             x0, y0 = max(r2[0], r1[0]) + 4, max(r2[1], r1[1]) + 4
@@ -2520,6 +2519,70 @@ def s_assist_pick_during_arrival(sb_factory):
                           " bottomLeft" % (delay, sorted(assist_windows(sb))))
                     offer_is(sb, [("C", [])], "%d ms: after B's arrival wait" % delay)
                     check(active_caption(sb) == "A", "%d ms: %s became active" % (delay, active_caption(sb)))
+                check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+            finally:
+                os.kill(frozen.pid, signal.SIGCONT)
+
+
+# ms after a placement: the click lands in the frame after its arrival wait
+# ended (assistArriveTimer fires some 307 ms after the drop here) and the
+# cards were rebuilt; both stay 10 ms past the 300 ms bound, so the pick is
+# taken whichever side of the timer it falls.
+REBUILT_CLICKS = (310, 311)
+
+
+def s_assist_click_on_rebuilt_cards(sb_factory):
+    """A click in the frame after the cards were rebuilt places the window
+    of the card under the pointer. With D, C and B offered, B (frozen,
+    SIGSTOP) is dropped on the bottom-right zone; its arrival wait ends by
+    the timer, the cards are rebuilt as D and C, and a click lands on a
+    point that is D's card in both layouts. Each card must be where it
+    belongs from the moment it exists: cards stacked where the grid starts
+    until it lays them out put the last one, C, under the pointer."""
+    caps = ["B", "C", "D"]
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    for delay in REBUILT_CLICKS:
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g, aw = open_assist(sb, caps, "A", "topLeft", zones)
+            cards = [c for c, _ in assist_offers(sb)[-1]]
+            check(sorted(cards) == caps, "setup %d ms: cards %s, expected B, C and D" % (delay, cards))
+            target, other, moved = cards
+            frozen = sb.clients[caps.index(moved)]
+            r3 = assist_card_rect(aw["topRight"], 3, 0)
+            r2 = assist_card_rect(aw["topRight"], 2, 0)
+            x0, y0 = max(r3[0], r2[0]) + 4, max(r3[1], r2[1]) + 4
+            x1, y1 = min(r3[0] + r3[2], r2[0] + r2[2]) - 4, min(r3[1] + r3[3], r2[1] + r2[3]) - 4
+            check(x0 < x1 and y0 < y1, "setup: the first card at %s with three cards and %s with two do not overlap"
+                  % (r3, r2))
+            point = ((x0 + x1) / 2, (y0 + y1) / 2)
+            start = assist_card_centre(aw["topRight"], 3, 2)
+            drop = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+            os.kill(frozen.pid, signal.SIGSTOP)
+            try:
+                since = len(sb.log_text())
+                sb.drag([start, (start[0], start[1] + 200), drop], release=False, hold_ms=300)
+                p = sb.pointer
+                p.button(False)
+                first = time.perf_counter()
+                p.move(*point)
+                sleep_until(first + delay / 1000)
+                p.button(True)
+                p.button(False)
+                ms = round((time.perf_counter() - first) * 1000)
+                time.sleep(1.0)
+                lines = assist_lines(sb, since)
+                places = [line for line in lines if line.startswith("place ")]
+                check(places[:1] == ["place bottomRight tiled"],
+                      "setup %d ms: %s's card dropped on the bottom-right zone placed %s" % (delay, moved, places))
+
+                def in_top_right(cap):
+                    w = sb.window(cap)
+                    return w["tile"] is not None and near(rect(w["tile"]), zone_rect(g, "topRight"))
+
+                check(places == ["place bottomRight tiled", "place topRight tiled"] and in_top_right(target),
+                      "a click on %s's card %d ms after a placement (sent %d ms) did not place %s: %s; %s in the"
+                      " top-right tile: %s" % (target, delay, ms, target, lines, other, in_top_right(other)))
+                offer_is(sb, [(other, [])], "%d ms: after %s was placed" % (delay, target))
                 check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
             finally:
                 os.kill(frozen.pid, signal.SIGCONT)
@@ -2744,6 +2807,7 @@ SCENARIOS = [
     s_assist_thumbnails_freed,
     s_assist_snap_chain_timing,
     s_assist_pick_during_arrival,
+    s_assist_click_on_rebuilt_cards,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,

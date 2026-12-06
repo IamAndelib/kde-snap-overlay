@@ -237,9 +237,18 @@ Item {
                         interactive: panel.grid.scroll
                         clip: panel.grid.scroll
 
-                        Grid {
-                            columns: Math.max(panel.grid.cols, 1)
-                            spacing: Logic.ASSIST_GAP
+                        // Each card binds its own place in the grid, rather
+                        // than a Grid placing it: a Grid lays out new cards
+                        // only at its next polish, and until then they sit
+                        // stacked where it starts. A new list of windows
+                        // rebuilds every card, and when that happens on a
+                        // timer (an arrival wait ending), the polish waits
+                        // for the next frame: a click meanwhile landed on
+                        // the last card, not on the one at the pointer
+                        // (s_assist_click_on_rebuilt_cards).
+                        Item {
+                            width: panel.gridW
+                            height: panel.gridH
 
                             Repeater {
                                 model: assist.windows
@@ -248,6 +257,10 @@ Item {
                                     required property var modelData
                                     required property int index
 
+                                    readonly property int cols: Math.max(panel.grid.cols, 1)
+
+                                    x: (index % cols) * (panel.grid.cardW + Logic.ASSIST_GAP)
+                                    y: Math.floor(index / cols) * (panel.grid.cardH + Logic.ASSIST_GAP)
                                     width: panel.grid.cardW
                                     height: panel.grid.cardH
                                     window: modelData
