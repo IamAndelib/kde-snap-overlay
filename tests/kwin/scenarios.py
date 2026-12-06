@@ -2986,50 +2986,61 @@ def s_assist_follows_split_resize(sb_factory):
     on the left half and the right half lit, A is resized wider with
     Meta+right-drag (KWin moves the shared split, Tile::resizeFromGravity):
     the lit zone must cover the new right tile, inset as always, and not
-    the 136 px of A it covered before; a card placed then fills that tile."""
-    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
-        g = screen_of(sb, "Virtual-0")
-        sb.open_window("B", 1000, 300, 700, 450)
-        sb.open_window("C", 1100, 400, 700, 450)
-        sb.open_window("A", 200, 250, 700, 450)
-        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
-        aw = assist_on(sb, ["right"])
-        check(aw is not None, "setup: no assist on the right half: %s" % sorted(assist_windows(sb)))
-        since = len(sb.log_text())
-        p = sb.pointer
-        p.move(850, 540)
-        time.sleep(0.1)
-        p.key(True, KEY_LEFTMETA)
-        time.sleep(0.05)
-        p.button(True, BTN_RIGHT)
-        time.sleep(0.1)
-        for i in range(1, 13):
-            p.move(850 + 250 * i / 12, 540)
-            time.sleep(0.02)
-        time.sleep(0.2)
-        p.button(False, BTN_RIGHT)
-        time.sleep(0.05)
-        p.key(False, KEY_LEFTMETA)
-        time.sleep(0.5)
-        a = sb.window("A")
-        check(a["tile"] is not None and a["tile"]["w"] > 1050,
-              "setup: the resize did not move the split (A's tile %s)" % (a["tile"],))
-        check(not [line for line in assist_lines(sb, since) if line.startswith("end ")],
-              "setup: the resize ended the assist: %s" % assist_lines(sb, since))
-        split = a["tile"]["x"] + a["tile"]["w"]
-        gap, half = ASSIST_ZONE_GAP, ASSIST_ZONE_GAP // 2
-        want = (split + half, g[1] + gap, g[0] + g[2] - gap - (split + half), g[3] - 2 * gap)
-        aw = wait_for(lambda: (lambda w: w if "right" in w and near(rect(w["right"]["geo"]), want) else None)(
-            assist_windows(sb)))
-        check(aw is not None, "after the split moved to x=%d: the lit zone at %s, expected %s"
-              % (split, (assist_windows(sb).get("right") or {}).get("geo"), want))
-        cards = [c for c, _ in assist_offers(sb)[-1]]
-        click(sb, *assist_card_centre(aw["right"], len(cards), 0))
-        placed = sb.window(cards[0])
-        check(placed["tile"] is not None and near(rect(placed["tile"]), (split, g[1], g[0] + g[2] - split, g[3])),
-              "%s placed in %s, expected the right tile from x=%d" % (cards[0], placed["tile"], split))
-        check(active_caption(sb) in ("A", cards[0]), "%s became active" % active_caption(sb))
-        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+    the 136 px of A it covered before; a card placed then fills that tile.
+    The same for the other split: A on the top half (Meta+Up) made taller
+    from its bottom edge, the bottom half lit."""
+    gap, half = ASSIST_ZONE_GAP, ASSIST_ZONE_GAP // 2
+    # (snap key, lit zone, drag start, drag step, A's tile grown along x?)
+    for key, zone, (x0, y0), (dx, dy), across in ((KEY_LEFT, "right", (850, 540), (250, 0), True),
+                                                   (KEY_UP, "bottom", (960, 480), (0, 250), False)):
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g = screen_of(sb, "Virtual-0")
+            sb.open_window("B", 1000, 300, 700, 450)
+            sb.open_window("C", 1100, 400, 700, 450)
+            sb.open_window("A", 200, 250, 700, 450)
+            sb.shortcut(KEY_LEFTMETA, key)
+            aw = assist_on(sb, [zone])
+            check(aw is not None, "setup: no assist on the %s half: %s" % (zone, sorted(assist_windows(sb))))
+            since = len(sb.log_text())
+            p = sb.pointer
+            p.move(x0, y0)
+            time.sleep(0.1)
+            p.key(True, KEY_LEFTMETA)
+            time.sleep(0.05)
+            p.button(True, BTN_RIGHT)
+            time.sleep(0.1)
+            for i in range(1, 13):
+                p.move(x0 + dx * i / 12, y0 + dy * i / 12)
+                time.sleep(0.02)
+            time.sleep(0.2)
+            p.button(False, BTN_RIGHT)
+            time.sleep(0.05)
+            p.key(False, KEY_LEFTMETA)
+            time.sleep(0.5)
+            a = sb.window("A")
+            check(a["tile"] is not None and (a["tile"]["w"] > 1050 if across else a["tile"]["h"] > 700),
+                  "setup: the resize did not move the %s split (A's tile %s)" % (zone, a["tile"]))
+            check(not [line for line in assist_lines(sb, since) if line.startswith("end ")],
+                  "setup: the resize ended the assist: %s" % assist_lines(sb, since))
+            if across:
+                split = a["tile"]["x"] + a["tile"]["w"]
+                want = (split + half, g[1] + gap, g[0] + g[2] - gap - (split + half), g[3] - 2 * gap)
+                tile = (split, g[1], g[0] + g[2] - split, g[3])
+            else:
+                split = a["tile"]["y"] + a["tile"]["h"]
+                want = (g[0] + gap, split + half, g[2] - 2 * gap, g[1] + g[3] - gap - (split + half))
+                tile = (g[0], split, g[2], g[1] + g[3] - split)
+            aw = wait_for(lambda: (lambda w: w if zone in w and near(rect(w[zone]["geo"]), want) else None)(
+                assist_windows(sb)))
+            check(aw is not None, "after the split moved to %d: the lit %s at %s, expected %s"
+                  % (split, zone, (assist_windows(sb).get(zone) or {}).get("geo"), want))
+            cards = [c for c, _ in assist_offers(sb)[-1]]
+            click(sb, *assist_card_centre(aw[zone], len(cards), 0))
+            placed = sb.window(cards[0])
+            check(placed["tile"] is not None and near(rect(placed["tile"]), tile),
+                  "%s placed in %s, expected the %s tile %s" % (cards[0], placed["tile"], zone, tile))
+            check(active_caption(sb) in ("A", cards[0]), "%s became active" % active_caption(sb))
+            check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
 KEEP_B_MAXIMIZED = """[General]
