@@ -208,6 +208,12 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                         // has left, which KWin keeps listing).
                         if (tile.windows.includes(w)) return true
                         if (!(w.onAllDesktops || w.desktops.includes(desktop))) return false
+                        // A window a rule keeps maximized: listed, true,
+                        // but Window::requestTile tiles nothing.
+                        if (w.maximizeMode) {
+                            tile.windows = tile.windows.concat([w])
+                            return true
+                        }
                         placeInTile(w, tile)
                         if (!w.deferGeometry) applyTile(w)
                         return true
@@ -2041,6 +2047,24 @@ test('an offered window closing during an arrival wait leaves the cards at once'
     e.deleted = true
     r.c.minimized = true
     assert.deepEqual(st(r.env, 'assistWindows'), [r.b], 'a refresh offers no closed window')
+})
+
+// Tile::manage lists a window a rule keeps maximized and returns true, but
+// Window::requestTile keeps the maximize mode (tests/kwin
+// s_assist_rule_kept_maximized_refused): refused, without the listing.
+test('a window a rule keeps maximized is refused, not reported placed', () => {
+    const { env, a, b, c, d } = openOnQuarters()
+    d.maximizeMode = 3
+    const tile = env.tilesOf(env.Workspace.screens[0]).topRight
+    assert.equal(call(env, 'placeInZone', d, 'topRight'), false)
+    assert.ok(!tile.windows.includes(d), 'its listing is dropped')
+    assert.equal(d.tile, null)
+    assert.deepEqual(st(env, 'assistPlaced'), [])
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'its card goes')
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'its zone stays lit')
+    assert.deepEqual(env.raises, [])
+    assert.equal(env.Workspace.activeWindow, a)
+    assert.ok(env.logs.some((l) => l.includes('assist place topRight refused by KWin')))
 })
 
 test('a refused placement drops the card', () => {

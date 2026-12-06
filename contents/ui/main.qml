@@ -1360,6 +1360,13 @@ PlasmaCore.Dialog {
             }
             // Never tiled hidden: a window rule can keep it minimized.
             placed = !!(tile && !window.minimized && tile.manage(window))
+            // Tile::manage lists a window a rule keeps maximized and returns
+            // true, but Window::requestTile keeps the maximize mode and tiles
+            // nothing (docs/kwin-notes.md): refused, without the listing.
+            if (placed && (window.tile !== tile || window.maximizeMode)) {
+                tile.unmanage(window)
+                placed = false
+            }
         } catch (e) {
             placed = false
         }
