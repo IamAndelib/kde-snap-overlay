@@ -281,8 +281,9 @@ PlasmaCore.Dialog {
     // if assistArriveTimer, which fires on the animation tick, has not run.
     property real assistArriveStart: 0
     // Under a hover focus policy: the top of the active window's layer when
-    // the focus last moved, or when the assist opened; null once the active
-    // window is seen covered (onWindowActivated, onActiveRestacked).
+    // the focus last moved, or when the assist opened (a dialog of that
+    // window included); null once the active window is seen covered
+    // (onWindowActivated, onActiveRestacked).
     property var assistFocusTop: null
     // The latest snap, waiting out assistTimer before the assist opens.
     property var snapWindow: null
@@ -1576,18 +1577,23 @@ PlasmaCore.Dialog {
     // deleted and before windowRemoved, whose refresh then lights its zone
     // (docs/kwin-notes.md). Under a hover focus policy only a raise ends
     // it, as a click raises a window and the pointer resting on it does
-    // not: a window on top of its layer as it gets the focus that was not
-    // on top when the focus last moved (raised on the press), or the active
-    // window raised later (on the release, the default; onActiveRestacked).
+    // not: a window on top of its layer as it gets the focus whose layer's
+    // top changed since the focus last moved (raised on the press), or the
+    // active window raised later (on the release, the default;
+    // onActiveRestacked).
     function onWindowActivated(window) {
-        if (!assistActive || focusKeepsAssist(window)) {
+        if (!assistActive) {
             return
         }
         if (!hoverFocus()) {
-            endAssist("focus")
+            if (!focusKeepsAssist(window)) {
+                endAssist("focus")
+            }
         } else if (window) {
+            // An exempt window taking the focus still sets the top: after the
+            // close hand-off the snapped window may be on top, unraised.
             var top = layerTop(window)
-            if (top === window && window !== assistFocusTop) {
+            if (!focusKeepsAssist(window) && onTop(window, top) && top !== assistFocusTop) {
                 endAssist("focus")
             } else {
                 assistFocusTop = top
@@ -1610,17 +1616,23 @@ PlasmaCore.Dialog {
         return Options.focusPolicy !== Options.ClickToFocus
     }
 
-    // The top-most window of `window`'s layer in KWin's stacking order (its
-    // own transients, kept above it, and closing windows aside).
+    // The top-most window of `window`'s layer in KWin's stacking order
+    // (closing windows aside).
     function layerTop(window) {
         var order = Workspace.stackingOrder
         for (var i = order.length - 1; i >= 0; i--) {
             var w = order[i]
-            if (w === window || (w && w.layer === window.layer && !w.deleted && w.transientFor !== window)) {
+            if (w === window || (w && w.layer === window.layer && !w.deleted)) {
                 return w
             }
         }
         return null
+    }
+
+    // Whether `window` is on top of its layer: `top` (layerTop) is the
+    // window or one of its dialogs, which KWin keeps above it.
+    function onTop(window, top) {
+        return top === window || (top !== null && top.transientFor === window)
     }
 
     // Under a hover focus policy, the active window's place in the stacking
@@ -1636,9 +1648,10 @@ PlasmaCore.Dialog {
         if (!assistActive || !window || focusKeepsAssist(window)) {
             return
         }
-        if (layerTop(window) !== window) {
+        var top = layerTop(window)
+        if (!onTop(window, top)) {
             assistFocusTop = null
-        } else if (window !== assistFocusTop) {
+        } else if (top !== assistFocusTop) {
             endAssist("focus")
         }
     }
