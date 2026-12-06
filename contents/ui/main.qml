@@ -610,7 +610,7 @@ PlasmaCore.Dialog {
     // on a desktop its output shows (WindowItem::computeVisibility), so it
     // goes on that one meanwhile. See docs/kwin-notes.md.
     function keepOnAssistDesktop(window) {
-        if (!assistDesktop || String(window.caption).indexOf(Logic.ASSIST_TITLE_PREFIX) !== 0) {
+        if (!assistDesktop || !isAssistWindow(window)) {
             return
         }
         var follow = function() {

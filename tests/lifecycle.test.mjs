@@ -1585,10 +1585,13 @@ test('the assist\'s own windows get no per-window hooks', () => {
     }
     assert.equal(ours.outputChanged.hs.length, 1, 'only keepOnAssistDesktop follows its output')
     const client = mkWindow(env.Workspace)
-    Object.assign(client, { pid: 4242, caption: 'kde-snap-overlay assist right' })
+    Object.assign(client, { pid: 4242, caption: 'kde-snap-overlay assist right', desktops: [D1, D2] })
     env.Workspace.windowAdded.emit(client)
     assert.equal(client.interactiveMoveResizeStarted.hs.length, 1, 'a client window gets its hooks')
     assert.equal(client.frameGeometryChanged.hs.length, 1)
+    // Not kept on the assist's desktop: a client's desktops are its own.
+    assert.deepEqual(client.desktops, [D1, D2], 'a client window\'s desktops left alone')
+    assert.equal(client.outputChanged.hs.length, 1, 'and no desktop follower on its output')
 })
 
 // An equal list assigned again still notifies (SnapAssist drops a card
