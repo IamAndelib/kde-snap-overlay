@@ -1606,6 +1606,42 @@ test('focus moving to a placed window does not end it', () => {
     assert.equal(assistEnds(env).length, 0)
 })
 
+// Per-output desktops: A shows D1, B shows D3. A window on B's desktop is
+// offered with scope 2 (each screen's current desktop); once B switches, it
+// is no longer on what B shows, so the cards follow. The assist's own
+// screen switching ends it (next test).
+function openWithWindowOnB(scope) {
+    const [A, B] = twoScreens()
+    const shown = { A: D1, B: D3 }
+    const env = assistSetup({ screens: [A, B], perOutputDesktops: shown, config: { snapAssistScope: scope } })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    const x = addWindow(env, { output: B, x: 2300, desktops: [D3] })
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup: the assist is open')
+    return { env, a, b, x, A, B, shown }
+}
+
+test('a desktop switch on another screen refreshes what the scope offers', () => {
+    const { env, b, x, B, shown } = openWithWindowOnB(2)
+    assert.deepEqual(st(env, 'assistWindows'), [b, x], 'setup: x on B\'s desktop is offered')
+    shown.B = D2
+    env.Workspace.currentDesktopChanged.emit(D3, D2, B)
+    assert.equal(st(env, 'assistActive'), true, 'the assist stays')
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'x is no longer on what B shows')
+    assert.equal(assistEnds(env).length, 0)
+})
+
+test('a desktop switch on another screen changes nothing with the default scope', () => {
+    const { env, b, B, shown } = openWithWindowOnB(0)
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+    env.rt.set('refreshAssist', () => assert.fail('no refresh for scope 0'))
+    shown.B = D2
+    env.Workspace.currentDesktopChanged.emit(D3, D2, B)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+})
+
 test('desktop switch, new drag and the snapped window leaving its tile end it', () => {
     // A desktop switch on the assist's monitor; one on another monitor does not.
     const [A, B] = twoScreens()
