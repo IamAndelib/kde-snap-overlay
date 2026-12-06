@@ -2971,6 +2971,68 @@ def s_assist_follows_split_resize(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+KEEP_B_MAXIMIZED = """[General]
+count=1
+rules=1
+
+[1]
+Description=keep B maximized
+title=B
+titlematch=1
+maximizehoriz=true
+maximizehorizrule=2
+maximizevert=true
+maximizevertrule=2
+"""
+
+
+def s_assist_rule_kept_maximized_refused(sb_factory):
+    """A window a rule keeps maximized is refused like any window KWin will
+    not tile: Tile::manage lists it and returns true, but Window::requestTile
+    keeps the rule's maximize mode and tiles nothing. The assist must not
+    report it placed: it drops the listing, takes the card away and stays
+    open for the rest; a later snap then finds the right half empty."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("C", 1100, 400, 600, 400)
+        sb.open_window("B", 1000, 300, 700, 450)
+        (sb.root / "config" / "kwinrulesrc").write_text(KEEP_B_MAXIMIZED)
+        sb.reconfigure()
+        check(wait_for(lambda: sb.window("B")["geo"]["w"] == g[2]), "setup: the rule did not maximize B (%s)"
+              % sb.window("B")["geo"])
+        sb.open_window("A", 200, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "setup: no assist on the right half: %s" % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", []), ("C", [])], "setup")
+        since = len(sb.log_text())
+        pick_offered(sb, aw["right"], "B")
+        time.sleep(0.5)
+        lines = assist_lines(sb, since)
+        b = sb.window("B")
+        listed = sb.probe("var ts = win('A').tile.parent.tiles; var r = []; for (var i = 0; i < ts.length; i++)"
+                          " r = r.concat(ts[i].windows.map(function (w) { return w.caption })); return r")["result"]
+        check(b["geo"]["w"] == g[2] and b["tile"] is None, "setup: B left its maximized state (%s, tile %s)"
+              % (b["geo"], b["tile"]))
+        check(lines == ["place right refused by KWin"], "B kept maximized was reported %s, expected refused" % lines)
+        check("B" not in listed, "the quick tiles still list B: %s" % listed)
+        offer_is(sb, [("C", [])], "after B was refused")
+        check(set(assist_windows(sb)) == {"right"}, "assist windows %s, expected the right half still lit"
+              % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        # A later snap: no stale listing of B occupies the right half.
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_left(sb)), "setup: a click on the empty zone did not end the assist")
+        sb.probe("workspace.activeWindow = win('A'); return 1")
+        since = len(sb.log_text())
+        sb.shortcut(KEY_LEFTMETA, KEY_UP)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "topLeft")), "setup: Meta+Up did not tile A top-left")
+        check(assist_on(sb, ["topRight", "bottomLeft", "bottomRight"]) is not None,
+              "after Meta+Up: assist windows %s (log %s), expected the three other quarters"
+              % (sorted(assist_windows(sb)), assist_lines(sb, since)))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3227,6 +3289,7 @@ SCENARIOS = [
     s_assist_offered_closes_during_arrival,
     s_assist_next_monitor_slow_client,
     s_assist_follows_split_resize,
+    s_assist_rule_kept_maximized_refused,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,
