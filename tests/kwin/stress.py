@@ -435,19 +435,20 @@ class Run:
             out.append("the assist is still open after %s switched from %s to %s"
                        % (a["screen"], a["desktop"], screens[a["screen"]]["desktop"]))
         # Nothing activated before completion: the focus stays where it was
-        # when the assist opened, or moves to a window it placed: one placed
-        # under the pointer with focus follows mouse, one clicked (a["may"]),
-        # or, in the step that minimizes or closes the focused window, the
-        # one KWin's focus chain picks; after a close it may also hand it
-        # back to the snapped window (a placed window closing with the focus
-        # leaves the assist open; minimized, it ends the assist).
+        # when the assist opened, or moves to a window it placed: one clicked
+        # (a["may"]), or, in the step that minimizes or closes the focused
+        # window, the one KWin's focus chain picks; after a close it may also
+        # hand it back to the snapped window (a placed window closing with
+        # the focus leaves the assist open; minimized, it ends the assist).
+        # With focus follows mouse the pointer gives any window the focus
+        # without ending the assist: only a raise ends it (a_click_window).
         active = world["active"]
         if active != a["holder"]:
             handoff = self.handoff[1] if self.handoff and self.handoff[0] is a else None
-            may = a["placed"] if self.ffm or handoff else [c for c in a["placed"] if c in a["may"]]
+            may = a["placed"] if handoff else [c for c in a["placed"] if c in a["may"]]
             if handoff == "close":
                 may = may + [a["snapped"]]
-            if active in may:
+            if self.ffm or active in may:
                 a["holder"] = active
             else:
                 out.append("%s is active while the assist is open (it opened with %s active; placed %s)"
@@ -902,10 +903,11 @@ class Run:
                 return None
             target, where = pick(spots, u[4]), "nowhere"
             self.expect_no_place()
-            if not self.ffm:
-                a = self.assist
-                self.expect.append(lambda w: "the assist ended after a card dropped outside the lit zones: %s"
-                                   % self.ended if any(e[0] is a for e in self.ended) else None)
+            # Focus follows mouse included: the window under the drop gets
+            # the focus, but nothing raises it.
+            a = self.assist
+            self.expect.append(lambda w: "the assist ended after a card dropped outside the lit zones: %s"
+                               % self.ended if any(e[0] is a for e in self.ended) else None)
         self.target = cards[i]
         self.sb.drag([start, (start[0], start[1] + 40), target], release=False, hold_ms=int(150 + 250 * u[6]))
         self.sb.release()
@@ -934,6 +936,14 @@ class Run:
         a = self.assist
         if a is not None and cap in a["placed"]:
             a["may"].add(cap)
+        # Focus follows mouse: the click raises a window not on top of the
+        # stack, which ends the assist (KWin raises it on the release, or on
+        # the press if it has the focus already). On top already, it is
+        # raised by nothing, and KWin tells the script nothing.
+        top = [w["caption"] for w in world["windows"] if w["caption"] in self.windows]
+        if self.ffm and a is not None and cap not in a["placed"] and top and top[-1] != cap:
+            self.expect.append(lambda w: None if any(e[0] is a for e in self.ended)
+                               else "the click on %s (under %s) did not end the assist" % (cap, top[-1]))
         self.tap(*p, after=0.05 + u[1] * 0.4)
         self.expect.append(lambda w: None if w["active"] == cap else "the click on %s did not activate it (%s is)"
                            % (cap, w["active"]))
