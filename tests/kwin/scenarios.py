@@ -2917,6 +2917,60 @@ def s_assist_next_monitor_slow_client(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+BTN_RIGHT = 0x111
+
+
+def s_assist_follows_split_resize(sb_factory):
+    """The lit zone follows a split moved while the assist is open. With A
+    on the left half and the right half lit, A is resized wider with
+    Meta+right-drag (KWin moves the shared split, Tile::resizeFromGravity):
+    the lit zone must cover the new right tile, inset as always, and not
+    the 136 px of A it covered before; a card placed then fills that tile."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1000, 300, 700, 450)
+        sb.open_window("C", 1100, 400, 700, 450)
+        sb.open_window("A", 200, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "setup: no assist on the right half: %s" % sorted(assist_windows(sb)))
+        since = len(sb.log_text())
+        p = sb.pointer
+        p.move(850, 540)
+        time.sleep(0.1)
+        p.key(True, KEY_LEFTMETA)
+        time.sleep(0.05)
+        p.button(True, BTN_RIGHT)
+        time.sleep(0.1)
+        for i in range(1, 13):
+            p.move(850 + 250 * i / 12, 540)
+            time.sleep(0.02)
+        time.sleep(0.2)
+        p.button(False, BTN_RIGHT)
+        time.sleep(0.05)
+        p.key(False, KEY_LEFTMETA)
+        time.sleep(0.5)
+        a = sb.window("A")
+        check(a["tile"] is not None and a["tile"]["w"] > 1050,
+              "setup: the resize did not move the split (A's tile %s)" % (a["tile"],))
+        check(not [line for line in assist_lines(sb, since) if line.startswith("end ")],
+              "setup: the resize ended the assist: %s" % assist_lines(sb, since))
+        split = a["tile"]["x"] + a["tile"]["w"]
+        gap, half = ASSIST_ZONE_GAP, ASSIST_ZONE_GAP // 2
+        want = (split + half, g[1] + gap, g[0] + g[2] - gap - (split + half), g[3] - 2 * gap)
+        aw = wait_for(lambda: (lambda w: w if "right" in w and near(rect(w["right"]["geo"]), want) else None)(
+            assist_windows(sb)))
+        check(aw is not None, "after the split moved to x=%d: the lit zone at %s, expected %s"
+              % (split, (assist_windows(sb).get("right") or {}).get("geo"), want))
+        cards = [c for c, _ in assist_offers(sb)[-1]]
+        click(sb, *assist_card_centre(aw["right"], len(cards), 0))
+        placed = sb.window(cards[0])
+        check(placed["tile"] is not None and near(rect(placed["tile"]), (split, g[1], g[0] + g[2] - split, g[3])),
+              "%s placed in %s, expected the right tile from x=%d" % (cards[0], placed["tile"], split))
+        check(active_caption(sb) in ("A", cards[0]), "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3172,6 +3226,7 @@ SCENARIOS = [
     s_assist_click_on_rebuilt_cards,
     s_assist_offered_closes_during_arrival,
     s_assist_next_monitor_slow_client,
+    s_assist_follows_split_resize,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,
