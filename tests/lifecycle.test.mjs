@@ -80,7 +80,7 @@ for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'ref
     'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearSelection', 'clearZoneState', 'onTick', 'resetDrag',
     'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'zoneRect', 'tileEdge', 'desktopFor',
     'moveToScreen', 'onSnap', 'openAssist', 'refreshAssist', 'placeInZone', 'endAssist', 'onTileRequested',
-    'fillsTile', 'onAssistArrival', 'bringHere', 'sendBack']) {
+    'fillsTile', 'onAssistArrival', 'bringHere', 'sendBack', 'logOffer']) {
     assert.ok(fns[n], 'harness drift: main.qml no longer defines ' + n)
 }
 
@@ -93,7 +93,7 @@ const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, heig
 // Snap Assist state the harness declares in the functions' scope: main.qml
 // must still declare each of them.
 const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'assistActive', 'assistScreen',
-    'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistPlaced',
+    'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistBadges', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone']
 for (const n of ASSIST_STATE) {
@@ -261,7 +261,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var highlightedZone = "", highlightedLayout = -1, overlayZone = "", dwellCandidate = "", pendingZone = "", pendingWindow = null;
         var pendingScreen = null, pendingCardZones = [], kwinSnapWindow = null, lastQuickZones = {};
         var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
-        var assistEmpty = [], assistWindows = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
+        var assistEmpty = [], assistWindows = [], assistBadges = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
         var assistArriving = null, assistArrivingZone = "";
         var snapWindow = null, snapSource = "", snapCardZones = [], dragStartTile = null;
@@ -1412,6 +1412,26 @@ test('the scope and minimized settings widen what is offered, here-windows first
     keySnap(env, a, 'left')
     settle(env)
     assert.deepEqual(st(env, 'assistWindows'), [d])
+})
+
+test('each offered window carries its badges, in card order, logged on every refresh', () => {
+    const env = assistSetup({ config: { snapAssistScope: 1, snapAssistMinimized: true } })
+    const two = { id: 'd2', name: 'Desktop 2' }
+    const [a, b, c, d] = [addWindow(env), addWindow(env, { desktops: [two] }), addWindow(env), addWindow(env)]
+    ;[a, b, c, d].forEach((w, i) => { w.caption = 'ABCD'[i] })
+    c.minimized = true
+    const offers = () => env.logs.filter((l) => l.includes('assist offer'))
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b])
+    assert.deepEqual(st(env, 'assistBadges'), [[], ['Minimized'], ['Desktop 2']], 'one list per card, same order')
+    assert.equal(offers().at(-1), '[kde-snap-overlay] assist offer [["D",[]],["C",["Minimized"]],["B",["Desktop 2"]]]')
+    c.minimized = false
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b])
+    assert.deepEqual(st(env, 'assistBadges'), [[], [], ['Desktop 2']], 'the badges follow a refresh')
+    assert.equal(offers().at(-1), '[kde-snap-overlay] assist offer [["D",[]],["C",[]],["B",["Desktop 2"]]]')
+    call(env, 'endAssist', 'test')
+    assert.deepEqual(st(env, 'assistBadges'), [])
 })
 
 // Layered tiling: A left and C right, then D snapped to the top-left quarter

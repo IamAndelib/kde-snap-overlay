@@ -2102,6 +2102,154 @@ def s_assist_layered_three_layers(sb_factory):
         _layered_pick(sb, g, "bottomLeft", "A")
 
 
+def assist_offers(sb):
+    """The script's "assist offer" debugLog lines so far (one each time the
+    assist opens or is worked out again), each the cards in order as
+    [(caption, [badges])]."""
+    marker = "[kde-snap-overlay] assist offer "
+    out = []
+    for line in sb.log_text().splitlines():
+        i = line.find(marker)
+        if i >= 0:
+            out.append([(c, b) for c, b in json.loads(line[i + len(marker):])])
+    return out
+
+
+def offer_is(sb, want, what):
+    """Wait until the latest offer is exactly `want` ([(caption, [badges])],
+    in card order)."""
+    got = wait_for(lambda: (lambda o: o if o and o[-1] == want else None)(assist_offers(sb)))
+    check(got is not None, "%s: cards %s, expected %s" % (what, (assist_offers(sb) or [None])[-1], want))
+
+
+def pick_offered(sb, host, caption):
+    """Click the card offering `caption` in the assist window `host`, by the
+    latest logged card order."""
+    cards = [c for c, _ in assist_offers(sb)[-1]]
+    shot(sb, "assist-pick-%s" % caption)
+    click(sb, *assist_card_centre(host, len(cards), cards.index(caption)))
+
+
+QUARTERS_LEFT = ["topRight", "bottomLeft", "bottomRight"]
+
+
+def _from_elsewhere(sb, g, caption, zone, check_here):
+    """The assist open on QUARTERS_LEFT, its cards C (here) then `caption`
+    (from elsewhere): clicking `caption`'s card tiles it into `zone` here,
+    `check_here(window)` holds, nothing is activated and the cards move on to
+    C alone; clicking C ends the assist and activates C."""
+    aw = assist_on(sb, QUARTERS_LEFT)
+    pick_offered(sb, aw["topRight"], caption)
+    w = wait_for(lambda: (lambda x: x if x["tile"] is not None and near(rect(x["geo"]), zone_rect(g, zone))
+                          else None)(sb.window(caption)))
+    check(w is not None and near(rect(w["tile"]), zone_rect(g, zone)),
+          "%s at %s (tile %s), expected KWin's %s tile %s here" % (caption, sb.window(caption)["geo"],
+                                                                   sb.window(caption)["tile"], zone, zone_rect(g, zone)))
+    check_here(w)
+    rest = [z for z in QUARTERS_LEFT if z != zone]
+    aw = assist_on(sb, rest)
+    check(aw is not None, "after the pick: assist windows %s, expected %s" % (sorted(assist_windows(sb)), rest))
+    check(active_caption(sb) == "A", "%s became active before the assist ended" % active_caption(sb))
+    offer_is(sb, [("C", [])], "after the pick")
+    click(sb, *assist_card_centre(aw[rest[0]], 1, 0))
+    check(near(rect(sb.window("C")["geo"]), zone_rect(g, rest[0])), "C at %s, expected %s"
+          % (sb.window("C")["geo"], rest[0]))
+    check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open with no window left to offer")
+    check(active_caption(sb) == "C", "active %s, expected the last placed C" % active_caption(sb))
+    warnings = script_warnings(sb)
+    check(not warnings, "Qt warnings from the script: %s" % warnings)
+
+
+def s_assist_scope_all_desktops(sb_factory):
+    """"All desktops on this screen": B, on desktop 2, is offered after C
+    (here) with a badge naming its desktop. Its card brings it to desktop 1
+    and tiles it there, activating nothing until the assist ends."""
+    with sb_factory(outputs=1, desktops=2, script_config={**ASSIST_ON, "snapAssistScope": "1"}) as sb:
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.probe("win('B').desktops = [workspace.desktops[1]]; return 1")
+        g, _ = open_assist(sb, ["C"], "A", "topLeft", QUARTERS_LEFT)
+        check(sb.window("B")["desktops"] == ["Desktop 2"], "setup: B on %s" % sb.window("B")["desktops"])
+        offer_is(sb, [("C", []), ("B", ["Desktop 2"])], "on open")
+
+        def here(b):
+            check(b["desktops"] == ["Desktop 1"] and b["visible"], "B on %s, visible %s; expected on Desktop 1, shown"
+                  % (b["desktops"], b["visible"]))
+        _from_elsewhere(sb, g, "B", "topRight", here)
+
+
+def s_assist_scope_every_screen(sb_factory):
+    """"This desktop on every screen", two monitors with per-output
+    desktops (Virtual-0 shows desktop 1, Virtual-1 desktop 2): D, on
+    Virtual-1's desktop 2, is offered after C with "Other screen" alone (it
+    is on the desktop its monitor shows). Its card moves it to desktop 1 and
+    this monitor and tiles it there, activating nothing until the end. (On
+    one shared desktop Tile.manage alone would move it across monitors;
+    another desktop needs the move first.)"""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config={**ASSIST_ON, "snapAssistScope": "2"}) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        check([s["desktop"] for s in sb.screens()] == ["Desktop 1", "Desktop 2"],
+              "setup: desktops per screen %s" % [s["desktop"] for s in sb.screens()])
+        sb.open_window("D", g1[0] + 200, 150, 700, 450)
+        g, _ = open_assist(sb, ["C"], "A", "topLeft", QUARTERS_LEFT)
+        d = sb.window("D")
+        check((d["output"], d["desktops"]) == ("Virtual-1", ["Desktop 2"]), "setup: D on %s, %s"
+              % (d["output"], d["desktops"]))
+        offer_is(sb, [("C", []), ("D", ["Other screen"])], "on open")
+
+        def here(d):
+            check((d["output"], d["desktops"]) == ("Virtual-0", ["Desktop 1"]),
+                  "D on %s, %s; expected Virtual-0, Desktop 1" % (d["output"], d["desktops"]))
+        _from_elsewhere(sb, g, "D", "topRight", here)
+
+
+def s_assist_include_minimized(sb_factory):
+    """"Include minimized windows": the minimized B is offered after C with
+    "Minimized". Its card un-minimizes and tiles it, activating nothing
+    until the end."""
+    with sb_factory(outputs=1, script_config={**ASSIST_ON, "snapAssistMinimized": "true"}) as sb:
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.probe("win('B').minimized = true; return 1")
+        g, _ = open_assist(sb, ["C"], "A", "topLeft", QUARTERS_LEFT)
+        check(not sb.window("B")["visible"], "setup: B is not minimized")
+        offer_is(sb, [("C", []), ("B", ["Minimized"])], "on open")
+
+        def here(b):
+            check(b["visible"], "B is still minimized")
+        _from_elsewhere(sb, g, "B", "topRight", here)
+
+
+def s_assist_defaults_unchanged(sb_factory):
+    """With the defaults the assist offers exactly what 3a offered: this
+    monitor's windows on its current desktop, most recent first, without
+    badges; not B (desktop 2), M (minimized) or D (other monitor), which
+    stay as they were."""
+    with sb_factory(outputs=2, desktops=2, script_config=ASSIST_ON) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.probe("win('B').desktops = [workspace.desktops[1]]; return 1")
+        sb.open_window("M", 260, 200, 700, 450)
+        sb.probe("win('M').minimized = true; return 1")
+        sb.open_window("D", g1[0] + 200, 150, 700, 450)
+        before = {c: sb.window(c) for c in "BMD"}
+        g, aw = open_assist(sb, ["C", "E"], "A", "left", ["right"])
+        offer_is(sb, [("E", []), ("C", [])], "on open")
+        check(any("windows=2 screen=Virtual-0" in line for line in assist_opens(sb)),
+              "expected 2 windows offered on Virtual-0: %s" % assist_opens(sb))
+        pick_offered(sb, aw["right"], "E")
+        check(near(rect(sb.window("E")["geo"]), zone_rect(g, "right")), "E at %s, expected the right half"
+              % sb.window("E")["geo"])
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        check(active_caption(sb) == "E", "active %s, expected the placed E" % active_caption(sb))
+        for c in "BMD":
+            w = sb.window(c)
+            check((w["output"], w["desktops"], w["visible"], w["geo"], w["tile"]) ==
+                  (before[c]["output"], before[c]["desktops"], before[c]["visible"], before[c]["geo"], None),
+                  "%s changed: %s, was %s" % (c, w, before[c]))
+
+
 def s_assist_placed_window_closes(sb_factory):
     """A window the assist placed closing while it is still open lights its
     zone again at once: KWin's tiles drop a closing window (Tile::unmanage)
@@ -2218,6 +2366,10 @@ SCENARIOS = [
     s_assist_minimized_offered_window,
     s_assist_layered_quarter_over_half,
     s_assist_layered_three_layers,
+    s_assist_scope_all_desktops,
+    s_assist_scope_every_screen,
+    s_assist_include_minimized,
+    s_assist_defaults_unchanged,
     s_assist_placed_window_closes,
     s_assist_thumbnails_freed,
 ]
