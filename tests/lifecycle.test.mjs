@@ -105,7 +105,7 @@ const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'a
     'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistBadges', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
-    'assistArriveStart']
+    'assistArriveStart', 'assistFocusTop']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
@@ -118,7 +118,10 @@ const D2 = { id: 'd2' }
 // perOutputDesktops: { screenName: desktop } enables KWin 6.7's
 // currentDesktopForScreen (absent before 6.7); Workspace.currentDesktop
 // stays the active output's (D1).
-function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, perOutputDesktops = null } = {}) {
+// focusPolicy: KWin's Options.focusPolicy (0 click to focus, the default;
+// 1 focus follows mouse, 2 focus under mouse, 3 focus strictly under mouse).
+function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, perOutputDesktops = null,
+    focusPolicy = 0 } = {}) {
     const calls = []
     const logs = []
     // Tile.manage calls and Workspace.raiseWindow calls, in order.
@@ -271,7 +274,11 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
             if (w && !w.unmanageable) placeInTile(w, tilesFor(w.output, desktopOf(w.output))[z[0].toLowerCase() + z.slice(1)])
         }
     }
-    const env = new Function('Workspace', 'KWin', 'Qt', 'console', 'timers', `
+    // KWin's Options (a QML singleton, options.h): the focus policy and its
+    // enum values.
+    const Options = { focusPolicy, ClickToFocus: 0, FocusFollowsMouse: 1, FocusUnderMouse: 2,
+        FocusStrictlyUnderMouse: 3 }
+    const env = new Function('Workspace', 'KWin', 'Qt', 'console', 'timers', 'Options', `
         ${logicSrc}
         var Logic = { ${logicNames.map((n) => `${n}: ${n}`).join(', ')} };
         var compensateLeft = 0, compensateTop = 0, cardInsetTop = 0, frameWidth = 0;  // no dialog frame here
@@ -298,7 +305,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistBadges = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
-        var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0;
+        var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null;
         var snapWindow = null, snapSource = "", snapCardZones = [], dragStartTile = null;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
@@ -331,8 +338,8 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     const readConfig = (k, d) => (k in config ? config[k] : d)
     const rt = env.call({}, Workspace, { MaximizeArea: 2, readConfig },
         { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
-        { info: (...a) => logs.push(a.join(' ')) }, timers)
-    return { rt, Workspace, calls, logs, timers, config, manages, raises, order, placeInTile, applyTile,
+        { info: (...a) => logs.push(a.join(' ')) }, timers, Options)
+    return { rt, Workspace, Options, calls, logs, timers, config, manages, raises, order, placeInTile, applyTile,
         tilesOf: (output, desktop) => tilesFor(output, desktop || desktopOf(output)) }
 }
 
@@ -350,7 +357,7 @@ function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desk
     const log = (entry) => { if (W.order) W.order.push(entry) }
     const w = { id: ++windowIds, internalId: '{uuid-' + windowIds + '}', normalWindow: true, resizeable: true,
         fullScreen: false, skipTaskbar: false, skipSwitcher: false, move: false, x, y, width, height,
-        tile: null, onAllDesktops: !desktops,
+        tile: null, onAllDesktops: !desktops, layer: 2, transientFor: null,
         get minimized() { return minimized },
         set minimized(v) {
             const next = this.keepMinimized ? true : !!v
@@ -378,7 +385,7 @@ function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desk
         get frameGeometry() { return { x: this.x, y: this.y, width: this.width, height: this.height } },
         interactiveMoveResizeStarted: signal(), interactiveMoveResizeFinished: signal(),
         requestedTileChanged: signal(), maximizedAboutToChange: signal(), frameGeometryChanged: signal(),
-        minimizedChanged: signal(), desktopsChanged: signal(), outputChanged: signal() }
+        minimizedChanged: signal(), desktopsChanged: signal(), outputChanged: signal(), stackingOrderChanged: signal() }
     W.stackingOrder.push(w)
     return w
 }
@@ -1873,6 +1880,155 @@ test('the focus handed back to the snapped window by a placed one closing ends n
     u.env.Workspace.activeWindow = u.a
     assert.equal(st(u.env, 'assistActive'), false)
     assert.ok(assistEnds(u.env).at(-1).includes('focus'))
+})
+
+// Under a hover focus policy (anything but click to focus) KWin activates
+// the window under the pointer without raising it (Window::pointerEnterEvent
+// → Workspace::requestDelayFocus → requestFocus), and a click raises it: a
+// window without the focus is focused on the press and raised on the
+// release by default (MouseActivateRaiseOnReleaseAndPassClick), or raised
+// then focused on the press (MouseActivateRaiseAndPassClick); the active one
+// is raised on the press by clickRaise; autoraise raises too. Only a raise
+// ends the assist there.
+// Raise `w` as Workspace::raiseWindow does: on top of the stacking order,
+// every window whose place changed told so (Window::stackingOrderChanged).
+function raise(env, w) {
+    const before = env.Workspace.stackingOrder.slice()
+    env.Workspace.stackingOrder = before.filter((x) => x !== w).concat([w])
+    env.Workspace.stackingOrder.forEach((x, i) => { if (before[i] !== x) x.stackingOrderChanged.emit() })
+}
+// The active window's place in the stacking order changed: main.qml's
+// Connections on Workspace.activeWindow, connected only while an assist
+// is open under a hover focus policy.
+const restacked = (env) => call(env, 'onActiveRestacked')
+// Focus follows mouse; the snapped `a` on top (its drag raised it) and
+// dropped top-left, b, c and d offered.
+function openHover(focusPolicy = 1) {
+    const env = assistSetup({ focusPolicy })
+    const [b, c, d, a] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+    dropOnCard(env, a, 2, 'topLeft')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup: the assist is open')
+    assert.equal(env.Workspace.stackingOrder.at(-1), a, 'setup: a on top')
+    assert.equal(env.Workspace.activeWindow, a, 'setup: a has the focus')
+    return { env, a, b, c, d }
+}
+
+test('focus follows mouse: hovering other windows does not end it, the snapped one again included', () => {
+    for (const policy of [1, 2, 3]) {
+        const { env, a, b, c } = openHover(policy)
+        env.Workspace.activeWindow = c
+        assert.equal(st(env, 'assistActive'), true, 'hovering c (not raised) ends nothing, policy ' + policy)
+        env.Workspace.activeWindow = b
+        env.Workspace.activeWindow = null // focus strictly under mouse: over the desktop or our zones
+        assert.equal(st(env, 'assistActive'), true, 'nor hovering b or nothing')
+        // Back over the snapped window: on top all along, so not raised now.
+        env.Workspace.activeWindow = a
+        restacked(env)
+        assert.equal(st(env, 'assistActive'), true, 'hovering the snapped window, on top already, ends nothing')
+        assert.equal(assistEnds(env).length, 0)
+        assert.equal(call(env, 'placeInZone', b, 'topRight'), true, 'the assist still places')
+    }
+})
+
+test('focus follows mouse: a click raising another window ends it', () => {
+    // A click on a window without the focus, raised on the press
+    // (Activate, raise and pass click): raised, then activated.
+    const { env, c } = openHover()
+    raise(env, c)
+    restacked(env) // the snapped a, still active, moved down: not on top
+    assert.equal(st(env, 'assistActive'), true, 'setup: a raise alone ends nothing')
+    env.Workspace.activeWindow = c
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('focus'))
+    assert.equal(env.Workspace.activeWindow, c, 'nothing else activated')
+    // A click on a window without the focus by default (activated on the
+    // press, raised on the release), on the window that took the focus
+    // under the pointer (clickRaise), or autoraise: raised while it has
+    // the focus.
+    const h = openHover()
+    h.env.Workspace.activeWindow = h.c
+    assert.equal(st(h.env, 'assistActive'), true, 'setup: hovering c ends nothing')
+    raise(h.env, h.c)
+    restacked(h.env)
+    assert.equal(st(h.env, 'assistActive'), false)
+    assert.ok(assistEnds(h.env).at(-1).includes('focus'))
+    // The snapped window, still focused, clicked once a placement raised
+    // another over it (clickRaise).
+    const k = openHover()
+    call(k.env, 'placeInZone', k.b, 'topRight')
+    raise(k.env, k.b)
+    restacked(k.env)
+    assert.equal(st(k.env, 'assistActive'), true, 'setup: covered by the placed b')
+    raise(k.env, k.a)
+    restacked(k.env)
+    assert.equal(st(k.env, 'assistActive'), false, 'a click raising the focused snapped window ends it')
+    // The snapped window clicked once a placement raised another over it.
+    const s = openHover()
+    call(s.env, 'placeInZone', s.b, 'topRight')
+    raise(s.env, s.b) // Workspace.raiseWindow(b): the fake only records it
+    restacked(s.env)
+    s.env.Workspace.activeWindow = s.c
+    s.env.Workspace.activeWindow = s.a
+    assert.equal(st(s.env, 'assistActive'), true, 'setup: hovering a, under b, ends nothing')
+    raise(s.env, s.a)
+    restacked(s.env)
+    assert.equal(st(s.env, 'assistActive'), false, 'a click into the snapped window ends it')
+})
+
+test('focus follows mouse: a window on top of its layer counts its own transients, not other layers', () => {
+    const { env, c, d } = openHover()
+    // A keep-above window (its own layer) and c's dialog stay above c.
+    d.layer = 3
+    raise(env, d)
+    const dialog = addWindow(env)
+    dialog.transientFor = c
+    raise(env, c)
+    raise(env, dialog)
+    restacked(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup')
+    env.Workspace.activeWindow = c
+    assert.equal(st(env, 'assistActive'), false, 'c raised to the top of its layer ends it')
+})
+
+test('focus follows mouse: placed windows and the hand-off to the snapped window still end nothing', () => {
+    const { env, a, b } = openHover()
+    call(env, 'placeInZone', b, 'topRight')
+    raise(env, b)
+    env.Workspace.activeWindow = b // under the pointer
+    restacked(env)
+    assert.equal(st(env, 'assistActive'), true, 'a placed window raised and focused ends nothing')
+    b.deleted = true
+    env.Workspace.activeWindow = a // KWin hands the focus on: no raise
+    assert.equal(st(env, 'assistActive'), true, 'closing: still open')
+})
+
+test('click to focus: a focus change ends it, raised or not, and no restack is watched', () => {
+    const { env, a, c } = openHover(0)
+    env.Workspace.activeWindow = c
+    assert.equal(st(env, 'assistActive'), false, 'any activation ends it, as always')
+    const n = openHover(0)
+    n.env.Workspace.activeWindow = null
+    assert.equal(st(n.env, 'assistActive'), false, 'even of nothing')
+    assert.ok(a)
+})
+
+// The restack watch is connected only while an assist is open under a
+// hover focus policy, to the active window.
+test('main.qml watches the active window\'s restacks only during an assist, under a hover policy', () => {
+    const blocks = connectionsBlocks(qml)
+    const watch = blocks.find((b) => /onStackingOrderChanged[\s\S]*onActiveRestacked\(\)/.test(b))
+    assert.ok(watch, 'no Connections calling onActiveRestacked() on stackingOrderChanged')
+    const target = /target:\s*([^\n]+)/.exec(watch)[1]
+    assert.match(target, /assistActive/)
+    assert.match(target, /hoverFocus\(\)/)
+    assert.match(target, /\? Workspace\.activeWindow : null$/)
+    const { env } = openHover(0)
+    assert.equal(call(env, 'hoverFocus'), false)
+    for (const p of [1, 2, 3]) {
+        env.Options.focusPolicy = p
+        assert.equal(call(env, 'hoverFocus'), true, 'policy ' + p)
+    }
 })
 
 function openWithWindowOnB(scope) {

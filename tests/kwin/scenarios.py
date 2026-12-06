@@ -2003,28 +2003,165 @@ def s_assist_ffm_cross_to_cards(sb_factory):
         check(active_caption(sb) == second, "active %s, expected the last placed %s" % (active_caption(sb), second))
 
 
-def s_assist_ffm_other_window_ends(sb_factory):
-    """Focus follows mouse: the assist opening under a resting pointer
-    activates nothing; moving onto another window outside the empty zones
-    (P, tiled top-right) gives it the focus and ends the assist, with
-    nothing placed."""
+def _ffm_beside_p(sb):
+    """Focus follows mouse, _tiled_top_right: the pointer rests over B (under
+    the bottom-right quarter), A gets the focus and Meta+Left snaps it left;
+    the assist opening under the resting pointer activates nothing."""
+    point = (1440, 810)
+    check(contains(rect(sb.window("B")["geo"]), *point), "setup: B is not under the resting point")
+    sb.hover(*point, ms=600)
+    sb.probe("workspace.activeWindow = win('A'); return 1")
+    sb.settle(0.2)
+    _snap_left_beside_p(sb)
+    time.sleep(0.8)
+    check(set(assist_windows(sb)) == {"bottomRight"} and active_caption(sb) == "A",
+          "the assist mapping under the pointer: assist windows %s, active %s"
+          % (sorted(assist_windows(sb)), active_caption(sb)))
+
+
+def s_assist_ffm_hover_other_windows(sb_factory):
+    """Focus follows mouse: the pointer resting on other windows on its way
+    to the cards gives them the focus and keeps the assist open (KWin
+    focuses the window under the pointer without raising it): P (tiled
+    top-right), then the snapped A, which was on top all along; a card
+    picked then fills the last zone, and the assist completes."""
     with sb_factory(outputs=1, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
         _tiled_top_right(sb)
-        point = (1440, 810)
-        check(contains(rect(sb.window("B")["geo"]), *point), "setup: B is not under the resting point")
-        sb.hover(*point, ms=600)
-        sb.probe("workspace.activeWindow = win('A'); return 1")
-        sb.settle(0.2)
-        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
-        _snap_left_beside_p(sb)
-        time.sleep(0.8)
-        check(set(assist_windows(sb)) == {"bottomRight"} and active_caption(sb) == "A",
-              "the assist mapping under the pointer: assist windows %s, active %s"
-              % (sorted(assist_windows(sb)), active_caption(sb)))
+        g = screen_of(sb, "Virtual-0")
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
         sb.hover(1440, 270, ms=800, steps=12)
         check(active_caption(sb) == "P", "setup: focus follows mouse did not activate P (active %s)"
               % active_caption(sb))
-        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after P took the focus")
+        check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on P ended the assist: %s"
+              % assist_lines(sb, since))
+        sb.hover(480, 540, ms=800, steps=12)
+        check(active_caption(sb) == "A", "setup: focus follows mouse did not activate A again (active %s)"
+              % active_caption(sb))
+        check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on the snapped A ended the assist: %s"
+              % assist_lines(sb, since))
+        first = offered(sb, ["B", "C"], [])[0]
+        card = assist_card_centre(assist_windows(sb)["bottomRight"], 2, 0)
+        sb.hover(*card, ms=300, steps=12)
+        click(sb, *card)
+        check(near(rect(sb.window(first)["geo"]), zone_rect(g, "bottomRight")),
+              "%s at %s, expected bottomRight" % (first, sb.window(first)["geo"]))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open with every zone filled")
+        check([line for line in assist_lines(sb, since) if line.startswith("end")] == ["end done"],
+              "the assist ended %s, expected once, done" % assist_lines(sb, since))
+
+
+def s_assist_ffm_click_other_window_ends(sb_factory):
+    """Focus follows mouse: the pointer resting on another window outside
+    the empty zones (P, tiled top-right) gives it the focus and keeps the
+    assist open; a click on P then raises it (KWin's clickRaise) and ends
+    the assist, with nothing placed."""
+    with sb_factory(outputs=1, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        _tiled_top_right(sb)
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
+        sb.hover(1440, 270, ms=800, steps=12)
+        check(active_caption(sb) == "P", "setup: focus follows mouse did not activate P (active %s)"
+              % active_caption(sb))
+        check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on P ended the assist: %s"
+              % assist_lines(sb, since))
+        check(stacking(sb, ["A", "P"])[-1] == "A", "setup: P was raised by the focus alone")
+        click(sb, 1440, 270)
+        check(stacking(sb, ["A", "P"])[-1] == "P", "setup: the click on P did not raise it")
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click on P")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
+        check(active_caption(sb) == "P", "P lost the focus (active %s)" % active_caption(sb))
+        check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
+
+
+def s_assist_ffm_click_snapped_after_pick(sb_factory):
+    """Focus follows mouse with a long focus delay, quadrants: a card picked
+    raises its window over the snapped A, which keeps the focus (the pointer
+    leaves the placed window before the delay runs out); a click on A then
+    raises A again (KWin's clickRaise) and ends the assist, though A was on
+    top, with the focus, when the assist opened."""
+    caps = ["B", "C", "A"]
+    windows = {"FocusPolicy": "FocusFollowsMouse", "DelayFocusInterval": "3000"}
+    with sb_factory(outputs=1, script_config=ASSIST_ON, windows_config=windows) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1000, 60, 860, 420)
+        sb.open_window("C", 1000, 600, 800, 400)
+        sb.open_window("A", 300, 100, 500, 350)
+        sb.hover(550, 300, ms=300)
+        check(active_caption(sb) == "A", "setup: A, opened last, does not have the focus")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        sb.shortcut(KEY_LEFTMETA, KEY_UP)
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        aw = assist_on(sb, zones)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "topLeft")), "setup: A not tiled top-left")
+        check(aw is not None, "assist windows %s, expected %s" % (sorted(assist_windows(sb)), zones))
+        first = offered(sb, caps, ["A"])[0]
+        card = assist_card_centre(aw["topRight"], 2, 0)
+        sb.hover(*card, ms=100, steps=3)
+        click(sb, *card)
+        check(near(rect(sb.window(first)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s at %s, expected topRight" % (first, sb.window(first)["geo"]))
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: assist windows %s after the pick" % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A" and stacking(sb, caps)[-1] == first,
+              "setup: expected A focused under the placed %s (active %s, stacking %s)"
+              % (first, active_caption(sb), stacking(sb, caps)))
+        since = len(sb.log_text())
+        sb.hover(480, 270, ms=50, steps=3)
+        click(sb, 480, 270)
+        check(stacking(sb, caps)[-1] == "A", "setup: the click on A did not raise it (stacking %s)"
+              % stacking(sb, caps))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click raised A")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
+        check(active_caption(sb) == "A", "A lost the focus (active %s)" % active_caption(sb))
+
+
+def s_assist_ffm_quick_click_ends(sb_factory):
+    """Focus follows mouse with a long focus delay: a click on another
+    window (P) before the pointer resting there gives it the focus ends the
+    assist (KWin focuses it on the press and raises it on the release, by
+    default), with nothing placed."""
+    windows = {"FocusPolicy": "FocusFollowsMouse", "DelayFocusInterval": "3000"}
+    with sb_factory(outputs=1, windows_config=windows) as sb:
+        _tiled_top_right(sb)
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
+        sb.hover(1440, 270, ms=100, steps=6)
+        check(active_caption(sb) == "A" and set(assist_windows(sb)) == {"bottomRight"},
+              "setup: before the click, active %s, assist windows %s (expected A, the assist open)"
+              % (active_caption(sb), sorted(assist_windows(sb))))
+        click(sb, 1440, 270)
+        check(active_caption(sb) == "P", "the click on P did not activate it (active %s)" % active_caption(sb))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click on P")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
+        check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
+
+
+def s_assist_ffm_autoraise_ends(sb_factory):
+    """Focus follows mouse with KWin's autoraise: the pointer resting on
+    another window (P) raises it (after 150 ms) and then gives it the focus
+    (after 600 ms), which ends the assist as a click would, with nothing
+    placed: a window on top of its layer as it gets the focus, not on top
+    when the focus last moved."""
+    windows = {"FocusPolicy": "FocusFollowsMouse", "AutoRaise": "true", "AutoRaiseInterval": "150",
+               "DelayFocusInterval": "600"}
+    with sb_factory(outputs=1, windows_config=windows) as sb:
+        _tiled_top_right(sb)
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
+        sb.hover(1440, 270, ms=1200, steps=12)
+        check(active_caption(sb) == "P" and stacking(sb, ["A", "P"])[-1] == "P",
+              "setup: autoraise did not activate and raise P (active %s, stacking %s)"
+              % (active_caption(sb), stacking(sb, ["A", "P"])))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after P was raised")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
         check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
 
 
@@ -3560,7 +3697,11 @@ SCENARIOS = [
     s_assist_per_output_desktops_pick,
     s_assist_other_monitor_retile_keeps,
     s_assist_ffm_cross_to_cards,
-    s_assist_ffm_other_window_ends,
+    s_assist_ffm_hover_other_windows,
+    s_assist_ffm_click_other_window_ends,
+    s_assist_ffm_click_snapped_after_pick,
+    s_assist_ffm_quick_click_ends,
+    s_assist_ffm_autoraise_ends,
     s_assist_click_other_window_works,
     s_assist_desktop_switch_ends,
     s_assist_dim_inactive,

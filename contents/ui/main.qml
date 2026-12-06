@@ -280,6 +280,10 @@ PlasmaCore.Dialog {
     // When it was placed (Date.now()): its wait is over 300 ms later even
     // if assistArriveTimer, which fires on the animation tick, has not run.
     property real assistArriveStart: 0
+    // Under a hover focus policy: the top of the active window's layer when
+    // the focus last moved, or when the assist opened; null once the active
+    // window is seen covered (onWindowActivated, onActiveRestacked).
+    property var assistFocusTop: null
     // The latest snap, waiting out assistTimer before the assist opens.
     property var snapWindow: null
     property string snapSource: ""
@@ -1299,6 +1303,7 @@ PlasmaCore.Dialog {
             assistEmpty = offer.empty
             assistBadges = offer.badges
             assistWindows = offer.windows
+            assistFocusTop = Workspace.activeWindow ? layerTop(Workspace.activeWindow) : null
             assistActive = true
             if (debugLog) {
                 console.info("[kde-snap-overlay] assist open", source, zone,
@@ -1553,6 +1558,7 @@ PlasmaCore.Dialog {
         assistArriving = null
         assistArrivingZone = ""
         assistArriveTimer.stop()
+        assistFocusTop = null
         if (debugLog) {
             console.info("[kde-snap-overlay] assist end", reason)
         }
@@ -1568,10 +1574,71 @@ PlasmaCore.Dialog {
     // snapped window because a placed one that had it is closing: it
     // hands the focus on (activateNextWindow) after marking the window
     // deleted and before windowRemoved, whose refresh then lights its zone
-    // (docs/kwin-notes.md).
+    // (docs/kwin-notes.md). Under a hover focus policy only a raise ends
+    // it, as a click raises a window and the pointer resting on it does
+    // not: a window on top of its layer as it gets the focus that was not
+    // on top when the focus last moved (raised on the press), or the active
+    // window raised later (on the release, the default; onActiveRestacked).
     function onWindowActivated(window) {
-        if (assistActive && assistPlaced.indexOf(window) < 0
-            && !(window === assistSnapped && assistPlaced.some(function (w) { return w.deleted }))) {
+        if (!assistActive || focusKeepsAssist(window)) {
+            return
+        }
+        if (!hoverFocus()) {
+            endAssist("focus")
+        } else if (window) {
+            var top = layerTop(window)
+            if (top === window && window !== assistFocusTop) {
+                endAssist("focus")
+            } else {
+                assistFocusTop = top
+            }
+        }
+    }
+
+    // A window the assist placed, or the snapped window handed the focus
+    // by a placed one closing (onWindowActivated).
+    function focusKeepsAssist(window) {
+        return assistPlaced.indexOf(window) >= 0
+            || (window === assistSnapped && assistPlaced.some(function (w) { return w.deleted }))
+    }
+
+    // Whether KWin's focus policy is a hover one (anything but click to
+    // focus): the window under the pointer gets the focus without a raise
+    // (Window::pointerEnterEvent → requestDelayFocus → requestFocus); only a
+    // click (or autoraise) raises it (docs/kwin-notes.md).
+    function hoverFocus() {
+        return Options.focusPolicy !== Options.ClickToFocus
+    }
+
+    // The top-most window of `window`'s layer in KWin's stacking order (its
+    // own transients, kept above it, and closing windows aside).
+    function layerTop(window) {
+        var order = Workspace.stackingOrder
+        for (var i = order.length - 1; i >= 0; i--) {
+            var w = order[i]
+            if (w === window || (w && w.layer === window.layer && !w.deleted && w.transientFor !== window)) {
+                return w
+            }
+        }
+        return null
+    }
+
+    // Under a hover focus policy, the active window's place in the stacking
+    // order changed (connected only then, while an assist is open): raised
+    // to the top of its layer since the focus moved to it, or since it was
+    // seen covered (a placement raises the placed window over it), by a
+    // click (the release after the press that focused it, or clickRaise for
+    // a window focused by the pointer) or autoraise, it ends the assist.
+    // Covered, the next window to get the focus on top was raised too (on
+    // the press, or by autoraise before the focus delay ran out).
+    function onActiveRestacked() {
+        var window = Workspace.activeWindow
+        if (!assistActive || !window || focusKeepsAssist(window)) {
+            return
+        }
+        if (layerTop(window) !== window) {
+            assistFocusTop = null
+        } else if (window !== assistFocusTop) {
             endAssist("focus")
         }
     }
@@ -1606,6 +1673,15 @@ PlasmaCore.Dialog {
             target: popup.assistActive && popup.assistTiles ? popup.assistTiles.top : null
             ignoreUnknownSignals: true
             function onAbsoluteGeometryChanged() { Qt.callLater(popup.refreshAssist) }
+        }
+
+        // Snap Assist under a hover focus policy: the active window raised
+        // (a click on it, autoraise) ends the assist. Connected only while
+        // one is open under such a policy, to the active window alone.
+        Connections {
+            target: popup.assistActive && popup.hoverFocus() ? Workspace.activeWindow : null
+            ignoreUnknownSignals: true
+            function onStackingOrderChanged() { popup.onActiveRestacked() }
         }
 
         // KZones-style selector (forked from KZones' Selector.qml): the
