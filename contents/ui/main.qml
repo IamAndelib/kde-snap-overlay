@@ -850,6 +850,10 @@ PlasmaCore.Dialog {
             endAssist("snapped")
         } else if (assistPlaced.indexOf(window) >= 0) {
             assistPlaced = assistPlaced.filter(function (w) { return w !== window })
+            // Still in Workspace.stackingOrder until its close animation
+            // ends (Workspace::removeWindow emits before restacking): never
+            // offer it again.
+            assistExcluded = assistExcluded.concat([window])
             if (window === assistArriving) {
                 onAssistArrival(true)
             } else {
