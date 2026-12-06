@@ -12,14 +12,15 @@ import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sandbox import (KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
-                     KEY_UP, RGBA_BYTE_ORDER, Sandbox, missing_requirements)
+from sandbox import (HERE, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
+                     KEY_UP, QML, RGBA_BYTE_ORDER, Sandbox, missing_requirements)
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
 CARD_W, CARD_H, GAP, PAD = 130, 70, 10, 14
@@ -3158,6 +3159,34 @@ def s_assist_reconfigure_refreshes_offer(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_assist_new_window_offered(sb_factory):
+    """A window that opens during the assist without taking the focus
+    (focus stealing prevention at Extreme) is offered, as the scope covers
+    it; the assist stays open and nothing is activated. (With the default
+    focus settings a new window takes the focus, which ends the assist.)"""
+    with sb_factory(outputs=1, script_config=ASSIST_ON, windows_config={"FocusStealingPreventionLevel": "4"}) as sb:
+        sb.open_window("B", 1000, 300, 700, 450)
+        sb.open_window("A", 200, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: no assist on the right half")
+        offer_is(sb, [("B", [])], "setup")
+        since = len(sb.log_text())
+        # Not sb.open_window: it would activate N.
+        p = subprocess.Popen([QML, str(HERE / "window.qml"), "--", "N"], env=sb._env(),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sb.clients.append(p)
+        check(wait_for(lambda: sb.window("N") is not None, 10), "setup: N did not open")
+        check(active_caption(sb) == "A", "setup: N took the focus (%s)" % active_caption(sb))
+        got = wait_for(lambda: (lambda o: o if o and "N" in [c for c, _ in o[-1]] else None)(assist_offers(sb)))
+        check(got is not None, "N opened during the assist: cards %s, expected N offered too"
+              % (assist_offers(sb) or [None])[-1])
+        check(sorted(c for c, _ in assist_offers(sb)[-1]) == ["B", "N"], "cards %s" % assist_offers(sb)[-1])
+        check(not [line for line in assist_lines(sb, since) if line.startswith("end ")] and active_caption(sb) == "A",
+              "the assist ended or the focus moved: %s, active %s" % (assist_lines(sb, since), active_caption(sb)))
+        check(set(assist_windows(sb)) == {"right"}, "assist windows %s" % sorted(assist_windows(sb)))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3418,6 +3447,7 @@ SCENARIOS = [
     s_assist_occupier_leaves_relights,
     s_assist_placed_focused_closes,
     s_assist_reconfigure_refreshes_offer,
+    s_assist_new_window_offered,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,

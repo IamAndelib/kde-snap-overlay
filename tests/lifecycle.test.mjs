@@ -1526,6 +1526,25 @@ test('each offered window carries its badges, in card order, logged on every ref
 // The assist's own windows (internal: KWin's InternalWindow keeps pid -1)
 // go on its desktop and get none of the per-window hooks, which could never
 // act for them; a client window with such a title is hooked up as any other.
+// tests/kwin s_assist_new_window_offered.
+test('a window opening during the assist is offered; the assist\'s own windows refresh nothing', () => {
+    const { env, a, b, c } = openOnRight()
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'setup')
+    let refreshes = 0
+    const refresh = st(env, 'refreshAssist')
+    env.rt.set('refreshAssist', function () { refreshes++; return refresh() })
+    const ours = mkWindow(env.Workspace)
+    // KWin's InternalWindow is skip-switcher, so never offered either.
+    Object.assign(ours, { pid: -1, caption: 'kde-snap-overlay assist drag', skipSwitcher: true })
+    env.Workspace.windowAdded.emit(ours)
+    assert.equal(refreshes, 0, 'no refresh for our own window')
+    const n = addWindow(env)
+    assert.equal(refreshes, 1)
+    assert.deepEqual(st(env, 'assistWindows'), [n, c, b], 'the new window is offered, most recent first')
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(env.Workspace.activeWindow, a)
+})
+
 test('the assist\'s own windows get no per-window hooks', () => {
     const { env } = openOnRight()
     const ours = mkWindow(env.Workspace)
