@@ -138,23 +138,29 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         },
         // Window::sendToOutput: a quick-tiled window goes to the same quick
         // tile of the new output's current desktop (Tile::manage, so
-        // requestedTileChanged), the window keeps its relative position
-        // (moveToArea; the output follows at once, as for a move that keeps
-        // the size), then finishInteractiveOutputChange: with per-output
-        // desktops, a window not on the new output's desktop swaps the old
-        // output's desktop for it. Nothing activates or raises it.
+        // requestedTileChanged; refused for a window not on that desktop),
+        // the window keeps its relative position (moveToArea; the output
+        // follows at once, as for a move that keeps the size, unless marked
+        // `deferOutput`: on Wayland a size change follows the client's ack),
+        // then finishInteractiveOutputChange: with per-output desktops, a
+        // window not on the new output's desktop swaps the old output's
+        // desktop for it. Nothing activates or raises it. `sendThrows`
+        // stands for a window gone meanwhile.
         sendClientToScreen(w, screen) {
             calls.push({ send: screen.name, window: w })
             order.push('send ' + w.id + ' ' + screen.name)
+            if (w.sendThrows) throw new TypeError('window gone')
             const from = w.output
             if (from === screen) return
-            if (w.tile && w.tile.zone && w.tile.parent && w.tile.parent.quick) {
-                placeInTile(w, tilesFor(screen, desktopOf(screen))[w.tile.zone])
+            const there = desktopOf(screen)
+            if (w.tile && w.tile.zone && w.tile.parent && w.tile.parent.quick
+                && (w.onAllDesktops || w.desktops.includes(there))) {
+                placeInTile(w, tilesFor(screen, there)[w.tile.zone])
             }
             const to = screen.geometry
             w.x = to.x + (w.x - from.geometry.x) * to.width / from.geometry.width
             w.y = to.y + (w.y - from.geometry.y) * to.height / from.geometry.height
-            w.output = screen
+            if (!w.deferOutput) w.output = screen
             if (this.currentDesktopForScreen && w.desktops.length) {
                 const now = this.currentDesktopForScreen(screen)
                 const before = this.currentDesktopForScreen(from)
@@ -1848,7 +1854,7 @@ test('a refused placement from elsewhere restores its desktops, output and minim
     assert.equal(st(env, 'assistActive'), true)
     assert.deepEqual(st(env, 'assistWindows'), [y], 'no longer offered')
     // A window rule keeping it minimized (rules()->checkMinimize): not tiled
-    // hidden; whatever was changed goes back, and it is no longer offered.
+    // hidden, nothing else changed, and it is no longer offered.
     const kept = openFromEverywhere((env) => {
         const z = addWindow(env, { desktops: [D2] })
         z.minimized = true
@@ -1857,9 +1863,73 @@ test('a refused placement from elsewhere restores its desktops, output and minim
         return { z, y }
     })
     assert.equal(call(kept.env, 'placeInZone', kept.z, 'topRight'), false)
-    assert.deepEqual(kept.env.order, [`desktops ${kept.z.id} d1`, `desktops ${kept.z.id} d2`, 'refresh'])
+    assert.deepEqual(kept.env.order, ['refresh'])
+    assert.deepEqual(kept.z.desktops, [D2])
     assert.deepEqual(kept.env.manages.filter((p) => p.window === kept.z), [])
     assert.deepEqual(st(kept.env, 'assistWindows'), [kept.y])
+})
+
+// Sent home, KWin swaps the desktop the assist's monitor shows for the one
+// the window's monitor shows (finishInteractiveOutputChange): a window only
+// moved between monitors still gets its own desktops back.
+test('a refused window moved only between monitors keeps its desktops', () => {
+    const { env, x, y } = openFromEverywhere((env, A, B) => {
+        const x = addWindow(env, { output: B, x: 2300, desktops: [D1] }) // on D1 while B shows D3
+        x.unmanageable = true
+        const y = addWindow(env)
+        return { x, y }
+    })
+    assert.equal(call(env, 'placeInZone', x, 'topRight'), false)
+    assert.deepEqual(env.order, [`send ${x.id} A`, `output ${x.id} A`, `manage ${x.id} topRight`,
+        `send ${x.id} B`, `output ${x.id} B`, `desktops ${x.id} d3`, `desktops ${x.id} d1`, 'refresh'])
+    assert.deepEqual(x.desktops, [D1])
+    assert.equal(x.output.name, 'B')
+    assert.deepEqual(st(env, 'assistWindows'), [y])
+})
+
+// A throw halfway (the window gone meanwhile): what was already changed is
+// put back all the same.
+test('a placement failing halfway puts back what it changed', () => {
+    const { env, x, y } = openFromEverywhere((env, A, B) => {
+        const x = addWindow(env, { output: B, x: 2300, desktops: [D2] })
+        x.minimized = true
+        x.sendThrows = true
+        const y = addWindow(env)
+        return { x, y }
+    })
+    assert.equal(call(env, 'placeInZone', x, 'topRight'), false)
+    assert.deepEqual(env.order, [`minimized ${x.id} false`, `desktops ${x.id} d1`, `send ${x.id} A`,
+        `send ${x.id} B`, `desktops ${x.id} d2`, `minimized ${x.id} true`, 'refresh'])
+    assert.equal(st(env, 'assistOwnTileChange'), false)
+    assert.deepEqual(st(env, 'assistWindows'), [y])
+})
+
+// On Wayland a window brought from a monitor of another size reports its new
+// output only once the client acks: one that never fills its tile (moved on
+// at the timeout) still counts as shown, by its tile.
+test('completing activates a window brought from another monitor before its output follows', () => {
+    const { env, a, A, x } = openFromEverywhere((env, A, B) => {
+        const x = addWindow(env, { output: B, x: 2300, desktops: [D3] })
+        x.deferOutput = true
+        x.deferGeometry = true
+        return { x }
+    })
+    assert.equal(call(env, 'placeInZone', x, 'bottomRight'), true)
+    assert.equal(x.output.name, 'B', 'setup: the output not followed yet')
+    assert.equal(x.tile, env.tilesOf(A).bottomRight)
+    // The two other quarters filled by windows already here.
+    const tiles = env.tilesOf(A)
+    const [p, q] = [addWindow(env), addWindow(env)]
+    env.placeInTile(p, tiles.topRight)
+    env.placeInTile(q, tiles.bottomLeft)
+    env.applyTile(p)
+    env.applyTile(q)
+    env.timers.arrive.running = false
+    call(env, 'onAssistArrival', true)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('done'))
+    assert.equal(env.Workspace.activeWindow, x)
+    assert.notEqual(env.Workspace.activeWindow, a)
 })
 
 test('a placed minimized window counts as shown: completing activates it', () => {

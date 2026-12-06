@@ -1184,17 +1184,19 @@ PlasmaCore.Dialog {
         }
         var tile = assistTiles[zoneId]
         var placed = false
-        var saved = null
+        // Filled by bringHere before each write, so a throw halfway is
+        // undone too.
+        var saved = { minimized: false, desktops: null, output: null }
         assistOwnTileChange = true
         try {
-            saved = bringHere(window)
+            bringHere(window, saved)
             // Never tiled hidden: a window rule can keep it minimized.
             placed = !!(tile && !window.minimized && tile.manage(window))
         } catch (e) {
             placed = false
         }
         try {
-            if (!placed && saved) {
+            if (!placed) {
                 sendBack(window, saved)
             }
         } catch (e) {
@@ -1229,22 +1231,26 @@ PlasmaCore.Dialog {
     // activates or raises it (docs/kwin-notes.md): un-minimized, given this
     // desktop (one on all desktops already is), then sent to this monitor.
     // Desktops go first, so the desktop swap that ends KWin's
-    // sendToOutput leaves them alone. Never a geometry write. Returns what
-    // to restore: the minimized state it had, and the desktops and monitor
-    // it left (null for those not changed). Run inside the own-placement
-    // guard (placeInZone).
-    function bringHere(window) {
-        var saved = { minimized: !!window.minimized, desktops: null, output: null }
+    // sendToOutput leaves them alone. Never a geometry write. Records in
+    // `saved`, before each write, what sendBack restores: the minimized
+    // state and the desktops it had (a copy: a list read from a property
+    // can follow it), and the monitor it left (null if not sent). Stops
+    // early if a window rule keeps it minimized. Run inside the
+    // own-placement guard (placeInZone); returns `saved`.
+    function bringHere(window, saved) {
+        saved.minimized = !!window.minimized
+        var desktops = []
+        for (var i = 0; window.desktops && i < window.desktops.length; i++) {
+            desktops.push(window.desktops[i])
+        }
+        saved.desktops = desktops
         if (window.minimized) {
             window.minimized = false
+            if (window.minimized) {
+                return saved
+            }
         }
         if (!isOnDesktop(window, assistDesktop)) {
-            // A copy: a list read from a property can follow it.
-            var desktops = []
-            for (var i = 0; window.desktops && i < window.desktops.length; i++) {
-                desktops.push(window.desktops[i])
-            }
-            saved.desktops = desktops
             window.desktops = [assistDesktop]
         }
         if (window.output !== assistScreen && Workspace.sendClientToScreen
@@ -1256,12 +1262,17 @@ PlasmaCore.Dialog {
     }
 
     // Put a window KWin would not tile back where bringHere found it: its
-    // monitor first (the desktop swap KWin makes there is overwritten
-    // next), its desktops, then minimized again. Nothing is activated
+    // monitor first, then its desktops (overwriting the desktop swap KWin
+    // makes when it sends a window to another monitor; no change if they
+    // are the same), then minimized again. Nothing is activated
     // (minimizing a window that is not the active one leaves the focus).
     function sendBack(window, saved) {
-        if (saved.output && Workspace.screens.indexOf(saved.output) >= 0) {
-            Workspace.sendClientToScreen(window, saved.output)
+        try {
+            if (saved.output && Workspace.screens.indexOf(saved.output) >= 0) {
+                Workspace.sendClientToScreen(window, saved.output)
+            }
+        } catch (e) {
+            // The desktops and minimized state are still put back.
         }
         if (saved.desktops) {
             window.desktops = saved.desktops
@@ -1309,10 +1320,17 @@ PlasmaCore.Dialog {
         if (!assistActive) {
             return
         }
-        var screen = assistScreen
         var desktop = assistDesktop
+        // Shown there: in one of its zones (a window sent to another monitor
+        // leaves them: KWin's sendToOutput re-tiles it there), on its
+        // desktop, not minimized. Not judged by output, which on Wayland
+        // follows a window brought from another monitor only once the
+        // client has acked its new size.
+        var tiles = assistTiles
         var shown = reason === "done" ? assistPlaced.filter(function (w) {
-            return !w.minimized && w.output === screen && isOnDesktop(w, desktop)
+            return !w.minimized && isOnDesktop(w, desktop) && Logic.ZONE_IDS.some(function (id) {
+                return tiles && tiles[id] && tiles[id] === w.tile
+            })
         }) : []
         var last = shown.length > 0 ? shown[shown.length - 1] : null
         assistActive = false
