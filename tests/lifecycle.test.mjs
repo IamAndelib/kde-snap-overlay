@@ -199,9 +199,23 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                     manage(w) {
                         manages.push({ zone, window: w })
                         order.push('manage ' + w.id + ' ' + zone)
-                        if (w.unmanageable || !(w.onAllDesktops || w.desktops.includes(desktop))) return false
+                        if (w.unmanageable) return false
+                        // A window the tile lists already: true, nothing
+                        // tiled (even one listed there from a desktop it
+                        // has left, which KWin keeps listing).
+                        if (tile.windows.includes(w)) return true
+                        if (!(w.onAllDesktops || w.desktops.includes(desktop))) return false
                         placeInTile(w, tile)
                         if (!w.deferGeometry) applyTile(w)
+                        return true
+                    },
+                    // Tile::unmanage: out of the list; untiled if it was
+                    // the window's requested tile.
+                    unmanage(w) {
+                        order.push('unmanage ' + w.id + ' ' + zone)
+                        if (!tile.windows.includes(w)) return false
+                        tile.windows = tile.windows.filter((x) => x !== w)
+                        if (w.tile === tile) placeInTile(w, null)
                         return true
                     } }
                 root.tiles.push(tile)
@@ -297,7 +311,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
         { info: (...a) => logs.push(a.join(' ')) }, timers)
     return { rt, Workspace, calls, logs, timers, config, manages, raises, order, placeInTile, applyTile,
-        tilesOf: (output) => tilesFor(output, desktopOf(output)) }
+        tilesOf: (output, desktop) => tilesFor(output, desktop || desktopOf(output)) }
 }
 
 let windowIds = 0
@@ -1999,6 +2013,29 @@ test('a placed minimized window counts as shown: completing activates it', () =>
     assert.equal(b.minimized, false)
     assert.equal(st(env, 'assistActive'), false)
     assert.ok(assistEnds(env).at(-1).includes('done'))
+    assert.equal(env.Workspace.activeWindow, b)
+})
+
+// KWin keeps a window listed in its tile of a desktop it has left
+// (setDesktops has no tile code), and Tile::manage returns true at once for
+// a window its tile lists, tiling nothing (tests/kwin:
+// s_assist_stale_tile_listing). A placement drops such a listing first.
+test('a window still listed in the target tile from an earlier stay is tiled there', () => {
+    const env = assistSetup({ config: { snapAssistScope: 1 } })
+    const [a, b] = [addWindow(env), addWindow(env, { desktops: [D2] })]
+    const screen = env.Workspace.screens[0]
+    // B was tiled right on desktop 1 before it left for desktop 2.
+    env.tilesOf(screen, D1).right.windows = [b]
+    env.placeInTile(b, env.tilesOf(screen, D2).top)
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'setup: B offered from desktop 2')
+    env.order.length = 0
+    assert.equal(call(env, 'placeInZone', b, 'right'), true)
+    assert.deepEqual(b.desktops, [D1])
+    assert.equal(b.tile, env.tilesOf(screen, D1).right, 'B is tiled in the right half here')
+    assert.deepEqual(env.order.filter((x) => x.includes('manage')), ['unmanage ' + b.id + ' right', 'manage ' + b.id + ' right'])
+    assert.equal(st(env, 'assistActive'), false)
     assert.equal(env.Workspace.activeWindow, b)
 })
 

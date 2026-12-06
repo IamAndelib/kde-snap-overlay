@@ -2250,6 +2250,52 @@ def s_assist_defaults_unchanged(sb_factory):
                   "%s changed: %s, was %s" % (c, w, before[c]))
 
 
+def s_assist_stale_tile_listing(sb_factory):
+    """"All desktops on this screen": W, quick-tiled left on desktop 2, then
+    moved to desktop 1 (KWin keeps it listed in desktop 2's left tile:
+    setDesktops has no tile code) and tiled top there. Its card after A's
+    snap right on desktop 2 brings it back and tiles it into the left half
+    there, though Tile.manage returns at once for a window its tile already
+    lists, without tiling it (found by tests/kwin/stress.py, seed 5)."""
+    with sb_factory(outputs=1, desktops=2, script_config={**ASSIST_ON, "snapAssistScope": "1"}) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 200, 150, 700, 450)
+        sb.probe("win('W').desktops = [workspace.desktops[1]]; workspace.currentDesktop = workspace.desktops[1];"
+                 " workspace.activeWindow = win('W'); workspace.slotWindowQuickTileLeft(); return 1")
+        sb.settle(0.3)
+        check(near(rect(sb.window("W")["tile"] or {"x": 0, "y": 0, "w": 0, "h": 0}), zone_rect(g, "left")),
+              "setup: W not tiled left on desktop 2 (%s)" % sb.window("W"))
+        sb.probe("win('W').desktops = [workspace.desktops[0]]; workspace.currentDesktop = workspace.desktops[0];"
+                 " workspace.activeWindow = win('W'); workspace.slotWindowQuickTileTop(); return 1")
+        sb.settle(0.3)
+        w = sb.window("W")
+        check(w["desktops"] == ["Desktop 1"] and near(rect(w["geo"]), zone_rect(g, "top")),
+              "setup: W not tiled top on desktop 1 (%s)" % w)
+        sb.probe("workspace.currentDesktop = workspace.desktops[1]; return 1")
+        sb.settle(0.3)
+        sb.open_window("A", 300, 250, 700, 450)
+        check(sb.window("A")["desktops"] == ["Desktop 2"], "setup: A on %s" % sb.window("A")["desktops"])
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile A right")
+        check(sb.probe("var r = win('A').tile.parent; return r.tiles.some(function (t) {"
+                       " return t.windows.indexOf(win('W')) >= 0 && t !== win('W').tile; })")["result"],
+              "precondition: desktop 2's quick tiles no longer list W")
+        aw = assist_on(sb, ["left"])
+        check(aw is not None, "assist windows %s, expected left" % sorted(assist_windows(sb)))
+        offer_is(sb, [("W", ["Desktop 1"])], "on open")
+        click(sb, *assist_card_centre(aw["left"], 1, 0))
+        w = wait_for(lambda: (lambda x: x if x["tile"] is not None and near(rect(x["geo"]), zone_rect(g, "left"))
+                              else None)(sb.window("W")))
+        w = w or sb.window("W")
+        check(w["desktops"] == ["Desktop 2"] and near(rect(w["tile"] or {"x": 0, "y": 0, "w": 0, "h": 0}),
+                                                      zone_rect(g, "left"))
+              and near(rect(w["geo"]), zone_rect(g, "left")),
+              "W on %s at %s (tile %s), expected desktop 2's left tile %s"
+              % (w["desktops"], w["geo"], w["tile"], zone_rect(g, "left")))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        check(active_caption(sb) == "W", "active %s, expected the placed W" % active_caption(sb))
+
+
 def s_assist_placed_window_closes(sb_factory):
     """A window the assist placed closing while it is still open lights its
     zone again at once: KWin's tiles drop a closing window (Tile::unmanage)
@@ -2370,6 +2416,7 @@ SCENARIOS = [
     s_assist_scope_every_screen,
     s_assist_include_minimized,
     s_assist_defaults_unchanged,
+    s_assist_stale_tile_listing,
     s_assist_placed_window_closes,
     s_assist_thumbnails_freed,
 ]
