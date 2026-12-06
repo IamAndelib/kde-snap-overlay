@@ -80,7 +80,7 @@ for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'ref
     'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearSelection', 'clearZoneState', 'onTick', 'resetDrag',
     'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'zoneRect', 'tileEdge', 'desktopFor',
     'moveToScreen', 'onSnap', 'openAssist', 'refreshAssist', 'placeInZone', 'endAssist', 'onTileRequested',
-    'fillsTile', 'onAssistArrival']) {
+    'fillsTile', 'onAssistArrival', 'bringHere', 'sendBack']) {
     assert.ok(fns[n], 'harness drift: main.qml no longer defines ' + n)
 }
 
@@ -112,32 +112,45 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     // Tile.manage calls and Workspace.raiseWindow calls, in order.
     const manages = []
     const raises = []
+    // Every KWin call and state change the script makes or causes, in one
+    // order: window writes (minimized, desktops, output), sendClientToScreen,
+    // Tile.manage, raiseWindow and activation.
+    const order = []
     const timer = () => ({ running: false, start() { this.running = true }, stop() { this.running = false },
         restart() { this.running = true } })
     const Workspace = {
         screens, stackingOrder: [], cursorPos: { x: 960, y: 500 }, currentDesktop: D1,
         windowAdded: signal(), windowRemoved: signal(), currentDesktopChanged: signal(),
         windowActivated: signal(), screensChanged: signal(),
-        _active: null, refuseActivation: false, clientAreaDesktops: [],
+        _active: null, refuseActivation: false, clientAreaDesktops: [], order,
         get activeWindow() { return this._active },
         // Workspace::setActiveWindow announces a change synchronously.
         set activeWindow(w) {
             if (this.refuseActivation || this._active === w) return
+            order.push('activate ' + (w ? w.id : null))
             this._active = w
             this.windowActivated.emit(w)
         },
-        raiseWindow(w) { raises.push(w) },
+        raiseWindow(w) { raises.push(w); order.push('raise ' + w.id) },
         clientArea(_area, screen, desktop) {
             this.clientAreaDesktops.push(desktop)
             return { ...screen.geometry }
         },
-        // Window::sendToOutput: keeps the relative position (moveToArea),
-        // then finishInteractiveOutputChange: with per-output desktops, a
-        // window not on the new output's desktop swaps the old output's
-        // desktop for it.
+        // Window::sendToOutput: a quick-tiled window goes to the same quick
+        // tile of the new output's current desktop (Tile::manage, so
+        // requestedTileChanged), the window keeps its relative position
+        // (moveToArea; the output follows at once, as for a move that keeps
+        // the size), then finishInteractiveOutputChange: with per-output
+        // desktops, a window not on the new output's desktop swaps the old
+        // output's desktop for it. Nothing activates or raises it.
         sendClientToScreen(w, screen) {
             calls.push({ send: screen.name, window: w })
+            order.push('send ' + w.id + ' ' + screen.name)
             const from = w.output
+            if (from === screen) return
+            if (w.tile && w.tile.zone && w.tile.parent && w.tile.parent.quick) {
+                placeInTile(w, tilesFor(screen, desktopOf(screen))[w.tile.zone])
+            }
             const to = screen.geometry
             w.x = to.x + (w.x - from.geometry.x) * to.width / from.geometry.width
             w.y = to.y + (w.y - from.geometry.y) * to.height / from.geometry.height
@@ -157,8 +170,8 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     // KWin's quick tiles: per output and desktop, eight overlapping tiles
     // under a parentless root (QuickRootTile), reached from a script only
     // through a tiled window's tile.parent. Tile.manage refuses a window
-    // that cannot be tiled (marked `unmanageable` here) and neither
-    // activates nor raises. The window then takes the tile's geometry at
+    // that cannot be tiled (marked `unmanageable` here) or is not on the
+    // tile's desktop, and neither activates nor raises. The window then takes the tile's geometry at
     // once (frameGeometryChanged), unless marked `deferGeometry`: on
     // Wayland it follows the client's ack (ack() below).
     const FRACS = { left: [0, 0, 0.5, 1], right: [0.5, 0, 0.5, 1], top: [0, 0, 1, 0.5], bottom: [0, 0.5, 1, 0.5],
@@ -170,7 +183,8 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         if (!trees.has(key)) {
             const g = output.geometry
             // The root covers the work area (no panels here: the output).
-            const root = { parent: null, tiles: [], absoluteGeometry: { x: g.x, y: g.y, width: g.width, height: g.height } }
+            const root = { parent: null, tiles: [], quick: true,
+                absoluteGeometry: { x: g.x, y: g.y, width: g.width, height: g.height } }
             for (const [zone, [fx, fy, fw, fh]] of Object.entries(FRACS)) {
                 const tile = { zone, parent: root, windows: [],
                     relativeGeometry: { x: fx, y: fy, width: fw, height: fh },
@@ -178,7 +192,8 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                         width: fw * g.width, height: fh * g.height },
                     manage(w) {
                         manages.push({ zone, window: w })
-                        if (w.unmanageable) return false
+                        order.push('manage ' + w.id + ' ' + zone)
+                        if (w.unmanageable || !(w.onAllDesktops || w.desktops.includes(desktop))) return false
                         placeInTile(w, tile)
                         if (!w.deferGeometry) applyTile(w)
                         return true
@@ -275,16 +290,49 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     const rt = env.call({}, Workspace, { MaximizeArea: 2, readConfig },
         { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
         { info: (...a) => logs.push(a.join(' ')) }, timers)
-    return { rt, Workspace, calls, logs, timers, config, manages, raises, placeInTile, applyTile,
+    return { rt, Workspace, calls, logs, timers, config, manages, raises, order, placeInTile, applyTile,
         tilesOf: (output) => tilesFor(output, desktopOf(output)) }
 }
 
 let windowIds = 0
+// `minimized`, `desktops` and `output` behave as KWin's Window: a write
+// (Window::setMinimized, Window::setDesktops, the output following the
+// geometry) emits its NOTIFY signal synchronously, only for a change, and is
+// logged in Workspace.order. `keepMinimized` stands for a window rule that
+// keeps it minimized (rules()->checkMinimize). onAllDesktops follows an
+// empty desktop list.
 function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desktops = null } = {}) {
+    let minimized = false
+    let list = desktops || []
+    let screen = output || W.screens[0]
+    const log = (entry) => { if (W.order) W.order.push(entry) }
     const w = { id: ++windowIds, internalId: '{uuid-' + windowIds + '}', normalWindow: true, resizeable: true,
-        minimized: false, fullScreen: false, skipTaskbar: false, skipSwitcher: false, move: false, x, y, width, height,
-        output: output || W.screens[0], tile: null,
-        onAllDesktops: !desktops, desktops: desktops || [],
+        fullScreen: false, skipTaskbar: false, skipSwitcher: false, move: false, x, y, width, height,
+        tile: null, onAllDesktops: !desktops,
+        get minimized() { return minimized },
+        set minimized(v) {
+            const next = this.keepMinimized ? true : !!v
+            if (next === minimized) return
+            minimized = next
+            log('minimized ' + this.id + ' ' + next)
+            this.minimizedChanged.emit()
+        },
+        get desktops() { return list },
+        set desktops(v) {
+            if (v.length === list.length && v.every((d, i) => d === list[i])) return
+            list = v.slice()
+            this.onAllDesktops = list.length === 0
+            log('desktops ' + this.id + ' ' + list.map((d) => d.id).join(','))
+            this.desktopsChanged.emit()
+        },
+        get output() { return screen },
+        set output(v) {
+            if (v === screen) return
+            const old = screen
+            screen = v
+            log('output ' + this.id + ' ' + v.name)
+            this.outputChanged.emit(old)
+        },
         get frameGeometry() { return { x: this.x, y: this.y, width: this.width, height: this.height } },
         interactiveMoveResizeStarted: signal(), interactiveMoveResizeFinished: signal(),
         requestedTileChanged: signal(), maximizedAboutToChange: signal(), frameGeometryChanged: signal(),
@@ -1395,7 +1443,10 @@ test('of two windows in the same half, the upper one occupies it and the lower o
     assert.deepEqual(st(env, 'assistWindows'), [y], 'the covered Y, not X on top of the half')
 })
 
-test('a window listed in several quick tiles counts in the zone of its own tile', () => {
+// Defensive: KWin lists a window in one tile per desktop at most (Tile::manage
+// evacuates every root of that desktop first), but should a window be listed
+// in several, its own tile decides its zone.
+test('defensive: a window listed in several quick tiles counts in the zone of its own tile', () => {
     const env = assistSetup()
     const [c, b, d] = [addWindow(env), addWindow(env), addWindow(env)]
     const tiles = env.tilesOf(env.Workspace.screens[0])
@@ -1623,21 +1674,16 @@ test('an offered or placed window minimized or moved away mid-assist', () => {
     settle(env)
     assert.deepEqual(st(env, 'assistWindows'), [f, e, d, c, b], 'setup: five windows offered')
     f.minimized = true
-    f.minimizedChanged.emit()
     assert.deepEqual(st(env, 'assistWindows'), [e, d, c, b], 'a minimized one leaves the cards')
     assert.equal(call(env, 'placeInZone', f, 'topRight'), false, 'and is never placed')
     assert.deepEqual(env.manages, [])
-    e.onAllDesktops = false
     e.desktops = [D2]
-    e.desktopsChanged.emit()
     assert.deepEqual(st(env, 'assistWindows'), [d, c, b], 'one sent to another desktop')
     d.output = B
-    d.outputChanged.emit(A)
     assert.deepEqual(st(env, 'assistWindows'), [c, b], 'one sent to another monitor')
     call(env, 'placeInZone', c, 'topRight')
     assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'setup: topRight filled')
     c.minimized = true
-    c.minimizedChanged.emit()
     assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'a placed one minimized empties its zone')
     assert.equal(st(env, 'assistActive'), true)
     assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
@@ -1651,7 +1697,6 @@ test('completing never activates a placed window minimized meanwhile', () => {
     call(env, 'placeInZone', b, 'topRight')
     call(env, 'placeInZone', c, 'bottomLeft')
     c.minimized = true
-    c.minimizedChanged.emit()
     assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'setup: its zone is empty again')
     env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== d)
     env.Workspace.windowRemoved.emit(d)
@@ -1661,9 +1706,7 @@ test('completing never activates a placed window minimized meanwhile', () => {
     // None shown any more: nothing is activated.
     const q = openOnQuarters()
     call(q.env, 'placeInZone', q.b, 'topRight')
-    q.b.onAllDesktops = false
     q.b.desktops = [D2]
-    q.b.desktopsChanged.emit()
     q.env.Workspace.windowRemoved.emit(q.c)
     q.env.Workspace.windowRemoved.emit(q.d)
     assert.equal(st(q.env, 'assistActive'), false)
@@ -1712,6 +1755,140 @@ test('a refused placement drops the card', () => {
     call(q.env, 'placeInZone', q.d, 'bottomLeft')
     assert.equal(st(q.env, 'assistActive'), false)
     assert.equal(q.env.Workspace.activeWindow, q.b)
+})
+
+// Stage 3b: a window offered from elsewhere is brought here with KWin's own
+// calls before Tile.manage (un-minimized, given this desktop, then sent to
+// this monitor: desktops first, so KWin's desktop swap leaves them alone);
+// none of them activates or raises it (docs/kwin-notes.md). They run inside
+// the own-placement guard: no change for the assist to work out again
+// midway, and no snap. Each refreshAssist is logged in env.order.
+const D3 = { id: 'd3' }
+const spyRefresh = (env) => {
+    const refresh = st(env, 'refreshAssist')
+    env.rt.set('refreshAssist', function () {
+        env.order.push('refresh')
+        return refresh()
+    })
+}
+// The snapped window `a` on A's top-left quarter (desktop D1 there, D3 on B),
+// windows offered from everywhere.
+function openFromEverywhere(make) {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B], perOutputDesktops: { A: D1, B: D3 },
+        config: { snapAssistScope: 3, snapAssistMinimized: true } })
+    const a = addWindow(env)
+    const made = make(env, A, B)
+    dropOnCard(env, a, 2, 'topLeft')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup: the assist is open')
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'setup: three quarters')
+    spyRefresh(env)
+    env.order.length = 0
+    return { env, a, A, B, ...made }
+}
+
+test('a window from elsewhere is brought here before it is tiled, nothing activated before the end', () => {
+    const { env, a, A, B, m, o, x } = openFromEverywhere((env, A, B) => {
+        const x = addWindow(env, { output: B, x: 2300, desktops: [D2] }) // another screen and desktop, minimized
+        x.minimized = true
+        env.placeInTile(x, env.tilesOf(B).left) // quick-tiled there
+        const o = addWindow(env, { desktops: [D2] }) // here, another desktop
+        const m = addWindow(env) // here, minimized
+        m.minimized = true
+        return { m, o, x }
+    })
+    assert.deepEqual(st(env, 'assistWindows'), [m, o, x])
+    assert.equal(call(env, 'placeInZone', m, 'topRight'), true)
+    assert.deepEqual(env.order, [`minimized ${m.id} false`, `manage ${m.id} topRight`, `raise ${m.id}`, 'refresh'])
+    env.order.length = 0
+    assert.equal(call(env, 'placeInZone', o, 'bottomLeft'), true)
+    assert.deepEqual(env.order, [`desktops ${o.id} d1`, `manage ${o.id} bottomLeft`, `raise ${o.id}`, 'refresh'])
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated before the end')
+    assert.equal(st(env, 'assistActive'), true)
+    env.order.length = 0
+    assert.equal(call(env, 'placeInZone', x, 'bottomRight'), true)
+    // KWin's sendToOutput re-homes the quick-tiled window into A's left tile
+    // on the way (requestedTileChanged): neither a snap nor the snapped
+    // window leaving.
+    assert.deepEqual(env.order, [`minimized ${x.id} false`, `desktops ${x.id} d1`, `send ${x.id} A`, `output ${x.id} A`,
+        `manage ${x.id} bottomRight`, `raise ${x.id}`, 'refresh', `activate ${x.id}`])
+    assert.equal(x.output, A)
+    assert.deepEqual(x.desktops, [D1])
+    assert.equal(x.tile, env.tilesOf(A).bottomRight)
+    assert.equal(env.timers.assist.running, false, 'no snap')
+    assert.ok(assistEnds(env).at(-1).includes('done'), 'every zone filled')
+    assert.equal(env.Workspace.activeWindow, x, 'the last window placed, now shown here')
+    assert.ok(B, 'two screens')
+})
+
+// The anti-goal: a window left half-moved. If Tile.manage refuses, the
+// window goes back exactly where it was (output first, then desktops, then
+// minimized) and is no longer offered.
+test('a refused placement from elsewhere restores its desktops, output and minimized state', () => {
+    const { env, a, x, y } = openFromEverywhere((env, A, B) => {
+        const x = addWindow(env, { output: B, x: 2300, y: 200, desktops: [D2] })
+        x.minimized = true
+        x.unmanageable = true
+        const y = addWindow(env)
+        return { x, y }
+    })
+    assert.equal(call(env, 'placeInZone', x, 'topRight'), false)
+    // Sent back, KWin swaps A's desktop for B's (finishInteractiveOutputChange);
+    // the desktops written next are the window's own.
+    assert.deepEqual(env.order, [`minimized ${x.id} false`, `desktops ${x.id} d1`, `send ${x.id} A`, `output ${x.id} A`,
+        `manage ${x.id} topRight`, `send ${x.id} B`, `output ${x.id} B`, `desktops ${x.id} d3`, `desktops ${x.id} d2`,
+        `minimized ${x.id} true`, 'refresh'])
+    assert.equal(x.minimized, true)
+    assert.deepEqual(x.desktops, [D2])
+    assert.equal(x.output.name, 'B')
+    assert.deepEqual([x.x, x.y], [2300, 200])
+    assert.deepEqual(env.raises, [])
+    assert.equal(env.Workspace.activeWindow, a)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistWindows'), [y], 'no longer offered')
+    // A window rule keeping it minimized (rules()->checkMinimize): not tiled
+    // hidden; whatever was changed goes back, and it is no longer offered.
+    const kept = openFromEverywhere((env) => {
+        const z = addWindow(env, { desktops: [D2] })
+        z.minimized = true
+        z.keepMinimized = true
+        const y = addWindow(env)
+        return { z, y }
+    })
+    assert.equal(call(kept.env, 'placeInZone', kept.z, 'topRight'), false)
+    assert.deepEqual(kept.env.order, [`desktops ${kept.z.id} d1`, `desktops ${kept.z.id} d2`, 'refresh'])
+    assert.deepEqual(kept.env.manages.filter((p) => p.window === kept.z), [])
+    assert.deepEqual(st(kept.env, 'assistWindows'), [kept.y])
+})
+
+test('a placed minimized window counts as shown: completing activates it', () => {
+    const env = assistSetup({ config: { snapAssistMinimized: true } })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    b.minimized = true
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'setup: the minimized window offered')
+    assert.equal(call(env, 'placeInZone', b, 'right'), true)
+    assert.equal(b.minimized, false)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('done'))
+    assert.equal(env.Workspace.activeWindow, b)
+})
+
+test('a desktop switch before a pick moves nothing', () => {
+    const env = assistSetup({ config: { snapAssistScope: 1 } })
+    const [a, b] = [addWindow(env), addWindow(env, { desktops: [D2] })]
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'setup: the other desktop\'s window offered')
+    env.order.length = 0
+    env.Workspace.currentDesktopChanged.emit(D1, D2)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.equal(call(env, 'placeInZone', b, 'right'), false)
+    assert.deepEqual(env.order, [])
+    assert.deepEqual(b.desktops, [D2])
+    assert.equal(env.Workspace.activeWindow, a)
 })
 
 test('successive snaps open one assist', () => {

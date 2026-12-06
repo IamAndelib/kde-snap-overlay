@@ -254,8 +254,10 @@ PlasmaCore.Dialog {
     property string assistSource: ""
     property var assistCardZones: []
     property var assistExcluded: []
-    // Set while the assist itself calls Tile.manage: the tile changes that
-    // causes are neither a snap nor the snapped window leaving its tile.
+    // Set while the assist itself places a window (bringHere, Tile.manage,
+    // sendBack): the tile changes that causes are neither a snap nor the
+    // snapped window leaving its tile, and its own minimized, desktop and
+    // monitor changes are nothing to work the assist out again for.
     property bool assistOwnTileChange: false
     // A window just placed, and its zone, until KWin has applied the tile
     // (on Wayland the geometry follows the client's ack): the zone stays
@@ -531,9 +533,11 @@ PlasmaCore.Dialog {
             })
             // Snap Assist: a window offered or placed being minimized or
             // leaving the desktop or monitor (KWin's Tile.manage would
-            // still tile a minimized one, hidden): worked out again.
+            // still tile a minimized one, hidden): worked out again. Not
+            // for the assist's own moves while it places a window.
             var assistChanged = function() {
-                if (assistActive && (assistWindows.indexOf(window) >= 0 || assistPlaced.indexOf(window) >= 0)) {
+                if (assistActive && !assistOwnTileChange
+                    && (assistWindows.indexOf(window) >= 0 || assistPlaced.indexOf(window) >= 0)) {
                     refreshAssist()
                 }
             }
@@ -1022,8 +1026,9 @@ PlasmaCore.Dialog {
     // quick-tiled window on the desktop and not minimized that no window
     // above it overlaps. A covered window is offered like any other.
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop) {
-        // The tiled windows, each with the zone of its own tile (a window
-        // can be listed in several), else the first tile listing it.
+        // The tiled windows, each with the zone of its own tile, else the
+        // first tile listing it (defensive: KWin lists a window in one tile
+        // per desktop at most, Tile::manage, see docs/kwin-notes.md).
         var held = []
         var heldZones = []
         for (var i = 0; i < Logic.ZONE_IDS.length; i++) {
@@ -1166,10 +1171,12 @@ PlasmaCore.Dialog {
     }
 
     // Tile an offered window into an empty zone with KWin's own tiling
-    // (Tile.manage), then raise it; no activation. A window KWin refuses
-    // (no longer resizable, gone to another desktop) is no longer offered.
-    // Either way the assist is worked out again, after a placement once the
-    // window fills its tile (no pick meanwhile). Returns whether it took.
+    // (Tile.manage), then raise it; no activation. One from elsewhere is
+    // brought here first (bringHere). A window KWin refuses (no longer
+    // resizable, kept elsewhere or minimized by a window rule) goes back
+    // where it was (sendBack) and is no longer offered. Either way the
+    // assist is worked out again, after a placement once the window fills
+    // its tile (no pick meanwhile). Returns whether it took.
     function placeInZone(window, zoneId) {
         if (!assistActive || assistArriving || assistWindows.indexOf(window) < 0
             || !assistEmpty.some(function (z) { return z.id === zoneId })) {
@@ -1177,11 +1184,21 @@ PlasmaCore.Dialog {
         }
         var tile = assistTiles[zoneId]
         var placed = false
+        var saved = null
         assistOwnTileChange = true
         try {
-            placed = !!(tile && tile.manage(window))
+            saved = bringHere(window)
+            // Never tiled hidden: a window rule can keep it minimized.
+            placed = !!(tile && !window.minimized && tile.manage(window))
         } catch (e) {
             placed = false
+        }
+        try {
+            if (!placed && saved) {
+                sendBack(window, saved)
+            }
+        } catch (e) {
+            // Gone meanwhile: nothing to put back.
         } finally {
             assistOwnTileChange = false
         }
@@ -1205,6 +1222,53 @@ PlasmaCore.Dialog {
         }
         refreshAssist()
         return placed
+    }
+
+    // Bring a window offered from elsewhere to the assist's monitor and
+    // desktop before it is tiled, with KWin's own calls, none of which
+    // activates or raises it (docs/kwin-notes.md): un-minimized, given this
+    // desktop (one on all desktops already is), then sent to this monitor.
+    // Desktops go first, so the desktop swap that ends KWin's
+    // sendToOutput leaves them alone. Never a geometry write. Returns what
+    // to restore: the minimized state it had, and the desktops and monitor
+    // it left (null for those not changed). Run inside the own-placement
+    // guard (placeInZone).
+    function bringHere(window) {
+        var saved = { minimized: !!window.minimized, desktops: null, output: null }
+        if (window.minimized) {
+            window.minimized = false
+        }
+        if (!isOnDesktop(window, assistDesktop)) {
+            // A copy: a list read from a property can follow it.
+            var desktops = []
+            for (var i = 0; window.desktops && i < window.desktops.length; i++) {
+                desktops.push(window.desktops[i])
+            }
+            saved.desktops = desktops
+            window.desktops = [assistDesktop]
+        }
+        if (window.output !== assistScreen && Workspace.sendClientToScreen
+            && Workspace.screens.indexOf(assistScreen) >= 0) {
+            saved.output = window.output
+            Workspace.sendClientToScreen(window, assistScreen)
+        }
+        return saved
+    }
+
+    // Put a window KWin would not tile back where bringHere found it: its
+    // monitor first (the desktop swap KWin makes there is overwritten
+    // next), its desktops, then minimized again. Nothing is activated
+    // (minimizing a window that is not the active one leaves the focus).
+    function sendBack(window, saved) {
+        if (saved.output && Workspace.screens.indexOf(saved.output) >= 0) {
+            Workspace.sendClientToScreen(window, saved.output)
+        }
+        if (saved.desktops) {
+            window.desktops = saved.desktops
+        }
+        if (saved.minimized && !window.minimized) {
+            window.minimized = true
+        }
     }
 
     // Whether a window fills its tile (inside it, short of the tile's
