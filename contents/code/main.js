@@ -10,7 +10,8 @@
  * The KWin Window properties Snap Assist reads. A missing one counts as failing.
  * @typedef {{normalWindow?: boolean, resizeable?: boolean, fullScreen?: boolean,
  *     minimized?: boolean, skipTaskbar?: boolean, skipSwitcher?: boolean, output?: any,
- *     onAllDesktops?: boolean, desktops?: any[], deleted?: boolean}} AssistWindow
+ *     onAllDesktops?: boolean, desktops?: any[], deleted?: boolean,
+ *     keepAbove?: boolean, transient?: boolean, transientFor?: any}} AssistWindow
  */
 /** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
 /**
@@ -557,6 +558,58 @@ function topLayer(snappedZone, tiled) {
         above.push(zone);
     }
     return { zones: zones, windows: windows };
+}
+
+// Snap groups. The windows that count when deciding whether a snapped window
+// is on top: on the trigger's output and desktop (all-desktops windows
+// included), not minimized, normal, not keep-above, not skip-switcher, not
+// ours. A transient counts as its main window (`transientFor`, followed to the
+// top, at most 8 steps), once, at its highest position. `order` is
+// Workspace.stackingOrder (bottom first); the result is top first.
+/**
+ * @param {AssistWindow[]} order
+ * @param {{output: any, desktop: any, isOwn: function(any): boolean}} ctx
+ * @returns {AssistWindow[]}
+ */
+function groupStack(order, ctx) {
+    /** @type {AssistWindow[]} */
+    var stack = [];
+    for (var i = order.length - 1; i >= 0; i--) {
+        var w = order[i];
+        for (var depth = 0; w && w.transientFor && depth < 8; depth++) w = w.transientFor;
+        if (!w || w.deleted || stack.indexOf(w) >= 0) continue;
+        if (!w.normalWindow || w.minimized || w.keepAbove || w.skipSwitcher || ctx.isOwn(w)) continue;
+        if (w.output !== ctx.output || !assistOnDesktop(w, ctx.desktop)) continue;
+        stack.push(w);
+    }
+    return stack;
+}
+
+// The windows to raise behind a raised snapped window, lowest first so that
+// raising them in turn keeps their order. `tiled`: the other quick-tiled
+// windows on the monitor and desktop from the top of the stack, without the
+// trigger.
+/**
+ * @param {string} triggerZone
+ * @param {{window: AssistWindow, zone: string}[]} tiled
+ * @returns {AssistWindow[]}
+ */
+function groupToRaise(triggerZone, tiled) {
+    return topLayer(triggerZone, tiled).windows.slice().reverse();
+}
+
+// Whether the group already sits on top: the trigger first, then exactly the
+// members in any order.
+/**
+ * @param {AssistWindow[]} stack groupStack's result, top first
+ * @param {AssistWindow} trigger
+ * @param {AssistWindow[]} members
+ * @returns {boolean}
+ */
+function isGroupInPlace(stack, trigger, members) {
+    if (stack[0] !== trigger) return false;
+    var next = stack.slice(1, 1 + members.length);
+    return next.length === members.length && members.every(function (m) { return next.indexOf(m) >= 0; });
 }
 
 // A zone change not made by a drag drop: a keyboard quick-tile.
