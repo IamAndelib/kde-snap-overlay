@@ -2813,6 +2813,64 @@ def s_assist_click_on_rebuilt_cards(sb_factory):
                 os.kill(frozen.pid, signal.SIGCONT)
 
 
+def kwin_alive(sb):
+    """Whether the sandbox's KWin is still running."""
+    return sb.procs[1].poll() is None
+
+
+def s_assist_offered_closes_during_arrival(sb_factory):
+    """An offered window closing while a placement's arrival wait runs
+    leaves the cards at once, and KWin survives the end of the wait. The
+    placed D is a frozen client, so only the 300 ms bound ends the wait,
+    and that end moves the cards to another zone window: a card still
+    built for the closed C then crashed KWin (a Repeater building a
+    delegate for a destroyed window, docs/kwin-notes.md)."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        order = offered(sb, caps, ["A"])
+        check(order == ["D", "C", "B"], "setup: cards %s, expected D, C, B" % order)
+        frozen = sb.clients[caps.index("D")]
+        since = len(sb.log_text())
+        os.kill(frozen.pid, signal.SIGSTOP)
+        try:
+            sb.pointer.move(*assist_card_centre(aw["topRight"], 3, 0))
+            time.sleep(0.1)
+            sb.pointer.button(True)
+            time.sleep(0.03)
+            sb.pointer.button(False)
+            # About 50 ms into D's wait (300 ms at most).
+            time.sleep(0.05)
+            sb.probe("win('C').closeWindow(); return 1")
+            time.sleep(0.8)
+            lines = assist_lines(sb, since)
+            check(lines[:1] == ["place topRight tiled"], "setup: D's card placed %s" % lines)
+            # The wait's end works the offer out again (logged), or KWin
+            # dies on it (KCrash may hold the process a moment).
+            wait_for(lambda: not kwin_alive(sb) or "[kde-snap-overlay] assist offer" in sb.log_text()[since:], 5)
+            time.sleep(0.3)
+            check(kwin_alive(sb), "KWin died (exit %s) when D's arrival wait ended after the offered C closed in it"
+                  % sb.procs[1].poll())
+            check(not near(rect(sb.window("D")["geo"]), zone_rect(g, "topRight")),
+                  "setup: the frozen D filled its tile, so no arrival wait ran")
+            # C closed inside D's wait: its removal is logged before the
+            # offer worked out when the wait ended.
+            log = sb.log_text()[since:]
+            removed = log.find("[kde-snap-overlay] sizes removed")
+            check(0 <= removed < log.find("[kde-snap-overlay] assist offer"),
+                  "setup: C did not close inside D's arrival wait (log %s)" % assist_lines(sb, since))
+        finally:
+            os.kill(frozen.pid, signal.SIGCONT)
+        time.sleep(0.5)
+        check(kwin_alive(sb), "KWin died (exit %s) after D's client was thawed" % sb.procs[1].poll())
+        check(sb.window("C") is None, "setup: C did not close")
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "after D's arrival wait: assist windows %s, expected bottomLeft and bottomRight" % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", [])], "after the offered C closed and D's wait ended")
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3066,6 +3124,7 @@ SCENARIOS = [
     s_assist_snap_chain_timing,
     s_assist_pick_during_arrival,
     s_assist_click_on_rebuilt_cards,
+    s_assist_offered_closes_during_arrival,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,
