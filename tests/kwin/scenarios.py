@@ -2040,6 +2040,43 @@ def s_assist_minimized_offered_window(sb_factory):
         check(active_caption(sb) == second, "active %s, expected the placed %s" % (active_caption(sb), second))
 
 
+def s_assist_ends_when_snapped_minimized(sb_factory):
+    """The snapped window minimized ends the assist (KWin keeps a minimized
+    window in its tile, so it would stay open over a hidden window): its
+    windows go, nothing is placed or activated by the script. The snapped
+    window is not the active one here (a window the assist placed is), so
+    KWin's hand-over of the focus does not end it first, as it does when the
+    active window is minimized: only its minimizing does."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s not placed top-right (at %s)" % (picked, sb.window(picked)["geo"]))
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: assist windows %s after the pick" % sorted(assist_windows(sb)))
+        sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(picked))
+        check(wait_for(lambda: active_caption(sb) == picked), "setup: %s not active" % picked)
+        time.sleep(0.3)
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: activating the placed %s ended the assist: %s" % (picked, sorted(assist_windows(sb))))
+        before = {c: rect(sb.window(c)["geo"]) for c in caps if c != "A"}
+        since = len(sb.log_text())
+        sb.probe("win('A').minimized = true; return 1")
+        check(wait_for(lambda: not sb.window("A")["visible"]), "setup: A did not minimize")
+        gone = wait_for(lambda: not assist_left(sb), timeout=2.0)
+        shot(sb, "assist-snapped-minimized")
+        check(gone, "assist windows %s left after the snapped A was minimized" % assist_left(sb))
+        time.sleep(0.5)
+        lines = assist_lines(sb, since)
+        check([line for line in lines if line.startswith(("place ", "end "))] == ["end snapped minimized"],
+              "expected the assist to end as 'snapped minimized' and nothing placed: %s" % lines)
+        check({c: rect(sb.window(c)["geo"]) for c in before} == before, "windows moved")
+        check(not sb.window("A")["visible"], "A was unminimized")
+        check(active_caption(sb) == picked, "active %s, expected %s unchanged" % (active_caption(sb), picked))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def _layered(sb, tiled):
     """One monitor; each (caption, zone) of `tiled` opened and quick-tiled
     in turn (each on top of the ones before) while the setting is still
@@ -2796,6 +2833,7 @@ SCENARIOS = [
     s_assist_desktop_switch_ends,
     s_assist_dim_inactive,
     s_assist_minimized_offered_window,
+    s_assist_ends_when_snapped_minimized,
     s_assist_layered_quarter_over_half,
     s_assist_layered_three_layers,
     s_assist_scope_all_desktops,
