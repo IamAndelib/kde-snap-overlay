@@ -1477,6 +1477,27 @@ test('each offered window carries its badges, in card order, logged on every ref
     assert.deepEqual(st(env, 'assistBadges'), [])
 })
 
+// The assist's own windows (internal: KWin's InternalWindow keeps pid -1)
+// go on its desktop and get none of the per-window hooks, which could never
+// act for them; a client window with such a title is hooked up as any other.
+test('the assist\'s own windows get no per-window hooks', () => {
+    const { env } = openOnRight()
+    const ours = mkWindow(env.Workspace)
+    Object.assign(ours, { pid: -1, caption: 'kde-snap-overlay assist right' })
+    env.Workspace.windowAdded.emit(ours)
+    assert.deepEqual(ours.desktops, [D1], 'kept on the assist\'s desktop')
+    for (const s of ['interactiveMoveResizeStarted', 'interactiveMoveResizeFinished', 'requestedTileChanged',
+        'maximizedAboutToChange', 'frameGeometryChanged', 'minimizedChanged', 'desktopsChanged']) {
+        assert.equal(ours[s].hs.length, 0, s + ' not connected')
+    }
+    assert.equal(ours.outputChanged.hs.length, 1, 'only keepOnAssistDesktop follows its output')
+    const client = mkWindow(env.Workspace)
+    Object.assign(client, { pid: 4242, caption: 'kde-snap-overlay assist right' })
+    env.Workspace.windowAdded.emit(client)
+    assert.equal(client.interactiveMoveResizeStarted.hs.length, 1, 'a client window gets its hooks')
+    assert.equal(client.frameGeometryChanged.hs.length, 1)
+})
+
 // An equal list assigned again still notifies (SnapAssist drops a card
 // drag, every zone window and card re-evaluates): a refresh that finds the
 // same zones, windows and badges keeps the lists it has, and one that

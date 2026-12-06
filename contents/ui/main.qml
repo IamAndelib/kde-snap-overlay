@@ -500,7 +500,11 @@ PlasmaCore.Dialog {
             if (assistActive && window) {
                 keepOnAssistDesktop(window)
             }
-            if (!window || !window.normalWindow) {
+            // Snap Assist's own windows (internal, Window::pid -1, and titled
+            // so) are never dragged, tiled or offered: none of the hooks
+            // below would ever act for them, and an assist adds one per lit
+            // zone plus the drag copy.
+            if (!window || !window.normalWindow || isAssistWindow(window)) {
                 return
             }
             // KWin tiles only resizable windows (Tile::manage) and skips the
@@ -577,6 +581,13 @@ PlasmaCore.Dialog {
         } catch (e) {
             // This window simply gets no popup.
         }
+    }
+
+    // One of Snap Assist's own windows: an internal window (KWin's
+    // InternalWindow keeps Window::pid's -1; a client's is its process)
+    // titled with the assist's prefix.
+    function isAssistWindow(window) {
+        return window.pid === -1 && String(window.caption).indexOf(Logic.ASSIST_TITLE_PREFIX) === 0
     }
 
     // Snap Assist's own windows (the lit zones, the drag copy) go on the
