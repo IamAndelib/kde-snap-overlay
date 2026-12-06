@@ -1587,9 +1587,19 @@ test('the assist\'s own windows get no per-window hooks', () => {
         assert.equal(ours[s].hs.length, 0, s + ' not connected')
     }
     assert.equal(ours.outputChanged.hs.length, 1, 'only keepOnAssistDesktop follows its output')
+    assert.notEqual(ours.keepAbove, true, 'a zone window is not keep-above')
+    // The drag copy is keep-above: KWin's Slide Back skips keep-above
+    // windows, so raising it over the zone windows slides none of them
+    // (tests/kwin s_assist_drag_slide_back).
+    const copy = mkWindow(env.Workspace)
+    Object.assign(copy, { pid: -1, caption: 'kde-snap-overlay assist drag' })
+    env.Workspace.windowAdded.emit(copy)
+    assert.equal(copy.keepAbove, true, 'the drag copy is keep-above')
+    assert.deepEqual(copy.desktops, [D1], 'and kept on the assist\'s desktop')
     const client = mkWindow(env.Workspace)
-    Object.assign(client, { pid: 4242, caption: 'kde-snap-overlay assist right', desktops: [D1, D2] })
+    Object.assign(client, { pid: 4242, caption: 'kde-snap-overlay assist drag', desktops: [D1, D2] })
     env.Workspace.windowAdded.emit(client)
+    assert.notEqual(client.keepAbove, true, 'a client window titled so is left alone')
     assert.equal(client.interactiveMoveResizeStarted.hs.length, 1, 'a client window gets its hooks')
     assert.equal(client.frameGeometryChanged.hs.length, 1)
     // Not kept on the assist's desktop: a client's desktops are its own.
