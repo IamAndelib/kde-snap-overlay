@@ -1212,6 +1212,13 @@ PlasmaCore.Dialog {
         assistOwnTileChange = true
         try {
             bringHere(window, saved)
+            // A tile can still list a window that has left its desktop
+            // (setDesktops has no tile code), and Tile::manage returns at
+            // once for a window its tile lists, tiling nothing: drop that
+            // stale listing first (docs/kwin-notes.md).
+            if (tile && window.tile !== tile && tile.windows.indexOf(window) >= 0) {
+                tile.unmanage(window)
+            }
             // Never tiled hidden: a window rule can keep it minimized.
             placed = !!(tile && !window.minimized && tile.manage(window))
         } catch (e) {
