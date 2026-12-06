@@ -1015,28 +1015,51 @@ PlasmaCore.Dialog {
 
     // The empty zones ({id, rect: the tile's, lit: what the assist lights},
     // reading order) and the windows to offer for them (stacking order, top
-    // first), from KWin's quick tiles now. A
-    // tile is occupied by a window in it that is on the desktop and not
-    // minimized; the snapped window's own zone always is.
+    // first), from KWin's quick tiles now. Only the visible top layer
+    // occupies its zone (Logic.topLayer): the snapped window, then each
+    // quick-tiled window on the desktop and not minimized that no window
+    // above it overlaps. A covered window is offered like any other.
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop) {
-        var occupiedZones = [snappedZone]
-        var occupiedWindows = [snapped]
+        // The tiled windows, each with the zone of its own tile (a window
+        // can be listed in several), else the first tile listing it.
+        var held = []
+        var heldZones = []
         for (var i = 0; i < Logic.ZONE_IDS.length; i++) {
             var id = Logic.ZONE_IDS[i]
-            var held = tiles[id] ? tiles[id].windows : null
-            for (var k = 0; held && k < held.length; k++) {
-                var w = held[k]
-                if (!w || w.minimized || !isOnDesktop(w, desktop)) {
+            var listed = tiles[id] ? tiles[id].windows : null
+            for (var k = 0; listed && k < listed.length; k++) {
+                var w = listed[k]
+                if (!w || w === snapped || held.indexOf(w) >= 0 || w.minimized || !isOnDesktop(w, desktop)) {
                     continue
                 }
-                if (occupiedZones.indexOf(id) < 0) {
-                    occupiedZones.push(id)
+                var zone = id
+                for (var t = 0; t < Logic.ZONE_IDS.length; t++) {
+                    if (tiles[Logic.ZONE_IDS[t]] && tiles[Logic.ZONE_IDS[t]] === w.tile) {
+                        zone = Logic.ZONE_IDS[t]
+                    }
                 }
-                if (occupiedWindows.indexOf(w) < 0) {
-                    occupiedWindows.push(w)
-                }
+                held.push(w)
+                heldZones.push(zone)
             }
         }
+        // In stacking order from the top; any not in the stack below them.
+        var order = Workspace.stackingOrder
+        var tiled = []
+        for (var s = order.length - 1; s >= 0; s--) {
+            var at = held.indexOf(order[s])
+            if (at >= 0) {
+                tiled.push({ window: held[at], zone: heldZones[at] })
+                held[at] = null
+            }
+        }
+        for (var r = 0; r < held.length; r++) {
+            if (held[r]) {
+                tiled.push({ window: held[r], zone: heldZones[r] })
+            }
+        }
+        var layer = Logic.topLayer(snappedZone, tiled)
+        var occupiedZones = layer.zones
+        var occupiedWindows = [snapped].concat(layer.windows)
         var empty = []
         var zones = Logic.assistZones(source, snappedZone, cardZones, occupiedZones)
         for (var j = 0; j < zones.length; j++) {
@@ -1052,7 +1075,6 @@ PlasmaCore.Dialog {
         }
         var offered = []
         var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows }
-        var order = Workspace.stackingOrder
         for (var n = order.length - 1; n >= 0; n--) {
             if (assistExcluded.indexOf(order[n]) < 0 && Logic.isAssistCandidate(order[n], ctx)) {
                 offered.push(order[n])

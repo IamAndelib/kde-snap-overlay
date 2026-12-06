@@ -2032,6 +2032,76 @@ def s_assist_minimized_offered_window(sb_factory):
         check(active_caption(sb) == second, "active %s, expected the placed %s" % (active_caption(sb), second))
 
 
+def _layered(sb, tiled):
+    """One monitor; each (caption, zone) of `tiled` opened and quick-tiled
+    in turn (each on top of the ones before) while the setting is still
+    off, then Snap Assist turned on and D opened on top, active."""
+    g = screen_of(sb, "Virtual-0")
+    for i, (caption, zone) in enumerate(tiled):
+        sb.open_window(caption, 200 + 60 * i, 150 + 50 * i, 700, 450)
+        sb.probe("workspace.activeWindow = win(%s); workspace.slotWindowQuickTile%s(); return 1"
+                 % (json.dumps(caption), zone[0].upper() + zone[1:]))
+        sb.settle(0.3)
+        check(near(rect(sb.window(caption)["geo"]), zone_rect(g, zone)), "setup: %s not tiled %s (%s)"
+              % (caption, zone, sb.window(caption)["geo"]))
+    sb.set_script_config(snapAssist="true")
+    sb.reconfigure()
+    sb.open_window("D", 400, 300, 600, 400)
+    caps = [c for c, _ in tiled] + ["D"]
+    check(stacking(sb, caps) == caps, "setup: stacking %s, expected %s" % (stacking(sb, caps), caps))
+    check(active_caption(sb) == "D", "setup: D is not the active window (%s)" % active_caption(sb))
+    return g
+
+
+def _layered_pick(sb, g, zone, picked):
+    """The assist open on `zone` alone with one card, `picked`: clicking it
+    tiles `picked` there in KWin's tile, ends the assist and activates it."""
+    aw = assist_on(sb, [zone])
+    check(aw is not None, "assist windows %s, expected %s alone" % (sorted(assist_windows(sb)), zone))
+    check(near(rect(aw[zone]["geo"]), lit_rect(g, zone)),
+          "assist window %s at %s, expected %s" % (zone, aw[zone]["geo"], lit_rect(g, zone)))
+    check(assist_opens(sb) and assist_opens(sb)[-1].split("windows=")[-1].split()[0] == "1",
+          "expected one window offered (%s): %s" % (picked, assist_opens(sb)))
+    shot(sb, "assist-layered-%s" % zone)
+    click(sb, *assist_card_centre(aw[zone], 1, 0))
+    w = sb.window(picked)
+    check(w["tile"] is not None and near(rect(w["tile"]), zone_rect(g, zone)) and near(rect(w["geo"]), zone_rect(g, zone)),
+          "%s at %s (tile %s), expected KWin's %s tile %s" % (picked, w["geo"], w["tile"], zone, zone_rect(g, zone)))
+    check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+    check(active_caption(sb) == picked, "active %s, expected the placed %s" % (active_caption(sb), picked))
+
+
+def s_assist_layered_quarter_over_half(sb_factory):
+    """Layered tiling, the owner's case: A left and C right, then D snapped
+    top-left over A (Meta+Left, Meta+Up). Only the visible top layer counts:
+    the bottom-left quarter, where A shows through, lights with A's card
+    (C, on top of its half, is not offered); a click tiles A there, the
+    assist ends and A is active."""
+    with sb_factory(outputs=1) as sb:
+        g = _layered(sb, [("A", "left"), ("C", "right")])
+        p = sb.pointer
+        for pressed, key in ((True, KEY_LEFTMETA), (True, KEY_LEFT), (False, KEY_LEFT), (True, KEY_UP),
+                             (False, KEY_UP), (False, KEY_LEFTMETA)):
+            p.key(pressed, key)
+            time.sleep(0.01)
+        _layered_pick(sb, g, "bottomLeft", "A")
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "topLeft")) and
+              near(rect(sb.window("C")["geo"]), zone_rect(g, "right")),
+              "D at %s and C at %s, expected top-left and right" % (sb.window("D")["geo"], sb.window("C")["geo"]))
+
+
+def s_assist_layered_three_layers(sb_factory):
+    """Three layers: A left, B top-left over A, then D snapped right
+    (Meta+Right). B covers A, so A's half does not count: the bottom-left
+    quarter lights with A's card, B's quarter stays taken."""
+    with sb_factory(outputs=1) as sb:
+        g = _layered(sb, [("A", "left"), ("B", "topLeft")])
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile D right (%s)"
+              % sb.window("D")["geo"])
+        _layered_pick(sb, g, "bottomLeft", "A")
+
+
 def s_assist_placed_window_closes(sb_factory):
     """A window the assist placed closing while it is still open lights its
     zone again at once: KWin's tiles drop a closing window (Tile::unmanage)
@@ -2146,6 +2216,8 @@ SCENARIOS = [
     s_assist_desktop_switch_ends,
     s_assist_dim_inactive,
     s_assist_minimized_offered_window,
+    s_assist_layered_quarter_over_half,
+    s_assist_layered_three_layers,
     s_assist_placed_window_closes,
     s_assist_thumbnails_freed,
 ]

@@ -530,6 +530,35 @@ function assistZones(source, snapped, cardZones, occupied) {
     return readingOrder(out);
 }
 
+// The visible top layer of layered quick tiling. `tiled` lists the other
+// quick-tiled windows on that monitor and desktop (not minimized) with their
+// zones, in stacking order from the top; the snapped zone counts as above
+// them all. A window is kept when its zone overlaps no zone of a window above
+// it, kept or not (a covered window still covers what lies below it).
+// `zones`: the snapped zone and the kept windows' zones, for assistZones;
+// `windows`: the kept windows, which are not offered.
+/**
+ * @param {string} snappedZone
+ * @param {{window: any, zone: string}[]} tiled
+ * @returns {{zones: string[], windows: any[]}}
+ */
+function topLayer(snappedZone, tiled) {
+    var above = [snappedZone];
+    var zones = [snappedZone];
+    /** @type {any[]} */
+    var windows = [];
+    for (var i = 0; i < tiled.length; i++) {
+        var zone = tiled[i].zone;
+        var covered = above.some(function (z) { return zonesOverlap(z, zone); });
+        if (!covered) {
+            windows.push(tiled[i].window);
+            if (zones.indexOf(zone) < 0) zones.push(zone);
+        }
+        above.push(zone);
+    }
+    return { zones: zones, windows: windows };
+}
+
 // A zone change not made by a drag drop: a keyboard quick-tile.
 /**
  * @param {string} prevZone
