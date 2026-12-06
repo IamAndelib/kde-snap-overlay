@@ -1,0 +1,3 @@
+# Keep the test tooling out of GitHub's language bar, so it shows what ships
+# (QML and JavaScript in contents/). The tests stay in the repo.
+tests/** linguist-detectable=false
