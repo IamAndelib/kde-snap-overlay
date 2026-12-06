@@ -2077,6 +2077,38 @@ def s_assist_ends_when_snapped_minimized(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_assist_ends_when_snapped_moves_desktop(sb_factory):
+    """The snapped window sent to another desktop while the assist is open
+    on desktop 1 ends it (the window is hidden there, still in its tile),
+    with nothing placed or activated. A window the assist placed is the
+    active one, so KWin's hand-over of the focus cannot end it first."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, desktops=2, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s not placed top-right (at %s)" % (picked, sb.window(picked)["geo"]))
+        sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(picked))
+        check(wait_for(lambda: active_caption(sb) == picked), "setup: %s not active" % picked)
+        time.sleep(0.3)
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: activating the placed %s ended the assist: %s" % (picked, sorted(assist_windows(sb))))
+        before = {c: rect(sb.window(c)["geo"]) for c in caps if c != "A"}
+        since = len(sb.log_text())
+        sb.probe("win('A').desktops = [workspace.desktops[1]]; return 1")
+        check(wait_for(lambda: "Desktop 2" in sb.window("A")["desktops"]), "setup: A did not move to desktop 2")
+        gone = wait_for(lambda: not assist_left(sb), timeout=2.0)
+        shot(sb, "assist-snapped-desktop")
+        check(gone, "assist windows %s left after the snapped A moved to desktop 2" % assist_left(sb))
+        time.sleep(0.5)
+        lines = assist_lines(sb, since)
+        check([line for line in lines if line.startswith(("place ", "end "))] == ["end snapped desktop"],
+              "expected the assist to end as 'snapped desktop' and nothing placed: %s" % lines)
+        check({c: rect(sb.window(c)["geo"]) for c in before} == before, "windows moved")
+        check(active_caption(sb) == picked, "active %s, expected %s unchanged" % (active_caption(sb), picked))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def _layered(sb, tiled):
     """One monitor; each (caption, zone) of `tiled` opened and quick-tiled
     in turn (each on top of the ones before) while the setting is still
@@ -2708,6 +2740,34 @@ def s_assist_snapped_closes_in_settle(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_assist_snapped_minimized_in_settle(sb_factory):
+    """A window snapped and minimized within the 150 ms settle wait opens no
+    assist (it would be open over a hidden window); the next snap opens one
+    as usual."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.watch_tiles()
+        since = len(sb.log_text())
+        # One probe: the snap's tile change and the minimize run back to back.
+        sb.probe("workspace.activeWindow = win('A'); workspace.slotWindowQuickTileLeft();"
+                 " win('A').minimized = true; return 1")
+        check(wait_for(lambda: not sb.window("A")["visible"]), "setup: A did not minimize")
+        log = sb.log_text()[since:]
+        check("KSOTILE A" in log and sb.window("A")["tile"] is not None, "setup: A was not snapped (no KSOTILE A)")
+        time.sleep(0.8)
+        check(not assist_left(sb) and not assist_opens(sb),
+              "an assist opened for the snapped A that was minimized within the settle wait: %s, log %s"
+              % (assist_left(sb), assist_lines(sb, since)))
+        sb.probe("workspace.activeWindow = win('C'); return 1")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("C")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile C left")
+        check(assist_on(sb, ["right"]) is not None, "no assist after the next snap: %s" % assist_lines(sb, since))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_setting_off_mid_assist(sb_factory):
     """Snap Assist turned off by a reconfigure while an assist is open ends
     it ("setting") with nothing placed or activated, and a snap opens none
@@ -2834,6 +2894,7 @@ SCENARIOS = [
     s_assist_dim_inactive,
     s_assist_minimized_offered_window,
     s_assist_ends_when_snapped_minimized,
+    s_assist_ends_when_snapped_moves_desktop,
     s_assist_layered_quarter_over_half,
     s_assist_layered_three_layers,
     s_assist_scope_all_desktops,
@@ -2849,6 +2910,7 @@ SCENARIOS = [
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,
+    s_assist_snapped_minimized_in_settle,
     s_assist_setting_off_mid_assist,
     s_assist_setting_off_in_settle,
 ]

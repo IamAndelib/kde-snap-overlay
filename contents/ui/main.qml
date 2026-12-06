@@ -541,11 +541,14 @@ PlasmaCore.Dialog {
             // still tile a minimized one, hidden): worked out again. Not
             // for the assist's own moves while it places a window.
             // The snapped window minimized (KWin keeps it in its tile, hidden)
-            // ends the assist, nothing activated.
+            // or moved off the assist's desktop (not on all of them) ends the
+            // assist, nothing activated.
             var assistChanged = function() {
                 if (assistActive && !assistOwnTileChange && window === assistSnapped) {
                     if (window.minimized) {
                         endAssist("snapped minimized")
+                    } else if (assistDesktop && !isOnDesktop(window, assistDesktop)) {
+                        endAssist("snapped desktop")
                     }
                     return
                 }
@@ -1148,14 +1151,15 @@ PlasmaCore.Dialog {
         try {
             var zone = quickZoneOf(window)
             var tiles = zone !== "" ? Logic.quickTilesOf(window.tile) : null
-            if (!tiles || tiles[zone] !== window.tile) {
+            var screen = window.output
+            var desktop = desktopFor(screen)
+            if (!tiles || tiles[zone] !== window.tile || window.minimized
+                || (desktop && !isOnDesktop(window, desktop))) {
                 if (debugLog) {
-                    console.info("[kde-snap-overlay] assist skipped, the window left its quick tile")
+                    console.info("[kde-snap-overlay] assist skipped, the window left its quick tile, was minimized or left the desktop")
                 }
                 return
             }
-            var screen = window.output
-            var desktop = desktopFor(screen)
             endAssist("snap")
             assistExcluded = []
             var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop)

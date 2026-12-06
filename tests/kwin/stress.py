@@ -393,6 +393,9 @@ class Run:
                        % (a["screen"], a["snapped"], a["zone"], s["tile"]))
         if s is not None and s["minimized"]:
             out.append("the assist is still open after the snapped %s was minimized" % a["snapped"])
+        if s is not None and a["desktop"] is not None and not on_desktop(s, a["desktop"]):
+            out.append("the assist is still open after the snapped %s left %s (on %s)"
+                       % (a["snapped"], a["desktop"], s["desktops"]))
         if a["desktop"] is not None and screens[a["screen"]]["desktop"] != a["desktop"]:
             out.append("the assist is still open after %s switched from %s to %s"
                        % (a["screen"], a["desktop"], screens[a["screen"]]["desktop"]))
