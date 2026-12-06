@@ -3092,6 +3092,47 @@ def s_assist_occupier_leaves_relights(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_assist_placed_focused_closes(sb_factory):
+    """A placed window that took the focus, then closes, lights its zone
+    again and the assist stays open: KWin hands the focus to the snapped
+    window first (activateNextWindow), which is no focus change of the
+    user's. A click into the snapped window while a placed one has the
+    focus still ends it ("focus")."""
+    caps = ["B", "C", "D", "A"]
+    for action in ("close", "click"):
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+            placed = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+            check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None, "setup %s: assist windows %s after the pick"
+                  % (action, sorted(assist_windows(sb))))
+            tr = zone_rect(g, "topRight")
+            click(sb, tr[0] + tr[2] / 2, tr[1] + tr[3] / 2)
+            check(active_caption(sb) == placed, "setup %s: a click did not focus the placed %s (%s)"
+                  % (action, placed, active_caption(sb)))
+            since = len(sb.log_text())
+            check(set(assist_windows(sb)) == {"bottomLeft", "bottomRight"}, "setup %s: the click ended the assist: %s"
+                  % (action, assist_lines(sb, since)))
+            if action == "close":
+                sb.probe("win(%s).closeWindow(); return 1" % json.dumps(placed))
+            else:
+                tl = zone_rect(g, "topLeft")
+                click(sb, tl[0] + tl[2] / 2, tl[1] + tl[3] / 2)
+            time.sleep(0.5)
+            lines = assist_lines(sb, since)
+            if action == "click":
+                check(lines == ["end focus"] and not assist_left(sb),
+                      "a click into the snapped A while %s had the focus: %s, assist windows %s, expected it to end"
+                      % (placed, lines, assist_left(sb)))
+                continue
+            check(active_caption(sb) == "A", "setup %s: KWin handed the focus to %s, not A" % (action, active_caption(sb)))
+            check(not [line for line in lines if line.startswith("end ")],
+                  "the placed %s that had the focus closed: the assist ended (%s)" % (placed, lines))
+            check(assist_on(sb, ["topRight", "bottomLeft", "bottomRight"]) is not None,
+                  "after the focused %s closed: assist windows %s, expected its zone lit again"
+                  % (placed, sorted(assist_windows(sb))))
+            check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3350,6 +3391,7 @@ SCENARIOS = [
     s_assist_follows_split_resize,
     s_assist_rule_kept_maximized_refused,
     s_assist_occupier_leaves_relights,
+    s_assist_placed_focused_closes,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,
