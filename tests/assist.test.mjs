@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, isKeyboardSnap,' +
+    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, isKeyboardSnap,' +
     ' isAssistCandidate, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
     ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect }')()
 
@@ -42,6 +42,73 @@ test('assistZones: card snaps offer only wholly empty zones', () => {
     assert.deepEqual(Logic.assistZones('card', 'topRight', card, ['topRight', 'left']), ['bottomRight'])
     assert.deepEqual(Logic.assistZones('card', 'left', ['left', 'right'], ['left', 'topRight']), [])
     assert.deepEqual(Logic.assistZones('card', 'nope', ['nope', 'left'], ['nope']), [])
+})
+
+// Layered tiling: only the visible top layer occupies its zone. `tiled` is
+// the other quick-tiled windows in stacking order, top first.
+test('topLayer: the owner\'s case, a quarter snapped over a half', () => {
+    const A = { name: 'A' }, C = { name: 'C' }
+    const layer = Logic.topLayer('topLeft', [{ window: C, zone: 'right' }, { window: A, zone: 'left' }])
+    assert.deepEqual(layer.zones, ['topLeft', 'right'])
+    assert.deepEqual(layer.windows, [C])
+    assert.deepEqual(Logic.assistZones('kwin', 'topLeft', [], layer.zones), ['bottomLeft'])
+})
+
+test('topLayer: a quarter over a half with the other side empty', () => {
+    const A = { name: 'A' }
+    const layer = Logic.topLayer('topLeft', [{ window: A, zone: 'left' }])
+    assert.deepEqual(layer.zones, ['topLeft'])
+    assert.deepEqual(layer.windows, [])
+    assert.deepEqual(Logic.assistZones('kwin', 'topLeft', [], layer.zones), ['topRight', 'bottomLeft', 'bottomRight'])
+})
+
+test('topLayer: two windows in the same half, the upper one occupies it', () => {
+    const X = { name: 'X' }, Y = { name: 'Y' }
+    const layer = Logic.topLayer('right', [{ window: X, zone: 'left' }, { window: Y, zone: 'left' }])
+    assert.deepEqual(layer.zones, ['right', 'left'])
+    assert.deepEqual(layer.windows, [X])
+})
+
+test('topLayer: three layers, a covered window still covers what lies below it', () => {
+    const A = { name: 'A' }, B = { name: 'B' }
+    const layer = Logic.topLayer('right', [{ window: B, zone: 'topLeft' }, { window: A, zone: 'left' }])
+    assert.deepEqual(layer.zones, ['right', 'topLeft'])
+    assert.deepEqual(layer.windows, [B])
+    assert.deepEqual(Logic.assistZones('kwin', 'right', [], layer.zones), ['bottomLeft'])
+    // W lies under A, which the snapped quarter covers: W stays covered.
+    const W = { name: 'W' }
+    const deep = Logic.topLayer('topLeft', [{ window: A, zone: 'left' }, { window: W, zone: 'bottomLeft' }])
+    assert.deepEqual(deep.zones, ['topLeft'])
+    assert.deepEqual(deep.windows, [])
+})
+
+test('topLayer: the snapped window is the top layer whatever the stacking order', () => {
+    const X = { name: 'X' }, Y = { name: 'Y' }
+    const layer = Logic.topLayer('topLeft', [{ window: X, zone: 'left' }, { window: Y, zone: 'topRight' }])
+    assert.deepEqual(layer.zones, ['topLeft', 'topRight'])
+    assert.deepEqual(layer.windows, [Y])
+    const same = Logic.topLayer('right', [{ window: X, zone: 'right' }])
+    assert.deepEqual(same.zones, ['right'])
+    assert.deepEqual(same.windows, [])
+})
+
+test('topLayer: without overlaps every tiled window is kept (3a unchanged)', () => {
+    const A = { name: 'A' }, B = { name: 'B' }, C = { name: 'C' }
+    const cases = [
+        ['left', [], ['left'], []],
+        ['left', [{ window: A, zone: 'topRight' }], ['left', 'topRight'], [A]],
+        ['topLeft', [{ window: A, zone: 'right' }], ['topLeft', 'right'], [A]],
+        ['topLeft', [{ window: A, zone: 'bottomLeft' }, { window: B, zone: 'topRight' }],
+            ['topLeft', 'bottomLeft', 'topRight'], [A, B]],
+        ['top', [{ window: A, zone: 'bottom' }], ['top', 'bottom'], [A]],
+        ['bottomRight', [{ window: A, zone: 'topLeft' }, { window: B, zone: 'topRight' }, { window: C, zone: 'bottomLeft' }],
+            ['bottomRight', 'topLeft', 'topRight', 'bottomLeft'], [A, B, C]]
+    ]
+    for (const [snapped, tiled, zones, windows] of cases) {
+        const layer = Logic.topLayer(snapped, tiled)
+        assert.deepEqual(layer.zones, zones, snapped)
+        assert.deepEqual(layer.windows, windows, snapped)
+    }
 })
 
 test('isKeyboardSnap: a zone change to a real zone', () => {

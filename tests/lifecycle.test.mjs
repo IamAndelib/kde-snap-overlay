@@ -1342,6 +1342,53 @@ test('a tile holding only a minimized window or another desktop\'s window is emp
     assert.deepEqual(st(env, 'assistWindows'), [d])
 })
 
+// Layered tiling: A left and C right, then D snapped to the top-left quarter
+// over A. Only the visible top layer occupies its zone, so the bottom-left
+// quarter (A showing through) is empty and A, covered, is offered.
+test('a window covered by a newer snap is offered and its visible quarter lights', () => {
+    const env = assistSetup()
+    const [a, c, d] = [addWindow(env), addWindow(env), addWindow(env)]
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    env.placeInTile(a, tiles.left)
+    env.placeInTile(c, tiles.right)
+    keySnap(env, d, 'topLeft')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['bottomLeft'])
+    assert.deepEqual(st(env, 'assistWindows'), [a], 'the covered window, not C on top of its half')
+    assert.equal(call(env, 'placeInZone', a, 'bottomLeft'), true)
+    assert.deepEqual(env.manages, [{ zone: 'bottomLeft', window: a }])
+    assert.equal(a.tile, tiles.bottomLeft)
+    assert.equal(st(env, 'assistActive'), false, 'every zone filled')
+    assert.ok(assistEnds(env).at(-1).includes('done'))
+    assert.equal(env.Workspace.activeWindow, a)
+})
+
+test('of two windows in the same half, the upper one occupies it and the lower one is offered', () => {
+    const env = assistSetup()
+    // Y first, so X is above it in the stacking order.
+    const [y, x, d] = [addWindow(env), addWindow(env), addWindow(env)]
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    env.placeInTile(y, tiles.left)
+    env.placeInTile(x, tiles.left)
+    keySnap(env, d, 'topRight')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['bottomRight'])
+    assert.deepEqual(st(env, 'assistWindows'), [y], 'the covered Y, not X on top of the half')
+})
+
+test('a window listed in several quick tiles counts in the zone of its own tile', () => {
+    const env = assistSetup()
+    const [c, b, d] = [addWindow(env), addWindow(env), addWindow(env)]
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    env.placeInTile(c, tiles.bottomLeft)
+    tiles.right.windows = tiles.right.windows.concat([c]) // listed there too
+    keySnap(env, d, 'topLeft')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomRight'], 'C holds the bottom-left quarter, not the right half')
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+})
+
 test('clicking a card places it with Tile.manage and raises it without activating', () => {
     const { env, a, b, c, d } = openOnQuarters()
     assert.equal(env.Workspace.activeWindow, a)
