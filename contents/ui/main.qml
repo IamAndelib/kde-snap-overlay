@@ -100,6 +100,8 @@ PlasmaCore.Dialog {
     // Snap Assist: after a snap, offer the other windows on this screen
     // for the remaining empty zones. Opt in, off by default.
     readonly property bool snapAssist: readSetting("snapAssist", false)
+    readonly property int snapAssistScope: readSetting("snapAssistScope", 0)
+    readonly property bool snapAssistMinimized: readSetting("snapAssistMinimized", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
     readonly property int cardW: 130
@@ -1074,13 +1076,14 @@ PlasmaCore.Dialog {
             }
         }
         var offered = []
-        var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows }
+        var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows,
+            scope: snapAssistScope, includeMinimized: snapAssistMinimized, desktopOf: desktopFor }
         for (var n = order.length - 1; n >= 0; n--) {
             if (assistExcluded.indexOf(order[n]) < 0 && Logic.isAssistCandidate(order[n], ctx)) {
                 offered.push(order[n])
             }
         }
-        return { empty: empty, windows: offered }
+        return { empty: empty, windows: Logic.assistOrder(offered, ctx) }
     }
 
     // assistTimer ran out: open the assist for the latest snap, if the

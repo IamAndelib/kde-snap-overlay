@@ -569,19 +569,78 @@ function isKeyboardSnap(prevZone, newZone) {
     return newZone !== "" && newZone !== prevZone;
 }
 
-// Whether a window may be offered for an empty zone. `output` and the
-// entries of `desktops` are compared by identity, like KWin hands them out.
+// Whether `w` is on `desktop` (or on all of them); desktops by identity.
 /**
  * @param {AssistWindow} w
- * @param {{output: any, desktop: any, snapped: any, occupied: any[]}} ctx
+ * @param {any} desktop
+ * @returns {boolean}
+ */
+function assistOnDesktop(w, desktop) {
+    return !!w.onAllDesktops || (!!w.desktops && w.desktops.indexOf(desktop) >= 0);
+}
+
+// Whether a window may be offered for an empty zone. `output` and the
+// entries of `desktops` are compared by identity, like KWin hands them out.
+// ctx.scope picks the places: 0 (default) this desktop on this screen, 1 any
+// desktop on this screen, 2 every screen's own current desktop (desktopOf),
+// 3 everything. Minimized windows only with ctx.includeMinimized.
+/**
+ * @param {AssistWindow} w
+ * @param {{output: any, desktop: any, snapped: any, occupied: any[], scope?: number,
+ *     includeMinimized?: boolean, desktopOf?: function(any): any}} ctx
  * @returns {boolean}
  */
 function isAssistCandidate(w, ctx) {
     if (!w || w === ctx.snapped || ctx.occupied.indexOf(w) >= 0) return false;
-    if (!w.normalWindow || !w.resizeable || w.fullScreen || w.minimized ||
+    if (!w.normalWindow || !w.resizeable || w.fullScreen ||
             w.skipTaskbar || w.skipSwitcher) return false;
-    if (w.output !== ctx.output) return false;
-    return !!w.onAllDesktops || (!!w.desktops && w.desktops.indexOf(ctx.desktop) >= 0);
+    if (w.minimized && !ctx.includeMinimized) return false;
+    var scope = ctx.scope || 0;
+    if (scope === 3) return true;
+    if (scope === 1) return w.output === ctx.output;
+    if (scope === 2) {
+        var current = w.output === ctx.output || !ctx.desktopOf ? ctx.desktop : ctx.desktopOf(w.output);
+        return assistOnDesktop(w, current);
+    }
+    return w.output === ctx.output && assistOnDesktop(w, ctx.desktop);
+}
+
+// The offered windows, those here (this screen, its current desktop, not
+// minimized) first, the rest after; the given order (most recent first)
+// kept inside each group.
+/**
+ * @param {AssistWindow[]} windows
+ * @param {{output: any, desktop: any}} ctx
+ * @returns {AssistWindow[]}
+ */
+function assistOrder(windows, ctx) {
+    var here = [];
+    var elsewhere = [];
+    for (var i = 0; i < windows.length; i++) {
+        var w = windows[i];
+        if (w.output === ctx.output && !w.minimized && assistOnDesktop(w, ctx.desktop)) here.push(w);
+        else elsewhere.push(w);
+    }
+    return here.concat(elsewhere);
+}
+
+// The chips for a card: where the window comes from, in this order:
+// "Minimized", "Other screen", then its desktop's name (not shown when it is
+// on all desktops or on the desktop its screen shows now).
+/**
+ * @param {AssistWindow} w
+ * @param {{output: any, desktop: any, desktopOf?: function(any): any}} ctx
+ * @returns {string[]}
+ */
+function assistBadges(w, ctx) {
+    /** @type {string[]} */
+    var badges = [];
+    if (w.minimized) badges.push("Minimized");
+    var other = w.output !== ctx.output;
+    if (other) badges.push("Other screen");
+    var shown = other && ctx.desktopOf ? ctx.desktopOf(w.output) : ctx.desktop;
+    if (!assistOnDesktop(w, shown) && w.desktops && w.desktops.length > 0) badges.push(w.desktops[0].name);
+    return badges;
 }
 
 // Assist card sizes, in pixels.

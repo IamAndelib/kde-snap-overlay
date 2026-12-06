@@ -9,8 +9,9 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-// The card position drop-downs (kcfg_layoutSlotN, a QComboBox each).
-const SLOT_KEY = /^layoutSlot\d$/
+// The card position drop-downs (kcfg_layoutSlotN, a QComboBox each) and the
+// Snap Assist scope drop-down.
+const SLOT_KEY = /^(layoutSlot\d|snapAssistScope)$/
 
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const read = (p) => readFileSync(ROOT + '/' + p, 'utf8')
@@ -58,7 +59,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 16)
+    assert.equal(Object.keys(q).length, 18)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -143,7 +144,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 16)
+    assert.equal(checked, 18)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -179,6 +180,28 @@ test('each card position is a drop-down: the seven cards in catalogue order, the
         assert.equal(prop(widgetBlock(`label_${k}`), 'text'), `${ordinals[n - 1]} card`, `label_${k} text`)
     }
     assert.deepEqual([1, 2, 3, 4, 5, 6, 7].map((n) => entries[`layoutSlot${n}`].def), ['0', '1', '2', '7', '7', '7', '7'])
+})
+
+test('the Snap Assist scope is a drop-down of the four scopes, the minimized option a check box', () => {
+    const block = new RegExp('<widget class="QComboBox"\\s+name="kcfg_snapAssistScope"[\\s\\S]*?</widget>').exec(ui)?.[0]
+    assert.ok(block, 'kcfg_snapAssistScope combo')
+    const items = [...block.matchAll(/<item>\s*<property name="text">\s*<string>([^<]*)<\/string>/g)].map((m) => unescapeXml(m[1]))
+    assert.deepEqual(items, ['This desktop on this screen', 'All desktops on this screen',
+        'This desktop on every screen', 'Everything'])
+    assert.doesNotMatch(block, /<property name="editable">\s*<bool>true/, 'not editable')
+    assert.equal(Number(/<property name="currentIndex">\s*<number>(\d+)<\/number>/.exec(block)?.[1]), 0)
+    assert.equal(entries.snapAssistScope.type, 'Int')
+    assert.equal(entries.snapAssistScope.def, '0')
+    const body = /name="snapAssistScope"[\s\S]*?<\/entry>/.exec(xml)[0]
+    assert.equal(Number(/<min>(-?\d+)<\/min>/.exec(body)?.[1]), 0)
+    assert.equal(Number(/<max>(-?\d+)<\/max>/.exec(body)?.[1]), 3)
+    assert.equal(prop(widgetBlock('label_snapAssistScope'), 'text'), 'Windows offered:')
+    assert.equal(entries.snapAssistMinimized.type, 'Bool')
+    assert.equal(entries.snapAssistMinimized.def, 'false')
+    assert.equal(prop(widgetBlock('kcfg_snapAssistMinimized'), 'text'), 'Include minimized windows')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('kcfg_snapAssist') < at('kcfg_snapAssistScope') && at('kcfg_snapAssistScope') < at('kcfg_snapAssistMinimized')
+        && at('kcfg_snapAssistMinimized') < at('debugGroup'), 'both sit in the Snap Assist group, after its check box')
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {
