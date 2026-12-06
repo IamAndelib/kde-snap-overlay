@@ -102,6 +102,8 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `highlightDelay`     | 150     | 0–500 | Rest (ms) the cursor must hold on one layout before the fullscreen zone overlay engages. The popup cards highlight instantly either way; `0` engages the overlay instantly (FancyZones' own behavior) |
 | `overlayFadeIn`      | 200     | 0–1000 | Fade-in duration (ms) of the zone overlay — FancyZones' 200ms linear alpha ramp, the overlay's only animation |
 | `snapAssist`         | false   | — | After a snap, light the other empty zones and offer your other windows on this screen for the next one (click a card, or drag it onto a lit zone) |
+| `snapAssistScope`    | 0       | 0–3 | Which windows Snap Assist suggests: `0` this desktop on this screen, `1` all desktops on this screen, `2` this desktop on every screen, `3` everything. Windows from elsewhere are brought here when picked and their cards say where they come from |
+| `snapAssistMinimized` | false  | — | Also suggest minimized windows; picking one restores it into the zone |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 
 ### Layout cards

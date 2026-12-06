@@ -11,7 +11,7 @@ const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, isKeyboardSnap,' +
-    ' isAssistCandidate, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
+    ' isAssistCandidate, assistOrder, assistBadges, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
     ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect }')()
 
 test('zonesOverlap: topology of the quick tiles', () => {
@@ -140,6 +140,91 @@ test('isAssistCandidate: a plain window on this output and desktop, nothing else
     assert.equal(Logic.isAssistCandidate(otherFull, { output, desktop, snapped, occupied: [otherFull] }), false)
     const missing = mk({}); delete missing.resizeable
     assert.equal(Logic.isAssistCandidate(missing, ctx), false)
+})
+
+// Windows for the wider scopes: two outputs, each with its own current desktop.
+const wide = () => {
+    const outA = { n: 'A' }, outB = { n: 'B' }
+    const d1 = { name: 'One' }, d2 = { name: 'Two' }, d3 = { name: 'Three' }
+    const cur = new Map([[outA, d1], [outB, d3]])
+    const snapped = {}
+    const ctx = (o) => Object.assign({ output: outA, desktop: d1, snapped, occupied: [], desktopOf: (out) => cur.get(out) }, o)
+    const mk = (o) => Object.assign({ normalWindow: true, resizeable: true, fullScreen: false, minimized: false,
+        skipTaskbar: false, skipSwitcher: false, output: outA, onAllDesktops: false, desktops: [d1] }, o)
+    return { outA, outB, d1, d2, d3, ctx, mk }
+}
+
+test('isAssistCandidate: scope 0 is this desktop on this screen, also when scope is absent', () => {
+    const { outB, d2, ctx, mk } = wide()
+    for (const c of [ctx(), ctx({ scope: 0 })]) {
+        assert.equal(Logic.isAssistCandidate(mk({}), c), true)
+        assert.equal(Logic.isAssistCandidate(mk({ desktops: [d2] }), c), false)
+        assert.equal(Logic.isAssistCandidate(mk({ output: outB }), c), false)
+    }
+})
+
+test('isAssistCandidate: scope 1 is this screen, any desktop', () => {
+    const { outB, d2, ctx, mk } = wide()
+    const c = ctx({ scope: 1 })
+    assert.equal(Logic.isAssistCandidate(mk({ desktops: [d2] }), c), true)
+    assert.equal(Logic.isAssistCandidate(mk({ onAllDesktops: true, desktops: [] }), c), true)
+    assert.equal(Logic.isAssistCandidate(mk({ output: outB }), c), false)
+})
+
+test('isAssistCandidate: scope 2 is every screen, on that screen\'s own current desktop', () => {
+    const { outB, d1, d2, d3, ctx, mk } = wide()
+    const c = ctx({ scope: 2 })
+    assert.equal(Logic.isAssistCandidate(mk({}), c), true)
+    assert.equal(Logic.isAssistCandidate(mk({ desktops: [d2] }), c), false)
+    assert.equal(Logic.isAssistCandidate(mk({ output: outB, desktops: [d3] }), c), true, 'screen B shows desktop 3')
+    assert.equal(Logic.isAssistCandidate(mk({ output: outB, desktops: [d1] }), c), false, 'not the snapped screen desktop')
+    assert.equal(Logic.isAssistCandidate(mk({ output: outB, onAllDesktops: true, desktops: [] }), c), true)
+})
+
+test('isAssistCandidate: scope 3 is everything', () => {
+    const { outB, d2, ctx, mk } = wide()
+    const c = ctx({ scope: 3 })
+    assert.equal(Logic.isAssistCandidate(mk({ output: outB, desktops: [d2] }), c), true)
+    assert.equal(Logic.isAssistCandidate(mk({ normalWindow: false, output: outB }), c), false)
+    assert.equal(Logic.isAssistCandidate(mk({ resizeable: false }), c), false)
+})
+
+test('isAssistCandidate: minimized windows only when asked, in any scope', () => {
+    const { outB, d2, ctx, mk } = wide()
+    for (const scope of [0, 1, 2, 3]) {
+        assert.equal(Logic.isAssistCandidate(mk({ minimized: true }), ctx({ scope })), false)
+        assert.equal(Logic.isAssistCandidate(mk({ minimized: true }), ctx({ scope, includeMinimized: false })), false)
+        assert.equal(Logic.isAssistCandidate(mk({ minimized: true }), ctx({ scope, includeMinimized: true })), true)
+    }
+    assert.equal(Logic.isAssistCandidate(mk({ minimized: true, desktops: [d2] }), ctx({ includeMinimized: true })), false)
+    assert.equal(Logic.isAssistCandidate(mk({ minimized: true, output: outB }), ctx({ scope: 3, includeMinimized: true })), true)
+})
+
+test('assistOrder: windows here first, the rest after, MRU order kept in each group', () => {
+    const { outB, d2, ctx, mk } = wide()
+    const a = mk({ id: 'a', output: outB }), b = mk({ id: 'b' }), c = mk({ id: 'c', desktops: [d2] })
+    const d = mk({ id: 'd', minimized: true }), e = mk({ id: 'e' })
+    assert.deepEqual(Logic.assistOrder([a, b, c, d, e], ctx()).map((w) => w.id), ['b', 'e', 'a', 'c', 'd'])
+    assert.deepEqual(Logic.assistOrder([], ctx()), [])
+    const all = [b, e]
+    assert.deepEqual(Logic.assistOrder(all, ctx()), all)
+    assert.notEqual(Logic.assistOrder(all, ctx()), all, 'a new array')
+    const f = mk({ id: 'f', onAllDesktops: true, desktops: [] })
+    assert.deepEqual(Logic.assistOrder([c, f], ctx()).map((w) => w.id), ['f', 'c'])
+})
+
+test('assistBadges: Minimized, Other screen, then the desktop name', () => {
+    const { outB, d1, d2, d3, ctx, mk } = wide()
+    const c = ctx()
+    assert.deepEqual(Logic.assistBadges(mk({}), c), [])
+    assert.deepEqual(Logic.assistBadges(mk({ minimized: true }), c), ['Minimized'])
+    assert.deepEqual(Logic.assistBadges(mk({ desktops: [d2] }), c), ['Two'])
+    assert.deepEqual(Logic.assistBadges(mk({ onAllDesktops: true, desktops: [] }), c), [])
+    assert.deepEqual(Logic.assistBadges(mk({ output: outB, desktops: [d3] }), c), ['Other screen'], 'on its screen\'s current desktop')
+    assert.deepEqual(Logic.assistBadges(mk({ output: outB, desktops: [d1] }), c), ['Other screen', 'One'])
+    assert.deepEqual(Logic.assistBadges(mk({ minimized: true, output: outB, desktops: [d2] }), c),
+        ['Minimized', 'Other screen', 'Two'])
+    assert.deepEqual(Logic.assistBadges(mk({ output: outB, onAllDesktops: true, desktops: [] }), c), ['Other screen'])
 })
 
 test('assistCardGrid: largest uniform cards that fit, else scroll at the minimum', () => {

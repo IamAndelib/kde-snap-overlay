@@ -46,7 +46,7 @@ const fns = extract(qml)
 // QML binding yields.
 const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'peekHeight', 'shadowClearance',
-    'layouts', 'snapAssist']
+    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized']
 const BINDINGS = ['grid']
 function extractSettings(src) {
     const found = {}
@@ -1339,6 +1339,24 @@ test('a tile holding only a minimized window or another desktop\'s window is emp
     keySnap(env, a, 'left')
     settle(env)
     assert.deepEqual(emptyIds(env), ['bottomRight'])
+    assert.deepEqual(st(env, 'assistWindows'), [d])
+})
+
+test('the scope and minimized settings widen what is offered, here-windows first', () => {
+    const env = assistSetup({ config: { snapAssistScope: 1, snapAssistMinimized: true } })
+    const [a, b, c, d] = [addWindow(env), addWindow(env, { desktops: [D2] }), addWindow(env), addWindow(env)]
+    c.minimized = true
+    keySnap(env, a, 'left')
+    settle(env)
+    // Any desktop here and minimized: d (here) first, then b (desktop 2) and c (minimized), most recent first.
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b])
+    call(env, 'endAssist', 'test')
+    env.config.snapAssistScope = 0
+    env.config.snapAssistMinimized = false
+    env.rt.onSettingsChanged()
+    keySnap(env, a, 'top')
+    keySnap(env, a, 'left')
+    settle(env)
     assert.deepEqual(st(env, 'assistWindows'), [d])
 })
 

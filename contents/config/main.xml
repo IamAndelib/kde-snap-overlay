@@ -91,6 +91,16 @@
             <label>Snap Assist: suggest windows for the empty zones after a snap</label>
             <default>false</default>
         </entry>
+        <entry name="snapAssistScope" type="Int">
+            <label>Snap Assist: which windows are offered</label>
+            <default>0</default>
+            <min>0</min>
+            <max>3</max>
+        </entry>
+        <entry name="snapAssistMinimized" type="Bool">
+            <label>Snap Assist: include minimized windows</label>
+            <default>false</default>
+        </entry>
         <entry name="debugLog" type="Bool">
             <label>Log diagnostics to the journal</label>
             <default>false</default>
