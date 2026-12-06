@@ -581,6 +581,11 @@ PlasmaCore.Dialog {
             connectSignal(window, "minimizedChanged", assistChanged)
             connectSignal(window, "desktopsChanged", assistChanged)
             connectSignal(window, "outputChanged", assistChanged)
+            // A window opening during the assist without taking the focus
+            // (that would end it) is offered if the scope covers it.
+            if (assistActive) {
+                refreshAssist()
+            }
         } catch (e) {
             // This window simply gets no popup.
         }
