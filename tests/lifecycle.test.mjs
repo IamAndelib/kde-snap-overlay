@@ -1910,6 +1910,40 @@ test('an offered or placed window minimized or moved away mid-assist', () => {
     assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
 })
 
+// A zone emptied while the assist is open by a window it neither offered
+// nor placed lights again (tests/kwin s_assist_occupier_leaves_relights).
+test('a window holding a zone leaving it mid-assist lights the zone again', () => {
+    const env = assistSetup()
+    const [b, p, a] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, p, 'topRight')
+    settle(env)
+    call(env, 'endAssist', 'click')
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['bottomRight'], 'setup: p holds the top-right quarter')
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'setup: p is not offered')
+    p.minimized = true
+    assert.deepEqual(emptyIds(env), ['right'], 'minimized: the whole right half is empty')
+    p.minimized = false
+    assert.deepEqual(emptyIds(env), ['bottomRight'], 'back: it holds its quarter again')
+    // Closing: KWin's tiles drop it first (Tile::unmanage), with no
+    // requestedTileChanged: Window::requestTile returns early for a
+    // window marked deleted.
+    p.deleted = true
+    p.tile.windows = p.tile.windows.filter((x) => x !== p)
+    env.Workspace.windowRemoved.emit(p)
+    assert.deepEqual(emptyIds(env), ['right'], 'closed: its quarter is empty')
+    assert.deepEqual(st(env, 'assistWindows'), [b], 'and the closed window is not offered')
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
+    // A placed window leaving its tile (its app maximized it).
+    const q = openOnQuarters()
+    call(q.env, 'placeInZone', q.b, 'topRight')
+    assert.deepEqual(emptyIds(q.env), ['bottomLeft', 'bottomRight'], 'setup: placed')
+    q.env.placeInTile(q.b, null)
+    assert.deepEqual(emptyIds(q.env), ['topRight', 'bottomLeft', 'bottomRight'], 'its zone is lit again')
+    assert.equal(st(q.env, 'assistActive'), true)
+})
+
 // Minimizing does not untile in KWin, so the snapped window would stay in
 // its tile, hidden, with the assist open over it: that ends the assist,
 // activating nothing.
