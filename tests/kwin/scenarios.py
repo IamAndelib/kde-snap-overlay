@@ -3133,6 +3133,31 @@ def s_assist_placed_focused_closes(sb_factory):
             check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_assist_reconfigure_refreshes_offer(sb_factory):
+    """A reconfigure that changes snapAssistScope or snapAssistMinimized
+    while the assist is open changes its cards at once: E on desktop 2 is
+    offered once the scope is widened to any desktop, and the minimized F
+    once minimized windows are allowed."""
+    with sb_factory(outputs=1, desktops=2, script_config=ASSIST_ON) as sb:
+        sb.open_window("F", 1300, 600, 500, 350)
+        sb.open_window("E", 1200, 500, 600, 400)
+        sb.probe("win('E').desktops = [workspace.desktops[1]]; win('F').minimized = true; return 1")
+        sb.open_window("B", 1000, 300, 700, 450)
+        sb.open_window("A", 200, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: no assist on the right half")
+        offer_is(sb, [("B", [])], "setup: the default scope")
+        sb.set_script_config(snapAssistScope="1")
+        sb.reconfigure()
+        offer_is(sb, [("B", []), ("E", ["Desktop 2"])], "after the scope was widened to any desktop")
+        sb.set_script_config(snapAssistMinimized="true")
+        sb.reconfigure()
+        offer_is(sb, [("B", []), ("E", ["Desktop 2"]), ("F", ["Minimized"])], "after minimized windows were allowed")
+        check(set(assist_windows(sb)) == {"right"} and active_caption(sb) == "A",
+              "assist windows %s, active %s" % (sorted(assist_windows(sb)), active_caption(sb)))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3392,6 +3417,7 @@ SCENARIOS = [
     s_assist_rule_kept_maximized_refused,
     s_assist_occupier_leaves_relights,
     s_assist_placed_focused_closes,
+    s_assist_reconfigure_refreshes_offer,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,
