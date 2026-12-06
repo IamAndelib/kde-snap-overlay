@@ -855,27 +855,41 @@ PlasmaCore.Dialog {
         if (window === snapWindow) {
             cancelSnap()
         }
-        if (!assistActive) {
-            return
-        }
-        if (window === assistSnapped) {
-            endAssist("snapped")
-        } else if (assistPlaced.indexOf(window) >= 0) {
-            assistPlaced = assistPlaced.filter(function (w) { return w !== window })
-            // Still in Workspace.stackingOrder until its close animation
-            // ends (Workspace::removeWindow emits before restacking): never
-            // offer it again.
-            assistExcluded = assistExcluded.concat([window])
-            if (window === assistArriving) {
-                onAssistArrival(true)
-            } else {
-                // Its zone is empty again (KWin's tiles drop a closing
-                // window before the script hears of it, Tile::unmanage).
+        if (assistActive) {
+            if (window === assistSnapped) {
+                endAssist("snapped")
+            } else if (assistPlaced.indexOf(window) >= 0) {
+                assistPlaced = assistPlaced.filter(function (w) { return w !== window })
+                // Still in Workspace.stackingOrder until its close animation
+                // ends (Workspace::removeWindow emits before restacking): never
+                // offer it again.
+                assistExcluded = assistExcluded.concat([window])
+                if (window === assistArriving) {
+                    onAssistArrival(true)
+                } else {
+                    // Its zone is empty again (KWin's tiles drop a closing
+                    // window before the script hears of it, Tile::unmanage).
+                    refreshAssist()
+                }
+            } else if (assistWindows.indexOf(window) >= 0) {
+                assistExcluded = assistExcluded.concat([window])
                 refreshAssist()
             }
-        } else if (assistWindows.indexOf(window) >= 0) {
-            assistExcluded = assistExcluded.concat([window])
-            refreshAssist()
+        }
+        logSizes("removed")
+    }
+
+    // debugLog: how much the script remembers per window (lastQuickZones,
+    // kept for every window) and for the open assist, next to how many
+    // windows KWin has: none may outgrow that (the test bed's endurance
+    // run, tests/kwin/stress.py --endurance, reads it). Logged when a
+    // window goes away and when an assist ends.
+    function logSizes(reason) {
+        if (debugLog) {
+            console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
+                "lastQuickZones=" + Object.keys(lastQuickZones).length, "assistWindows=" + assistWindows.length,
+                "assistPlaced=" + assistPlaced.length, "assistExcluded=" + assistExcluded.length,
+                "assistEmpty=" + assistEmpty.length)
         }
     }
 
@@ -1381,6 +1395,7 @@ PlasmaCore.Dialog {
         if (debugLog) {
             console.info("[kde-snap-overlay] assist end", reason)
         }
+        logSizes("end")
         if (last) {
             Workspace.activeWindow = last
         }
