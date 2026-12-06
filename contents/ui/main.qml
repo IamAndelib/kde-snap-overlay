@@ -56,12 +56,19 @@ PlasmaCore.Dialog {
     // the reveal stage stays, or a fully shown popup held up by its second
     // row below the band would slide to the peek and then retract.
     function onSettingsChanged() {
+        var assistWasOn = snapAssist
         configRevision++
         clearSelection()
-        // Snap Assist turned off: close an open assist, forget a snap.
+        // Snap Assist turned off: close an open assist, forget a snap and
+        // the windows' zones (kept only while it is on, onTileRequested).
+        // Turned on: every window's zone at once, so the first tile change
+        // is judged against it.
         if (!snapAssist) {
             cancelSnap()
             endAssist("setting")
+            lastQuickZones = ({})
+        } else if (!assistWasOn) {
+            rememberQuickZones()
         }
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
@@ -279,8 +286,9 @@ PlasmaCore.Dialog {
     // The dragged window's tile when the drag started (KWin untiles it only
     // on the first step): a drop back into it is a cancel, not a snap.
     property var dragStartTile: null
-    // Each window's quick zone ("" when not quick-tiled), by internalId: a
-    // tile change outside a drag is a snap only when it changes the zone.
+    // Each quick-tiled window's quick zone, by internalId, while Snap
+    // Assist is on (a window not listed has none): a tile change outside a
+    // drag is a snap only when it changes the zone.
     property var lastQuickZones: ({})
 
     // Current quick-tile grid splits (relative to the screen), read live
@@ -528,8 +536,11 @@ PlasmaCore.Dialog {
             connectSignal(window, "requestedTileChanged", handledByKWin)
             connectSignal(window, "maximizedAboutToChange", handledByKWin)
             // Snap Assist: keyboard snaps and the snapped window leaving
-            // its tile. The window's zone is remembered from the start.
-            lastQuickZones[windowKey(window)] = quickZoneOf(window)
+            // its tile. While it is on, the window's zone is remembered
+            // from the start.
+            if (snapAssist) {
+                rememberQuickZone(window)
+            }
             connectSignal(window, "requestedTileChanged", function() {
                 onTileRequested(window)
             })
@@ -922,10 +933,10 @@ PlasmaCore.Dialog {
     }
 
     // debugLog: how much the script remembers per window (lastQuickZones,
-    // kept for every window) and for the open assist, next to how many
-    // windows KWin has: none may outgrow that (the test bed's endurance
-    // run, tests/kwin/stress.py --endurance, reads it). Logged when a
-    // window goes away and when an assist ends.
+    // kept for each quick-tiled window while Snap Assist is on) and for the
+    // open assist, next to how many windows KWin has: none may outgrow that
+    // (the test bed's endurance run, tests/kwin/stress.py --endurance,
+    // reads it). Logged when a window goes away and when an assist ends.
     function logSizes(reason) {
         if (debugLog) {
             console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
@@ -1007,6 +1018,32 @@ PlasmaCore.Dialog {
         return String(window.internalId)
     }
 
+    // Remember a window's quick zone now; one with none needs no entry
+    // (onTileRequested reads a missing one as ""), which also keeps a
+    // closing window out, KWin's tiles having dropped it already.
+    function rememberQuickZone(window) {
+        var zone = quickZoneOf(window)
+        if (zone !== "") {
+            lastQuickZones[windowKey(window)] = zone
+        } else {
+            delete lastQuickZones[windowKey(window)]
+        }
+        return zone
+    }
+
+    // Snap Assist turned on: the zone of every window, as remembering them
+    // all along would have it. A zone is told by its tile's edges
+    // (Logic.quickZoneFor), so a split moved since changes none.
+    function rememberQuickZones() {
+        lastQuickZones = ({})
+        var order = Workspace.stackingOrder
+        for (var i = 0; i < order.length; i++) {
+            if (order[i] && order[i].normalWindow) {
+                rememberQuickZone(order[i])
+            }
+        }
+    }
+
     // The quick zone a window's requested tile is ("" for none, or a custom
     // Meta+T tile).
     function quickZoneOf(window) {
@@ -1040,19 +1077,22 @@ PlasmaCore.Dialog {
     // Outside a drag, a change of its quick zone is a snap (Meta+arrow, or
     // a repeat sending it on to the next monitor); keeping the zone is a
     // move (Meta+Shift+arrow, KWin re-homing windows). The assist's own
-    // placements are neither a snap nor the snapped window leaving.
+    // placements are neither a snap nor the snapped window leaving. With
+    // the setting off none of this applies (turning it off ends the assist
+    // and forgets a snap and the zones): it returns at once.
     function onTileRequested(window) {
-        var key = windowKey(window)
-        var previous = lastQuickZones[key] || ""
-        var zone = quickZoneOf(window)
-        lastQuickZones[key] = zone
+        if (!snapAssist) {
+            return
+        }
+        var previous = lastQuickZones[windowKey(window)] || ""
+        var zone = rememberQuickZone(window)
         if (assistOwnTileChange) {
             return
         }
         if (assistActive && window === assistSnapped && window.tile !== assistTiles[assistSnappedZone]) {
             endAssist("snapped")
         }
-        if (snapAssist && !dragging && Logic.isKeyboardSnap(previous, zone)) {
+        if (!dragging && Logic.isKeyboardSnap(previous, zone)) {
             onSnap(window, "kwin", [])
         }
     }

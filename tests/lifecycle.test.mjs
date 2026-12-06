@@ -1370,6 +1370,31 @@ test('setting off opens nothing', () => {
     assert.ok(!env.logs.some((l) => l.includes('assist')), 'not even a log line')
 })
 
+// With the setting off a tile change does no Snap Assist work: no window's
+// zone is remembered. Turned on by a reconfigure, the zone of every window
+// is known at once, so a move that keeps the zone is still no snap.
+test('setting off remembers no zones; turned on, it knows every window\'s zone', () => {
+    const [A, B] = twoScreens()
+    const env = setup({ screens: [A, B] })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    addWindow(env)
+    keySnap(env, a, 'left')
+    assert.deepEqual(st(env, 'lastQuickZones'), {}, 'nothing remembered with the setting off')
+    env.config.snapAssist = true
+    env.rt.onSettingsChanged()
+    // Meta+Shift+Right: the same zone on B is a move, not a snap.
+    moveTiled(env, a, B, 'left')
+    assert.equal(env.timers.assist.running, false, 'a move kept in its zone is no snap')
+    // A zone change is.
+    keySnap(env, b, 'right')
+    assert.equal(env.timers.assist.running, true, 'a keyboard snap')
+    // Turned off again: forgotten, and nothing waits.
+    env.config.snapAssist = false
+    env.rt.onSettingsChanged()
+    assert.deepEqual(st(env, 'lastQuickZones'), {})
+    assert.equal(env.timers.assist.running, false)
+})
+
 test('no other window opens nothing', () => {
     const [A, B] = twoScreens()
     const env = assistSetup({ screens: [A, B] })
