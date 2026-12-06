@@ -30,6 +30,17 @@ Each step is drawn from a weighted mix (`ACTIONS`): popup, edge and keyboard sna
 
 `--endurance N` replaces the random steps with fixed cycles under the same checks: N assist cycles (Meta+Left on the active window, the assist opens on the right half, the first card is clicked, the assist is done) and then N window cycles (a window opens and closes). Every 50 cycles it prints KWin's resident memory (`VmRSS`), the assist windows KWin has (none may be left) and the script's bookkeeping sizes from its `sizes` debugLog line (logged at each assist end and window removal). Every `sizes` line must stay within the windows KWin has at that moment, with no assist state outside an assist; the memory fails the run only when it grows at every record after the first 50 cycles and by more than 16 MB from there (`RSS_GROWTH_KB`; two runs of 300 grew about 4 MB from there, the first 50 cycles about 9 MB). `python3 -I tests/kwin/stress.py --endurance 300` takes about 7 minutes.
 
+## Performance
+
+`perf.py` runs one fixed workload in a sandbox and records the nested KWin's CPU time (`utime` + `stime` from `/proc/<pid>/stat`, 10 ms resolution) and resident memory (`VmRSS`) after each phase:
+
+```sh
+python3 -I tests/kwin/perf.py                          # none, off, on; 3 runs each, interleaved (about 30 min)
+python3 -I tests/kwin/perf.py --config on --runs 1     # one run with Snap Assist on (about 3 min)
+```
+
+On one 1920x1080 monitor with 8 windows open: 200 scripted window moves and resizes away from the top edge (`idle`: only the per-window handlers run), 50 titlebar drags into the trigger band hovering a zone on each default card, then back down and released outside it (`drags`: the popup and the zone overlay, no snap), and 30 rounds of Meta+Left then a click on the first card of the assist in the right half (`assists`; with Snap Assist on, each must place a window, or the run fails). The input and the waits are the same in every configuration: `none` (the script not installed), `off` (Snap Assist off) and `on`, with `debugLog` off as for a user (`--debug-log` turns it on). Each run prints a JSON line (`--json FILE` appends them to a file), then a summary gives each phase's median and spread. KWin's CPU time follows the machine's load (other processes, frequency scaling), so compare two versions in runs made side by side: one checkout through `KSO_ROOT`, the other the working tree. `--counts` reads handler counts from a `perf counts <json>` line that a temporary, uncommitted instrumentation of `main.qml` prints at each reconfigure; it reconfigures after each phase.
+
 ## Environment
 
 | Variable | Effect |
@@ -47,6 +58,7 @@ Each step is drawn from a weighted mix (`ACTIONS`): popup, edge and keyboard sna
 | `panel.qml` | A layer-shell top panel with an exclusive zone, standing in for a Plasma panel. |
 | `scenarios.py` | The scenarios and the runner. |
 | `stress.py` | The seeded random stress for Snap Assist (see Stress); imports the sandbox and the scenarios' helpers. |
+| `perf.py` | The performance workload (see Performance). |
 
 ## Writing a scenario
 
