@@ -678,10 +678,11 @@ PlasmaCore.Dialog {
         }
     }
 
-    // KZones' isHovering pattern: cursor inside an item's global rect.
-    function pointInRect(pos, rect) {
-        return pos.x >= rect.x && pos.x <= rect.x + rect.width &&
-            pos.y >= rect.y && pos.y <= rect.y + rect.height
+    // KZones' isHovering pattern: cursor inside an item's global rect
+    // (edges included). Plain numbers, so the 16 ms poll builds no rect.
+    function pointInRect(pos, x, y, width, height) {
+        return pos.x >= x && pos.x <= x + width &&
+            pos.y >= y && pos.y <= y + height
     }
 
     // Drop every zone selection: card highlight, dwell and overlay.
@@ -734,10 +735,10 @@ PlasmaCore.Dialog {
         // below): a peeking popup, or one on its way out, is no target and
         // must not be caught mid-slide. Never above the work area: a top
         // panel's strip is not band, whatever the popup's rect covers.
-        var g = zoneSelector.mapToGlobal(Qt.point(0, 0))
-        var hovering = pointInRect(pos, Qt.rect(g.x, g.y, zoneSelector.width, zoneSelector.height))
+        var g = zoneSelector.mapToGlobal(0, 0)
+        var hovering = pointInRect(pos, g.x, g.y, zoneSelector.width, zoneSelector.height)
         var overPopup = fullZone && pos.y >= screenArea.y &&
-            pointInRect(pos, Qt.rect(g.x - 6, g.y - 6, zoneSelector.width + 12, zoneSelector.height + 12))
+            pointInRect(pos, g.x - 6, g.y - 6, zoneSelector.width + 12, zoneSelector.height + 12)
         var inBand = overPopup || nearTop
         if (inBand) {
             // Back inside the band: reveal the selector again. The dialog
@@ -787,7 +788,7 @@ PlasmaCore.Dialog {
                 var r = Logic.zoneRectInPopup(layouts, highlightedLayout, highlightedZone, grid.cols,
                     ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
                 var margin = 6
-                if (pointInRect(pos, Qt.rect(r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin))) {
+                if (pointInRect(pos, r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin)) {
                     hit = highlightedZone
                     hitLayout = highlightedLayout
                 }
