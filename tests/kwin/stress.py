@@ -391,6 +391,8 @@ class Run:
         elif s is not None and not (s["tile"] and near(rect(s["tile"]), zone_rect(sg, a["zone"]))):
             out.append("the assist on %s is still open, but the snapped %s is not in its %s tile there (tile %s)"
                        % (a["screen"], a["snapped"], a["zone"], s["tile"]))
+        if s is not None and s["minimized"]:
+            out.append("the assist is still open after the snapped %s was minimized" % a["snapped"])
         if a["desktop"] is not None and screens[a["screen"]]["desktop"] != a["desktop"]:
             out.append("the assist is still open after %s switched from %s to %s"
                        % (a["screen"], a["desktop"], screens[a["screen"]]["desktop"]))

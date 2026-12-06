@@ -1796,6 +1796,27 @@ test('an offered or placed window minimized or moved away mid-assist', () => {
     assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
 })
 
+// Minimizing does not untile in KWin, so the snapped window would stay in
+// its tile, hidden, with the assist open over it: that ends the assist,
+// activating nothing.
+test('the snapped window minimized ends the assist, activating nothing', () => {
+    const { env, a, b } = openOnRight()
+    assert.equal(st(env, 'assistActive'), true, 'setup: open')
+    a.minimized = true
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('snapped minimized'), assistEnds(env).at(-1))
+    assert.deepEqual(st(env, 'assistWindows'), [])
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
+    assert.notEqual(env.Workspace.activeWindow, b)
+    // Unminimized again: no assist comes back.
+    a.minimized = false
+    assert.equal(st(env, 'assistActive'), false)
+    // Another window minimized does not end it (it just leaves the cards).
+    const r = openOnRight()
+    r.b.minimized = true
+    assert.equal(st(r.env, 'assistActive'), true)
+})
+
 // Completing activates the last window placed; one minimized or sent away
 // since would be unminimized (or its desktop switched to): the last one
 // still shown there gets the focus instead, or none.

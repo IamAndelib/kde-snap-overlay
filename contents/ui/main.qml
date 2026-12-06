@@ -540,7 +540,15 @@ PlasmaCore.Dialog {
             // leaving the desktop or monitor (KWin's Tile.manage would
             // still tile a minimized one, hidden): worked out again. Not
             // for the assist's own moves while it places a window.
+            // The snapped window minimized (KWin keeps it in its tile, hidden)
+            // ends the assist, nothing activated.
             var assistChanged = function() {
+                if (assistActive && !assistOwnTileChange && window === assistSnapped) {
+                    if (window.minimized) {
+                        endAssist("snapped minimized")
+                    }
+                    return
+                }
                 if (assistActive && !assistOwnTileChange
                     && (assistWindows.indexOf(window) >= 0 || assistPlaced.indexOf(window) >= 0)) {
                     refreshAssist()
