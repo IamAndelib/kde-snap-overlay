@@ -164,7 +164,9 @@ class Run:
         self.steps = []          # the step log
         self.pos = 0             # kwin.log read up to here
         self.config = {"snapAssist": True, "snapAssistScope": 0, "snapAssistMinimized": False}
-        self.configs = [(0, dict(self.config))]  # (log offset from which it applies, config)
+        # (log offset from which it applies, config, offset from which it
+        # applies to an offer: see config_at)
+        self.configs = [(0, dict(self.config), 0)]
         self.assist = None       # the open assist, as seen in the log (see on_open)
         self.last_snap = None    # the latest snap a step made: {caption, zone, screen}
         self.pending = []        # placements logged, not yet seen in their tile
@@ -200,10 +202,17 @@ class Run:
         self.consume(text[:cut], world)
         return world
 
-    def config_at(self, pos):
+    def config_at(self, pos, offer=False):
+        """The config in force at log offset `pos`: from the reconfigure
+        watcher's "fired" line on, our handler having run just before it.
+        For an offer, from the watcher's "ready" line on: our handler
+        refreshes the offer (logged just before "fired"), so the offer it
+        leaves is the new config's either way, and one logged inside KWin's
+        200 ms reconfigure delay is replaced by it if the new config
+        differs."""
         cfg = self.configs[0][1]
-        for at, c in self.configs:
-            if at <= pos:
+        for at, c, offer_at in self.configs:
+            if (offer_at if offer else at) <= pos:
                 cfg = c
         return cfg
 
@@ -313,7 +322,7 @@ class Run:
             self.sticky.append("'assist offer' logged with no assist open")
             return
         self.assist["offer"] = [(c, b) for c, b in cards]
-        self.assist["offer_cfg"] = self.config_at(where)
+        self.assist["offer_cfg"] = self.config_at(where, offer=True)
 
     def on_sizes(self, reason, sizes):
         """The script's bookkeeping never outgrows the windows KWin has, and
@@ -410,10 +419,14 @@ class Run:
         # when the assist opened, or moves to a window it placed: one placed
         # under the pointer with focus follows mouse, one clicked, or the one
         # KWin's focus chain picks when the focused window is minimized or
-        # closed (a step marks those in a["may"]).
+        # closed (a step marks those in a["may"]); KWin's focus chain may
+        # also hand it back to the snapped window then (a placed window
+        # closing with the focus leaves the assist open).
         active = world["active"]
         if active != a["holder"]:
             may = a["placed"] if self.ffm or a["may"] is True else [c for c in a["placed"] if c in a["may"]]
+            if a["may"] is True:
+                may = may + [a["snapped"]]
             if active in may:
                 a["holder"] = active
             else:
@@ -932,10 +945,12 @@ class Run:
         self.sb.set_script_config(snapAssist="true" if on else "false", snapAssistScope=str(cfg["snapAssistScope"]),
                                   snapAssistMinimized="true" if cfg["snapAssistMinimized"] else "false")
         self.sb.reconfigure()
-        # It applies from the watcher's "fired" line on: our configChanged
+        # It applies from the watcher's "fired" line on (to an offer from its
+        # "ready" line: config_at): our configChanged
         # handler ran just before it.
         text = self.sb.log_text()
-        self.configs.append((text.rfind("KSOCONFIG "), cfg))
+        fired = text.rfind("KSOCONFIG ")
+        self.configs.append((fired, cfg, text.rfind("KSOCONFIG ", 0, fired)))
         self.config = cfg
         return "reconfigure %s" % cfg
 
