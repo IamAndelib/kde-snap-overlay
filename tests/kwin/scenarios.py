@@ -2871,6 +2871,52 @@ def s_assist_offered_closes_during_arrival(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_assist_next_monitor_slow_client(sb_factory):
+    """A snap that sends a window on to the next monitor opens the assist
+    there even when the app is slower than the 150 ms settle wait. Meta+Right
+    on a window tiled right sends it to the left half of the monitor to the
+    right, a scaled one (another size), so KWin moves its output only once
+    the client acks the new size; frozen 400 ms, it still showed the old
+    monitor when the assist opened, which offered that monitor's windows.
+    The monitor is the one the tile tree covers."""
+    with sb_factory(outputs=2, script_config=ASSIST_ON) as sb:
+        sb.layout(**{"Virtual-1": {"scale": 1.5}})
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        check(g1[2] != g0[2], "setup: Virtual-1 is not another size (%s)" % (g1,))
+        sb.open_window("D", g1[0] + 200, g1[1] + 100, 500, 300)
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        check(sb.window("D")["output"] == "Virtual-1" and sb.window("B")["output"] == "Virtual-0",
+              "setup: D not on Virtual-1 or B not on Virtual-0")
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g0, "right")), "setup: Meta+Right did not tile A right")
+        check(assist_on(sb, ["left"]) is not None, "setup: no assist after the first snap")
+        since = len(sb.log_text())
+        frozen = sb.clients[2]
+        os.kill(frozen.pid, signal.SIGSTOP)
+        try:
+            sb.shortcut(KEY_LEFTMETA, KEY_RIGHT, settle=0)
+            time.sleep(0.4)
+            a = sb.window("A")
+            check(a["output"] == "Virtual-0", "setup: A's output followed before its client acked (%s)" % a["output"])
+        finally:
+            os.kill(frozen.pid, signal.SIGCONT)
+        a = wait_for(lambda: (lambda w: w if w["output"] == "Virtual-1" else None)(sb.window("A")))
+        check(a is not None and near(rect(a["geo"]), zone_rect(g1, "left")),
+              "setup: A did not reach Virtual-1's left half (%s)" % sb.window("A"))
+        opens = [line for line in assist_lines(sb, since) if line.startswith("open ")]
+        check(len(opens) == 1 and "screen=Virtual-1" in opens[0],
+              "the snap to Virtual-1 opened %s, expected one assist there" % opens)
+        aw = assist_on(sb, ["right"])
+        check(aw is not None and near(rect(aw["right"]["geo"]), lit_rect(g1, "right")),
+              "assist windows %s, expected Virtual-1's right half lit at %s"
+              % ({k: v["geo"] for k, v in assist_windows(sb).items()}, lit_rect(g1, "right")))
+        offer_is(sb, [("D", [])], "cards for the snap to Virtual-1")
+        check(assist_desktops(sb).get("right", (None, None))[1] == "Virtual-1",
+              "the lit zone is on %s" % (assist_desktops(sb).get("right"),))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3125,6 +3171,7 @@ SCENARIOS = [
     s_assist_pick_during_arrival,
     s_assist_click_on_rebuilt_cards,
     s_assist_offered_closes_during_arrival,
+    s_assist_next_monitor_slow_client,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,
