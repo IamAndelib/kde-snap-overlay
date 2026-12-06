@@ -217,9 +217,11 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                         // has left, which KWin keeps listing).
                         if (tile.windows.includes(w)) return true
                         if (!(w.onAllDesktops || w.desktops.includes(desktop))) return false
-                        // A window a rule keeps maximized: listed, true,
-                        // but Window::requestTile tiles nothing.
-                        if (w.maximizeMode) {
+                        // Window::requestTile unmaximizes a maximized
+                        // window first (its maximizeMode follows the
+                        // client's ack, applyTile); one a rule keeps
+                        // maximized stays so: listed, true, nothing tiled.
+                        if (w.ruleKeepsMaximized) {
                             tile.windows = tile.windows.concat([w])
                             return true
                         }
@@ -254,6 +256,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     }
     // The window takes its tile's geometry (Wayland: the client acked).
     function applyTile(w) {
+        if (w.maximizeMode) w.maximizeMode = 0
         Object.assign(w, { x: w.tile.absoluteGeometry.x, y: w.tile.absoluteGeometry.y,
             width: w.tile.absoluteGeometry.width, height: w.tile.absoluteGeometry.height })
         w.frameGeometryChanged.emit()
@@ -2205,10 +2208,13 @@ test('a placed window offered again closing during an arrival wait leaves the ca
 
 // Tile::manage lists a window a rule keeps maximized and returns true, but
 // Window::requestTile keeps the maximize mode (tests/kwin
-// s_assist_rule_kept_maximized_refused): refused, without the listing.
+// s_assist_rule_kept_maximized_refused): refused, without the listing. One
+// maximized without a rule is unmaximized and tiled: placed, though its
+// maximizeMode reads maximized until the client acks.
 test('a window a rule keeps maximized is refused, not reported placed', () => {
     const { env, a, b, c, d } = openOnQuarters()
     d.maximizeMode = 3
+    d.ruleKeepsMaximized = true
     const tile = env.tilesOf(env.Workspace.screens[0]).topRight
     assert.equal(call(env, 'placeInZone', d, 'topRight'), false)
     assert.ok(!tile.windows.includes(d), 'its listing is dropped')
@@ -2219,6 +2225,13 @@ test('a window a rule keeps maximized is refused, not reported placed', () => {
     assert.deepEqual(env.raises, [])
     assert.equal(env.Workspace.activeWindow, a)
     assert.ok(env.logs.some((l) => l.includes('assist place topRight refused by KWin')))
+    Object.assign(c, { maximizeMode: 3, deferGeometry: true })
+    assert.equal(call(env, 'placeInZone', c, 'topRight'), true, 'maximized without a rule: placed')
+    assert.equal(c.tile, tile)
+    assert.equal(c.maximizeMode, 3, 'setup: still reads maximized before the ack')
+    assert.deepEqual(st(env, 'assistPlaced'), [c])
+    env.applyTile(c)
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'])
 })
 
 test('a refused placement drops the card', () => {
