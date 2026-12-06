@@ -1485,6 +1485,24 @@ test('the scope and minimized settings widen what is offered, here-windows first
     assert.deepEqual(st(env, 'assistWindows'), [d])
 })
 
+// tests/kwin s_assist_reconfigure_refreshes_offer.
+test('a reconfigure changing the scope or minimized setting changes the open assist\'s cards at once', () => {
+    const env = assistSetup()
+    const [a, b, c, d] = [addWindow(env), addWindow(env, { desktops: [D2] }), addWindow(env), addWindow(env)]
+    c.minimized = true
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.deepEqual(st(env, 'assistWindows'), [d], 'setup: the defaults')
+    env.config.snapAssistScope = 1
+    env.rt.onSettingsChanged()
+    assert.deepEqual(st(env, 'assistWindows'), [d, b], 'any desktop')
+    env.config.snapAssistMinimized = true
+    env.rt.onSettingsChanged()
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b], 'and minimized')
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(env.Workspace.activeWindow, a)
+})
+
 test('each offered window carries its badges, in card order, logged on every refresh', () => {
     const env = assistSetup({ config: { snapAssistScope: 1, snapAssistMinimized: true } })
     const two = { id: 'd2', name: 'Desktop 2' }

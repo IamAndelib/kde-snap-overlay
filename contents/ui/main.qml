@@ -62,13 +62,16 @@ PlasmaCore.Dialog {
         // Snap Assist turned off: close an open assist, forget a snap and
         // the windows' zones (kept only while it is on, onTileRequested).
         // Turned on: every window's zone at once, so the first tile change
-        // is judged against it.
+        // is judged against it. Still on: an open assist offers what the
+        // scope and minimized settings cover now.
         if (!snapAssist) {
             cancelSnap()
             endAssist("setting")
             lastQuickZones = ({})
         } else if (!assistWasOn) {
             rememberQuickZones()
+        } else {
+            refreshAssist()
         }
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
