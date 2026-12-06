@@ -1417,6 +1417,58 @@ def s_assist_drag_no_trail(sb_factory):
               "copy events over the whole assist: %s, expected one add and one remove" % drag_events())
 
 
+def s_assist_drag_slide_back(sb_factory):
+    """With KWin's Slide Back effect on and animations at a real desktop's
+    speed, a card drag starting leaves the lit zones where they are: the
+    drag copy is keep-above, so raising it above the zone windows is no
+    raise to Slide Back (it skips keep-above windows), which otherwise
+    slides the zone windows the copy overlaps away and back (about 186 px
+    for 150 ms). The copy still draws above the zone windows."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON, plugins={"slidebackEnabled": "true"},
+                    animations=True) as sb:
+        check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", "slideback") == "true",
+              "precondition: KWin did not load the slideback effect")
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        time.sleep(0.8)  # past the fade-in
+        x, y, w, h = rect(aw["topRight"]["geo"])
+        # The cards' zone, clear of the cards and of the copy at the cursor:
+        # its top corners and the middle of its top edge.
+        probes = [(x + 60, y + 24), (x + w - 24, y + 24), (x + w / 2, y + 24)]
+        cap = sb.capture()
+        reference = [rgba_at(cap, *p) for p in probes]
+        fill = reference[0]
+        check(fill[3] > 0 and all(same_colour(c, fill) for c in reference),
+              "setup: the cards' zone is not lit evenly at %s: %s" % (probes, reference))
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        cursor = (start[0] + 30, start[1] + 30)
+        sb.drag([start, cursor], step_ms=8, steps=6, hold_ms=0, release=False)
+        try:
+            # Slide Back's slide lasts about 150 ms from the raise: four
+            # captures 50 ms apart cover it.
+            seen = []
+            for _ in range(4):
+                cap = sb.capture()
+                seen.append([rgba_at(cap, *p) for p in probes])
+                time.sleep(0.05)
+            check(sb.window(ASSIST_TITLE + "drag")["geo"]["w"] > 1, "setup: no card dragged")
+            check_copy_on_top(sb, cursor, "drag start under Slide Back")
+        finally:
+            # Dropped over the snapped window, outside every lit zone: nothing placed.
+            sb.hover(g[0] + g[2] * 0.25, g[1] + g[3] * 0.25, ms=0, steps=10)
+            sb.release()
+        # Lit as before, or more strongly (the card is over the zone): the
+        # same colour once unpremultiplied, at least as opaque.
+        def lit(c):
+            return c[3] >= fill[3] - 4 and same_colour([v * 255 / c[3] for v in c[:3]],
+                                                       [v * 255 / fill[3] for v in fill[:3]])
+        moved = [(i, s) for i, s in enumerate(seen) if not all(lit(c) for c in s)]
+        check(not moved, "the cards' zone moved when the drag started: at %s it read %s (capture, colours), before %s"
+              % (probes, moved, reference))
+        check(set(assist_windows(sb)) == set(zones), "setup: assist windows %s after the drop"
+              % sorted(assist_windows(sb)))
+
+
 def s_assist_zone_gap(sb_factory):
     """The lit zones keep ASSIST_ZONE_GAP (8 px) between each other and from
     the screen's edges: a pixel in each gap shows what is underneath (the
@@ -3492,6 +3544,7 @@ SCENARIOS = [
     s_assist_drag_card_to_zone,
     s_assist_zone_gap,
     s_assist_drag_no_trail,
+    s_assist_drag_slide_back,
     s_assist_drag_survives_refresh,
     s_assist_drag_dropped_when_cards_move,
     s_assist_click_empty_zone_ends,

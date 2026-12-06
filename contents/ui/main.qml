@@ -613,6 +613,15 @@ PlasmaCore.Dialog {
         if (!assistDesktop || !isAssistWindow(window)) {
             return
         }
+        // The drag copy is keep-above. A drag starting raises it over the
+        // zone windows, and KWin's Slide Back slides the windows a raised
+        // window overlaps away and back (the cards' zone jumped), but it
+        // skips keep-above windows (SlideBackEffect::isWindowUsable). An
+        // internal window stays in the overlay layer either way, so the
+        // raise is still needed (docs/kwin-notes.md).
+        if (window.caption === Logic.ASSIST_TITLE_PREFIX + "drag") {
+            window.keepAbove = true
+        }
         var follow = function() {
             if (assistActive) {
                 var screen = window.output
