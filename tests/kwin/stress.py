@@ -162,6 +162,8 @@ class Run:
         # quick tiling there then does nothing (see stale_kwin_tile).
         self.desktops_seen = {}
         self.stale = set()
+        # The open assist and its cards as the current step read them.
+        self.read_assist, self.read_offer = None, None
 
     # ---- KWin's state and the log ----------------------------------------------
 
@@ -230,11 +232,14 @@ class Run:
             self.sticky.append("an assist opened (%s %s) with Snap Assist off" % (source, zone))
         if self.assist is not None:
             self.sticky.append("an assist opened over an open one with no 'assist end' logged")
+        # The latest snap a step made, in this zone on this screen; one snap
+        # opens one assist at most, so the open uses it up.
         snap = self.last_snap
-        snapped = snap["caption"] if snap and snap["zone"] == zone else None
+        snapped = snap["caption"] if snap and (snap["zone"], snap["screen"]) == (zone, screen) else None
         if snapped is None:
             self.sticky.append("an assist opened (%s %s on %s) for no snap of ours (latest snap %s)"
                                % (source, zone, screen, snap))
+        self.last_snap = None
         self.assist = {"source": source, "zone": zone, "screen": screen, "snapped": snapped,
                        "zones": zones.split(","), "seen": False, "holder": None, "desktop": None,
                        "placed": [], "may": set(), "offer": None, "offer_cfg": None}
@@ -271,7 +276,11 @@ class Run:
             self.sticky.append("'assist place %s' logged with no assist open" % zone)
             return
         a["placed"].append(self.target)
-        self.pending.append({"assist": a, "zone": zone, "target": self.target,
+        # Whether the cards changed between the step reading them and this
+        # placement (another assist, or a refresh): only then may the window
+        # placed differ from the card's (placement_problems).
+        changed = a is not self.read_assist or a["offer"] != self.read_offer
+        self.pending.append({"assist": a, "zone": zone, "target": self.target, "changed": changed,
                              "screen_geo": self.screen_geo(world, a["screen"])})
 
     def on_offer(self, cards, where):
@@ -446,17 +455,24 @@ class Run:
             if zr and t and t["tile"] and near(rect(t["tile"]), zr) and near(rect(t["geo"]), zr):
                 self.pending.remove(p)
                 continue
-            # The card clicked may have offered another window by then (the
-            # cards changed between reading and clicking): the one on top in
-            # that tile is the one placed.
+            # Another window on top in that tile: right only if the cards
+            # changed between the step reading them and the placement (the
+            # card clicked then offered that window); otherwise a card placed
+            # the wrong window.
             top = next((w for w in reversed(world["windows"]) if w["caption"] in self.windows
                         and zr and w["tile"] and near(rect(w["tile"]), zr)), None)
             if top and top["caption"] != p["target"] and near(rect(top["geo"]), zr) and not (
                     t and t["tile"] and near(rect(t["tile"]), zr)):
+                if not p["changed"]:
+                    out.append("the card of %s placed %s in %s, with the cards unchanged since they were read"
+                               % (p["target"], top["caption"], p["zone"]))
+                    continue
                 placed = p["assist"]["placed"]
                 if p["target"] in placed:
                     placed[placed.index(p["target"])] = top["caption"]
-                self.note("placed %s in %s, not the card's %s" % (top["caption"], p["zone"], p["target"]))
+                self.stats["swap"] += 1
+                self.note("placed %s in %s, not the card's %s (the cards changed meanwhile)"
+                          % (top["caption"], p["zone"], p["target"]))
                 self.pending.remove(p)
                 continue
             out.append("%s, placed in %s, is not in KWin's tile %s there (at %s, tile %s)"
@@ -653,6 +669,7 @@ class Run:
         key, name = pick([(KEY_LEFT, "Left"), (KEY_RIGHT, "Right"), (KEY_UP, "Up"), (KEY_DOWN, "Down"),
                           (KEY_PAGEUP, "PgUp")], u[1])
         before = {c: self.zone_of(world, c)[0] for c in self.windows}
+        self.last_snap = None
         self.sb.shortcut(KEY_LEFTMETA, key, settle=0.05 + u[2] * 0.3)
         after = self.world()
         # KWin tiles the window active at the key press, which focus follows
@@ -672,7 +689,12 @@ class Run:
         if cap not in self.windows:
             return None
         key, name = pick([(KEY_LEFT, "Left"), (KEY_RIGHT, "Right")], u[1])
+        # A move keeping the zone, not a snap: no assist may open for it.
+        opens = self.stats["open"]
+        self.last_snap = None
         self.sb.shortcut(KEY_LEFTMETA, KEY_LEFTSHIFT, key, settle=0.05 + u[2] * 0.3)
+        self.expect.append(lambda w: "an assist opened after Meta+Shift+%s" % name if self.stats["open"] != opens
+                           else None)
         return "Meta+Shift+%s on %s" % (name, cap)
 
     def a_escape_drag(self, world, u):
@@ -880,6 +902,8 @@ class Run:
         u = [self.rng.random() for _ in range(8)]
         self.expect, self.ended, self.target = [], [], None
         world = self.snapshot()
+        self.read_assist = self.assist
+        self.read_offer = list(self.assist["offer"]) if self.assist and self.assist["offer"] else None
         if kind in CARD_ACTIONS and self.assist is None:
             kind = "popup_snap"
         desc = getattr(self, "a_" + kind)(world, u)
@@ -891,7 +915,7 @@ class Run:
         self.steps.append("%4d %s" % (n, desc))
         if self.verbose:
             print(self.steps[-1], flush=True)
-        self.check(min_wait=0.5 if kind == "escape_drag" else 0.0)
+        self.check(min_wait=0.5 if kind in ("escape_drag", "meta_shift_arrow") else 0.0)
 
 
 def run_one(seed, args):
