@@ -976,6 +976,7 @@ PlasmaCore.Dialog {
         if (debugLog) {
             console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
                 "lastQuickZones=" + Object.keys(lastQuickZones).length, "assistWindows=" + assistWindows.length,
+                "assistBadges=" + assistBadges.length,
                 "assistPlaced=" + assistPlaced.length, "assistExcluded=" + assistExcluded.length,
                 "assistEmpty=" + assistEmpty.length)
         }

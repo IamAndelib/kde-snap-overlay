@@ -25,11 +25,6 @@ With Snap Assist on, a round counts as placed when the active window ends
 in the right half's tile; all 30 must be, or the run fails (the workload did
 not do what it measures).
 
-`--counts` reads a `perf counts <json>` line that a temporary,
-uncommitted instrumentation of main.qml prints at each reconfigure (point
-KSO_ROOT at the instrumented copy); the workload reconfigures after each
-phase then. Without such a line the counts are empty.
-
 Usage: see tests/kwin/README.md (python3 -I tests/kwin/perf.py --help).
 """
 
@@ -60,7 +55,6 @@ ASSISTS = 30
 SCREEN = (0, 0, 1920, 1080)
 WIN_W, WIN_H = 700, 450
 CLK_TCK = os.sysconf("SC_CLK_TCK")
-COUNTS_MARK = "[kde-snap-overlay] perf counts "
 
 
 def cascade(i):
@@ -98,10 +92,9 @@ def memory_kb(pid):
 
 
 class Workload:
-    def __init__(self, sb, config, counts):
+    def __init__(self, sb, config):
         self.sb = sb
         self.config = config
-        self.counts = counts
         self.pid = kwin_pid(sb)
         self.phases = {}
         self.placed = 0
@@ -111,20 +104,7 @@ class Workload:
         mem = memory_kb(self.pid)
         rec = {"cpu_ms": cpu_ms(self.pid) - cpu0, "wall_s": round(time.time() - t0, 1),
                "rss_kb": mem.get("VmRSS"), "hwm_kb": mem.get("VmHWM")}
-        if self.counts:
-            rec["counts"] = self.read_counts()
         self.phases[phase] = rec
-
-    def read_counts(self):
-        """The instrumented script's handler counts so far (its reconfigure
-        line), or {} without the instrumentation."""
-        before = len(self.sb.log_text())
-        self.sb.reconfigure()
-        for line in reversed(self.sb.log_text()[before:].splitlines()):
-            i = line.find(COUNTS_MARK)
-            if i >= 0:
-                return json.loads(line[i + len(COUNTS_MARK):])
-        return {}
 
     def run(self):
         t0, c0 = time.time(), cpu_ms(self.pid)
@@ -201,7 +181,7 @@ def run_one(config, args, n):
     sb = Sandbox(outputs=1, width=SCREEN[2], height=SCREEN[3], desktops=1, script=spec["script"],
                  script_config=script_config, keep=args.keep)
     with sb:
-        wl = Workload(sb, config, args.counts)
+        wl = Workload(sb, config)
         wl.run()
         log = sb.log_text()
     problems = [line for line in log.splitlines()
@@ -237,8 +217,6 @@ def main():
                     help="none (script not installed), off (Snap Assist off), on, or all (default)")
     ap.add_argument("--runs", type=int, default=3, help="runs per configuration (default 3), interleaved")
     ap.add_argument("--debug-log", action="store_true", help="run with the script's debugLog on")
-    ap.add_argument("--counts", action="store_true",
-                    help="read handler counts from an instrumented copy (KSO_ROOT) after each phase")
     ap.add_argument("--json", metavar="FILE", help="also append each run's JSON line to FILE")
     ap.add_argument("--keep", action="store_true", help="keep the sandboxes")
     args = ap.parse_args()

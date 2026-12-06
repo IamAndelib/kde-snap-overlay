@@ -2628,7 +2628,7 @@ def is_subsequence(part, whole):
     return all(any(x == y for y in it) for x in part)
 
 
-CHAIN_GAPS_MS = (20, 80, 140, 160)
+CHAIN_GAPS_MS = (20, 80, 140, 160, 200)
 
 
 def s_assist_snap_chain_timing(sb_factory):
@@ -2637,7 +2637,9 @@ def s_assist_snap_chain_timing(sb_factory):
     assist. 160 ms apart, just past it: the assist left open is the last
     snap's, and any earlier one that opened closed before the next opened.
     (Whether one did is a race: QML's Timer fires on the animation tick,
-    measured 162 to 171 ms after a snap; docs/kwin-notes.md.)"""
+    measured 162 to 171 ms after a snap; docs/kwin-notes.md.) 200 ms apart,
+    clear of that: each snap opens one, so a settle wait grown too long
+    fails here."""
     with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
         g = screen_of(sb, "Virtual-0")
         sb.open_window("B", 200, 150, 700, 450)
@@ -2664,6 +2666,8 @@ def s_assist_snap_chain_timing(sb_factory):
                       "%d ms apart (sent %s): expected one assist, for the last snap (right): %s" % (gap, gaps, events))
             else:
                 alternate = all(e.startswith("open " if i % 2 == 0 else "end ") for i, e in enumerate(events))
+                check(gap < 200 or opens == snaps,
+                      "%d ms apart (sent %s): expected an assist for each of the four snaps: %s" % (gap, gaps, events))
                 check(events and alternate and events[-1].startswith("open kwin right ")
                       and is_subsequence(opens, snaps) and ends == ["snapped"] * (len(opens) - 1),
                       "%d ms apart (sent %s): expected each assist opened for the snap of its time, closed by the"
@@ -3253,12 +3257,16 @@ def s_assist_snapped_closes_in_settle(sb_factory):
         sb.open_window("B", 200, 150, 700, 450)
         sb.open_window("C", 260, 200, 700, 450)
         sb.open_window("A", 300, 250, 700, 450)
+        sb.watch_tiles()
         since = len(sb.log_text())
         # One probe: the snap's tile change and the close request run back
         # to back; the client's close reaches KWin a few ms later.
         sb.probe("workspace.activeWindow = win('A'); workspace.slotWindowQuickTileLeft();"
                  " win('A').closeWindow(); return 1")
         check(wait_for(lambda: sb.window("A") is None), "setup: A did not close")
+        log = sb.log_text()[since:]
+        check("KSOTILE A" in log and log.find("KSOTILE A") < log.find("sizes removed"),
+              "setup: A was not snapped before it closed (no KSOTILE A before its removal)")
         time.sleep(0.8)
         check(not assist_left(sb) and not assist_opens(sb),
               "an assist opened for the snapped A that closed within the settle wait: %s, log %s"
