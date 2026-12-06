@@ -44,8 +44,10 @@ Item {
     signal dismissed()
 
     // The card being dragged (its window, null when none), the cursor, the
-    // empty zone under it ("" when none) and the copy's size.
+    // empty zone under it ("" when none) and the copy's size; dragShown:
+    // the copy shows the card (set after its size and place, cleared first).
     property var dragWindow: null
+    property bool dragShown: false
     property point dragPos: Qt.point(0, 0)
     property string dragZone: ""
     property size dragSize: Qt.size(0, 0)
@@ -81,15 +83,24 @@ Item {
         Qt.callLater(function () { assist.dismissed() })
     }
 
-    // dragWindow is set last: it maps the copy and builds its card and
-    // thumbnail, which must see the copy's real size, not 1x1 (a thumbnail
-    // that size has no texture: Qt warns "No QSGTexture provided").
+    // dragWindow gives the copy its size and place; dragShown, set last,
+    // builds its card and thumbnail, which must see that real size, not
+    // 1x1 (a thumbnail that size has no texture: Qt warns "No QSGTexture
+    // provided"), and so never flashes at the idle size or place.
     function dragMove(window, width, height) {
         var c = KWin.Workspace.cursorPos
         dragSize = Qt.size(Math.round(width * 0.6), Math.round(height * 0.6))
         dragPos = Qt.point(c.x, c.y)
         dragZone = zoneAt(c.x, c.y)
         dragWindow = window
+        dragShown = true
+    }
+
+    // No card dragged: the copy empties first, then shrinks back.
+    function dragClear() {
+        dragShown = false
+        dragWindow = null
+        dragZone = ""
     }
 
     // A drag ended: dropped on an empty zone, that window goes there;
@@ -97,8 +108,7 @@ Item {
     function dragEnd(window, canceled) {
         var c = KWin.Workspace.cursorPos
         var zone = canceled ? "" : zoneAt(c.x, c.y)
-        dragWindow = null
-        dragZone = ""
+        dragClear()
         if (zone !== "") {
             pick(window, zone)
         }
@@ -131,10 +141,7 @@ Item {
     onZonesChanged: syncZones()
     // A new list rebuilds the cards, the dragged one included, so its
     // release never arrives: drop the drag (its copy goes, nothing placed).
-    onWindowsChanged: {
-        dragWindow = null
-        dragZone = ""
-    }
+    onWindowsChanged: dragClear()
     Component.onCompleted: syncZones()
 
     Instantiator {
@@ -230,24 +237,29 @@ Item {
     }
 
     // The copy following a dragged card: input-transparent, so the pointer
-    // is never over it. Mapped once per drag and only moved: KWin makes a
-    // window hidden and shown again a new one, and Fading Popups fades each
-    // closed one out (600 ms), so a copy remapped on each move would leave
-    // a trail (s_assist_drag_no_trail).
+    // is never over it. Mapped for as long as the assist is open and never
+    // hidden: KWin makes a window hidden and shown again a new one, and
+    // Fading Popups fades each closed one out where it was (600 ms), so a
+    // copy unmapped and mapped again during a drag would leave a trail.
+    // With no card dragged it is empty, transparent and 1x1 in the corner
+    // of the first lit zone; a drag only resizes, moves and fills it
+    // (s_assist_drag_no_trail).
     Window {
         title: assist.titlePrefix + "drag"
         flags: Qt.WindowTransparentForInput | Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.ToolTip
         color: "transparent"
         transientParent: null
-        x: Math.round(assist.dragPos.x - width / 2)
-        y: Math.round(assist.dragPos.y - height / 2)
-        width: Math.max(assist.dragSize.width, 1)
-        height: Math.max(assist.dragSize.height, 1)
-        visible: assist.dragWindow !== null
+        readonly property bool dragging: assist.dragWindow !== null
+        readonly property var idle: assist.zones.length > 0 ? assist.zones[0].lit : null
+        x: dragging ? Math.round(assist.dragPos.x - width / 2) : (idle ? idle.x : 0)
+        y: dragging ? Math.round(assist.dragPos.y - height / 2) : (idle ? idle.y : 0)
+        width: dragging ? Math.max(assist.dragSize.width, 1) : 1
+        height: dragging ? Math.max(assist.dragSize.height, 1) : 1
+        visible: true
 
         Loader {
             anchors.fill: parent
-            active: assist.dragWindow !== null
+            active: assist.dragShown
 
             sourceComponent: AssistCard {
                 window: assist.dragWindow
