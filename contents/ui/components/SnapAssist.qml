@@ -86,14 +86,33 @@ Item {
     // dragWindow gives the copy its size and place; dragShown, set last,
     // builds its card and thumbnail, which must see that real size, not
     // 1x1 (a thumbnail that size has no texture: Qt warns "No QSGTexture
-    // provided"), and so never flashes at the idle size or place.
+    // provided"), and so never flashes at the idle size or place. A drag
+    // starting raises the copy above the zone windows first.
     function dragMove(window, width, height) {
         var c = KWin.Workspace.cursorPos
         dragSize = Qt.size(Math.round(width * 0.6), Math.round(height * 0.6))
         dragPos = Qt.point(c.x, c.y)
         dragZone = zoneAt(c.x, c.y)
         dragWindow = window
-        dragShown = true
+        if (!dragShown) {
+            raiseCopy()
+            dragShown = true
+        }
+    }
+
+    // The copy maps when the assist opens, and QML completes the windows
+    // here in reverse order, so it is mapped before the zone windows (and
+    // a zone lit again later maps after it): KWin stacks it under them.
+    // Workspace.raiseWindow puts our own window on top again; it neither
+    // activates anything nor changes the windows offered.
+    function raiseCopy() {
+        var order = KWin.Workspace.stackingOrder
+        for (var i = order.length - 1; i >= 0; i--) {
+            if (order[i] && order[i].caption === titlePrefix + "drag") {
+                KWin.Workspace.raiseWindow(order[i])
+                return
+            }
+        }
     }
 
     // No card dragged: the copy empties first, then shrinks back.

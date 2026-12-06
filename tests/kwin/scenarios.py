@@ -1115,6 +1115,24 @@ def assist_windows(sb):
             and not (w["caption"] == ASSIST_TITLE + "drag" and w["geo"]["w"] * w["geo"]["h"] <= 1)}
 
 
+# The test windows' fill (window.qml), as a card's live picture shows it.
+WINDOW_FILL = (59, 110, 165)
+
+
+def check_copy_on_top(sb, cursor, what):
+    """During a card drag: the copy is above every zone window in KWin's
+    stacking order, and the pixel under the cursor (the copy's centre, the
+    card's live picture of a test window) is that window's fill, not
+    blended with a zone's accent tint."""
+    order = [w["caption"][len(ASSIST_TITLE):] for w in sb.state()["windows"]
+             if w["caption"].startswith(ASSIST_TITLE)]
+    check(order and order[-1] == "drag", "%s: the copy is not above the zone windows (stacking, bottom first: %s)"
+          % (what, order))
+    seen = rgba_at(sb.capture(), *cursor)
+    check(same_colour(seen[:3], WINDOW_FILL), "%s: the copy's centre %s reads %s, expected the card's picture %s"
+          " (a zone's tint over it?)" % (what, cursor, seen, WINDOW_FILL))
+
+
 def wait_for(cond, timeout=3.0, step=0.1):
     """Poll `cond` until it returns something truthy (returned) or time runs out (None)."""
     end = time.time() + timeout
@@ -1300,10 +1318,11 @@ def s_assist_drag_card_to_zone(sb_factory):
         sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
         during = assist_windows(sb)
         shot(sb, "assist-drag")
-        sb.release()
         drag = during.get("drag")
         check(drag is not None and contains(rect(drag["geo"]), *target),
               "no drag copy under the cursor %s during the drag (assist windows %s)" % (target, sorted(during)))
+        check_copy_on_top(sb, target, "over the bottom-right zone")
+        sb.release()
         w = sb.window(picked)
         check(near(rect(w["geo"]), zone_rect(g, "bottomRight")),
               "dragged card's window %s at %s, expected bottomRight %s" % (picked, w["geo"],
@@ -1324,9 +1343,11 @@ def s_assist_drag_no_trail(sb_factory):
     window for the whole assist: KWin adds it once when the assist opens
     (empty and 1x1 there) and removes it once when the assist ends, never
     during a drag, and a capture taken while the card is still moving shows
-    nothing left behind where the copy was a moment earlier. A copy unmapped
-    and mapped again during a drag leaves a trail of copies fading out over
-    600 ms (Fading Popups)."""
+    no fading copy where the copy was a moment earlier. A copy unmapped and
+    mapped again during a drag leaves such a trail (Fading Popups fades each
+    closed copy out over 600 ms). The capture renders the scene afresh, so it
+    proves no stale copy windows, not that the compositor repaints the area
+    the copy left (see docs/kwin-notes.md)."""
     effects = {"fadingpopupsEnabled": "true", "blurEnabled": "true", "translucencyEnabled": "true"}
     drag_title = ASSIST_TITLE + "drag"
     with sb_factory(outputs=1, script_config=ASSIST_ON, plugins=effects, animations=True) as sb:
@@ -2031,6 +2052,20 @@ def s_assist_placed_window_closes(sb_factory):
         check(near(rect(aw["topRight"]["geo"]), lit_rect(g, "topRight")),
               "the relit zone at %s, expected %s" % (aw["topRight"]["geo"], lit_rect(g, "topRight")))
         check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        # The relit zone was mapped after the copy: a card dragged over it
+        # still shows above it. Dropped over A, so nothing is placed.
+        count = len(offered(sb, caps, ["A"]))
+        start = assist_card_centre(aw["topRight"], count, 0)
+        tr = rect(aw["topRight"]["geo"])
+        over = (tr[0] + tr[2] - 120, tr[1] + tr[3] - 90)
+        sb.drag([start, (start[0], start[1] + 40), over], release=False, hold_ms=300)
+        shot(sb, "assist-drag-relit")
+        check("drag" in assist_windows(sb), "no drag from the first of %d cards at %s (is a card for the closed %s"
+              " still offered?)" % (count, start, picked))
+        check_copy_on_top(sb, over, "over the relit top-right zone")
+        sb.hover(*centre(sb.window("A")), ms=200)
+        sb.release()
+        check(active_caption(sb) == "A", "%s became active after the drag" % active_caption(sb))
 
 
 def s_assist_thumbnails_freed(sb_factory):
