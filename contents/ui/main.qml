@@ -611,6 +611,10 @@ PlasmaCore.Dialog {
         // Snap Assist ends on a desktop switch on its monitor.
         if (assistActive && (!output || output === assistScreen)) {
             endAssist("desktop")
+        } else if (assistActive && output && snapAssistScope >= 2) {
+            // Another output's switch changes which windows these scopes
+            // cover there (each screen's current desktop): offer them anew.
+            refreshAssist()
         }
         // A snap waiting there gives way too: just before announcing the
         // switch, KWin moves each window shown there into its tile of the
