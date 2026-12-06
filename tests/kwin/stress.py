@@ -149,6 +149,12 @@ def bad_line(line):
     reporting an error."""
     if any(m in line for m in ("KSOPROBE", "KSOCONFIG", "KSOWATCH")):
         return False
+    # KWin's own scripted effects run without a file name; the script's
+    # errors always name its file. KWin 6.8's maximize effect throws at
+    # some maximizes (effects/maximize/contents/code/main.js:99 retargets
+    # maximizeAnimation2, which it never sets; see docs/kwin-notes.md).
+    if line.startswith("<Unknown File>:"):
+        return False
     low = line.lower()
     return ("/kde-snap-overlay/contents/" in line or "thumbnail" in low or "QSGTexture" in line
             or any(e in line for e in ("TypeError", "ReferenceError", "RangeError", "SyntaxError"))
@@ -606,9 +612,12 @@ class Run:
 
     def shown(self, world):
         """Our windows on screen: not minimized, on the desktop their screen
-        shows; by caption, so the choice does not follow the stacking."""
+        shows, not frozen (KWin moves a window waiting on a configure only
+        once its client acks, so a drag of one is an unmoved drop); by
+        caption, so the choice does not follow the stacking."""
         desk = {s["name"]: s["desktop"] for s in world["screens"]}
         return sorted((w for w in world["windows"] if w["caption"] in self.windows and not w["minimized"]
+                       and w["caption"] not in self.frozen
                        and on_desktop(w, desk.get(w["output"]))), key=lambda w: w["caption"])
 
     def free_point(self, world, caption, region, u):
@@ -619,9 +628,9 @@ class Run:
         order = world["windows"]
         idx = next(i for i, w in enumerate(order) if w["caption"] == caption)
         x, y, w, h = rect(order[idx]["geo"])
-        # A window's resize borders reach a few px beyond its frame (Breeze):
-        # keep 10 px away from every window above.
-        above = [(r[0] - 10, r[1] - 10, r[2] + 20, r[3] + 20) for r in
+        # A window's resize borders reach 12 px beyond its frame (Breeze,
+        # measured): keep 16 px away from every window above.
+        above = [(r[0] - 16, r[1] - 16, r[2] + 32, r[3] + 32) for r in
                  (rect(o["geo"]) for o in order[idx + 1:]
                   if (o["caption"] in self.windows and not o["minimized"] and on_desktop(o, desk.get(o["output"])))
                   or (o["caption"].startswith(ASSIST_TITLE) and o["caption"] != ASSIST_TITLE + "drag"))]

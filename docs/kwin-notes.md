@@ -149,6 +149,7 @@ Verified in `Plasma/6.8` (and, for `Tile.manage`, available from 6.4) and in the
 **Test bed**
 - The sandbox's fake-input keyboard triggers KWin's global shortcuts: Meta+arrow, Meta+Shift+arrow and Meta+PgUp work (`Sandbox.shortcut`).
 - A window hidden before its client acked a tile's configure keeps its old size after it is shown again: a client frozen (SIGSTOP) while it is tiled, its desktop switched away, thawed there and its desktop switched back still had its old 700x450 frame 3 s later, its `tile` the new one. KWin alone does it (Meta+Left, the script not installed), and without the freeze or without the switch the window takes its tile. So `tests/kwin/stress.py` judges a placement whose window was minimized or hidden before it arrived by KWin's tile alone.
+- KWin 6.8's own maximize effect throws now and then when a window is maximized: `effects/maximize/contents/code/main.js:99` calls `retarget(window.maximizeAnimation2, …)`, but only `maximizeAnimation1` is ever set, so `kwin.log` gets `"Could not convert argument 0 from undefined to QList<qulonglong>"`, `onWindowMaximizedStateChanged@:99` and `<Unknown File>:99: TypeError: Passing incompatible arguments to C++ functions from JavaScript is not allowed.` KWin's bug, not the script's (scripted effects run without a file name; the script's errors name its file), so `tests/kwin/stress.py` lets `<Unknown File>` lines pass.
 
 ## The edge-tiling highlight (outline.qml)
 
