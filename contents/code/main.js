@@ -598,3 +598,37 @@ function assistCardGrid(count, width, height) {
     grid.rows = Math.ceil(count / grid.cols);
     return grid;
 }
+
+// The gap (px) Snap Assist leaves between neighbouring lit zones and
+// between a lit zone and the edges of the tiling area.
+/** @type {number} */
+var ASSIST_ZONE_GAP = 8;
+
+// A zone's rect as Snap Assist lights it, inside `area` (the quick-tile
+// root's geometry, the monitor's work area): a side on the area's edge
+// moves in by `gap`, a side inside the area by half of it (the left and top
+// halves rounded down, the right and bottom ones up), so neighbours end up
+// exactly `gap` apart and every zone `gap` from the edges. Whole pixels,
+// also for KWin's fractional tile geometry.
+/**
+ * @param {Rect} rect
+ * @param {Rect} area
+ * @param {number} gap
+ * @returns {Rect}
+ */
+function insetZoneRect(rect, area, gap) {
+    var lead = Math.floor(gap / 2);
+    var trail = gap - lead;
+    /**
+     * @param {number} a
+     * @param {number} b
+     */
+    var onEdge = function (a, b) { return Math.abs(a - b) < 1; };
+    var left = Math.round(rect.x) + (onEdge(rect.x, area.x) ? gap : lead);
+    var top = Math.round(rect.y) + (onEdge(rect.y, area.y) ? gap : lead);
+    var right = Math.round(rect.x + rect.width) -
+        (onEdge(rect.x + rect.width, area.x + area.width) ? gap : trail);
+    var bottom = Math.round(rect.y + rect.height) -
+        (onEdge(rect.y + rect.height, area.y + area.height) ? gap : trail);
+    return { x: left, y: top, width: Math.max(right - left, 0), height: Math.max(bottom - top, 0) };
+}

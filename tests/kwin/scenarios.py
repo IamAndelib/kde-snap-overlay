@@ -1085,7 +1085,24 @@ ASSIST_TITLE = "kde-snap-overlay assist "
 ASSIST_PADDING, ASSIST_GAP = 24, 16
 ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W = 320, 160
 ASSIST_CAPTION_H, ASSIST_THUMB_RATIO = 40, 0.625
+# The gap round the lit zones (main.js ASSIST_ZONE_GAP).
+ASSIST_ZONE_GAP = 8
 ASSIST_ON = {"snapAssist": "true"}
+
+
+def lit_rect(area, zone, gap=ASSIST_ZONE_GAP):
+    """Where the assist lights the empty `zone` of `area` (the work area,
+    here the whole screen): main.js insetZoneRect of KWin's quick tile, `gap`
+    in from the area's edges, half of it on the inner sides."""
+    x, y, w, h = zone_rect(area, zone)
+    ax, ay, aw, ah = area
+    lead = gap // 2
+    trail = gap - lead
+    left = x + (gap if x == ax else lead)
+    top = y + (gap if y == ay else lead)
+    right = x + w - (gap if x + w == ax + aw else trail)
+    bottom = y + h - (gap if y + h == ay + ah else trail)
+    return (left, top, right - left, bottom - top)
 
 
 def assist_windows(sb):
@@ -1201,8 +1218,8 @@ def open_assist(sb, captions, snapped, zone, expect, geos=None):
     aw = assist_on(sb, expect)
     check(aw is not None, "assist windows %s, expected %s" % (sorted(assist_windows(sb)), sorted(expect)))
     for z in expect:
-        check(near(rect(aw[z]["geo"]), zone_rect(g, z)),
-              "assist window %s at %s, expected the zone %s" % (z, aw[z]["geo"], zone_rect(g, z)))
+        check(near(rect(aw[z]["geo"]), lit_rect(g, z)),
+              "assist window %s at %s, expected the lit zone %s" % (z, aw[z]["geo"], lit_rect(g, z)))
     return g, aw
 
 
@@ -1296,6 +1313,55 @@ def s_assist_drag_card_to_zone(sb_factory):
         # which leaves the thumbnail without a texture).
         warnings = script_warnings(sb)
         check(not warnings, "Qt warnings during the card drag: %s" % warnings)
+
+
+def s_assist_zone_gap(sb_factory):
+    """The lit zones keep ASSIST_ZONE_GAP (8 px) between each other and from
+    the screen's edges: a pixel in each gap shows what is underneath (the
+    empty desktop), a pixel just inside each zone is tinted; a card dropped
+    in the gap between two lit zones places nothing (what is lit is what
+    takes a drop)."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        x0, y0, w, h = g
+        for z in zones:
+            zx, zy, zw, zh = rect(aw[z]["geo"])
+            check(zx > x0 and zy > y0 and zx + zw < x0 + w and zy + zh < y0 + h,
+                  "the lit %s at %s touches the screen's edge %s" % (z, aw[z]["geo"], g))
+        cap = sb.capture()
+        shot(sb, "assist-zone-gap")
+        tr, bl, br = (rect(aw[z]["geo"]) for z in zones)
+        # Just inside each lit zone, past its 2 px border, in the cards
+        # panel's padding (no card there).
+        inside = {z: (r[0] + r[2] - 12, r[1] + r[3] - 12) for z, r in zip(zones, (tr, bl, br))}
+        # In the gaps: between top-right and bottom-right, between
+        # bottom-left and bottom-right, and the right and bottom margins.
+        x_mid, y_mid = x0 + w // 2, y0 + h // 2
+        gaps = {"between topRight and bottomRight": (x0 + w * 0.8, y_mid),
+                "between bottomLeft and bottomRight": (x_mid, y0 + h * 0.8),
+                "right margin": (x0 + w - 4, y0 + h * 0.3),
+                "bottom margin": (x0 + w * 0.8, y0 + h - 4)}
+        for name, pt in gaps.items():
+            check(not any(contains(rect(sb.window(c)["geo"]), *pt) for c in caps),
+                  "setup: a window lies under the %s point %s" % (name, pt))
+            check(rgba_at(cap, *pt)[3] == 0, "%s %s is drawn (%s), expected the empty desktop"
+                  % (name, pt, rgba_at(cap, *pt)))
+        for z, pt in inside.items():
+            check(rgba_at(cap, *pt)[3] > 0, "just inside the lit %s, %s reads %s (not tinted)"
+                  % (z, pt, rgba_at(cap, *pt)))
+        # A drop in the gap between bottom-left and bottom-right.
+        before = {c: rect(sb.window(c)["geo"]) for c in caps}
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = gaps["between bottomLeft and bottomRight"]
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.release()
+        after = {c: rect(sb.window(c)["geo"]) for c in caps}
+        check(after == before, "a drop in the gap placed a window: %s -> %s" % (before, after))
+        check(set(assist_windows(sb)) == set(zones), "assist windows %s after a drop in the gap, expected %s"
+              % (sorted(assist_windows(sb)), zones))
 
 
 def s_assist_drag_survives_refresh(sb_factory):
@@ -1441,8 +1507,8 @@ def s_assist_kwin_edge_snap(sb_factory):
         aw = assist_on(sb, ["right"])
         check(aw is not None, "assist windows %s after KWin's edge snap, expected right"
               % sorted(assist_windows(sb)))
-        check(near(rect(aw["right"]["geo"]), zone_rect(g, "right")),
-              "assist window right at %s, expected %s" % (aw["right"]["geo"], zone_rect(g, "right")))
+        check(near(rect(aw["right"]["geo"]), lit_rect(g, "right")),
+              "assist window right at %s, expected %s" % (aw["right"]["geo"], lit_rect(g, "right")))
         check(any(" kwin left " in line for line in assist_opens(sb)), "not opened as a KWin snap: %s"
               % assist_opens(sb))
         check(active_caption(sb) == "A", "setup: A is not the active window")
@@ -1469,8 +1535,8 @@ def s_assist_meta_arrow(sb_factory):
               "setup: Meta+Left did not tile A left (A at %s)" % w["geo"])
         aw = assist_on(sb, ["right"])
         check(aw is not None, "assist windows %s after Meta+Left, expected right" % sorted(assist_windows(sb)))
-        check(near(rect(aw["right"]["geo"]), zone_rect(g0, "right")),
-              "assist window right at %s, expected %s" % (aw["right"]["geo"], zone_rect(g0, "right")))
+        check(near(rect(aw["right"]["geo"]), lit_rect(g0, "right")),
+              "assist window right at %s, expected %s" % (aw["right"]["geo"], lit_rect(g0, "right")))
         opened = len(assist_opens(sb))
         sb.shortcut(KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_RIGHT)
         w = sb.window("A")
@@ -1505,8 +1571,8 @@ def s_assist_successive_snaps(sb_factory):
               "setup: Meta+Left, Meta+Up did not tile A top-left (A at %s)" % w["geo"])
         check(aw is not None, "assist windows %s, expected %s" % (sorted(assist_windows(sb)), zones))
         for z in zones:
-            check(near(rect(aw[z]["geo"]), zone_rect(g, z)),
-                  "assist window %s at %s, expected %s" % (z, aw[z]["geo"], zone_rect(g, z)))
+            check(near(rect(aw[z]["geo"]), lit_rect(g, z)),
+                  "assist window %s at %s, expected %s" % (z, aw[z]["geo"], lit_rect(g, z)))
         time.sleep(0.5)
         opens = assist_opens(sb)
         check(len(opens) == 1 and " kwin topLeft " in opens[0], "expected one assist, for the top-left snap: %s"
@@ -1533,9 +1599,9 @@ def s_assist_other_monitor_windows_not_offered(sb_factory):
         check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
         check(len(assist_left(sb)) == 1, "assist windows KWin knows: %s, expected only Virtual-0's right"
               % assist_left(sb))
-        check(aw["right"]["output"] == "Virtual-0" and near(rect(aw["right"]["geo"]), zone_rect(g0, "right")),
+        check(aw["right"]["output"] == "Virtual-0" and near(rect(aw["right"]["geo"]), lit_rect(g0, "right")),
               "assist window right on %s at %s, expected Virtual-0's right half %s"
-              % (aw["right"]["output"], aw["right"]["geo"], zone_rect(g0, "right")))
+              % (aw["right"]["output"], aw["right"]["geo"], lit_rect(g0, "right")))
         check(any("windows=2 screen=Virtual-0" in line for line in assist_opens(sb)),
               "expected 2 windows offered on Virtual-0: %s" % assist_opens(sb))
         others = {c: rect(sb.window(c)["geo"]) for c in "DE"}
@@ -1577,7 +1643,7 @@ def s_assist_per_output_desktops(sb_factory):
               "setup: Meta+Left did not tile A left on Virtual-1 (A at %s)" % w["geo"])
         aw = assist_on(sb, ["right"])
         check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
-        check(near(rect(aw["right"]["geo"]), zone_rect(g1, "right")),
+        check(near(rect(aw["right"]["geo"]), lit_rect(g1, "right")),
               "assist window right at %s, expected Virtual-1's right half" % aw["right"]["geo"])
         check(any("windows=1 screen=Virtual-1" in line for line in assist_opens(sb)),
               "expected 1 window (B) offered on Virtual-1: %s" % assist_opens(sb))
@@ -1889,8 +1955,8 @@ def s_assist_placed_window_closes(sb_factory):
         aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
         check(aw is not None, "after the placed %s closed: assist windows %s, expected its zone lit again"
               % (picked, sorted(assist_windows(sb))))
-        check(near(rect(aw["topRight"]["geo"]), zone_rect(g, "topRight")),
-              "the relit zone at %s, expected %s" % (aw["topRight"]["geo"], zone_rect(g, "topRight")))
+        check(near(rect(aw["topRight"]["geo"]), lit_rect(g, "topRight")),
+              "the relit zone at %s, expected %s" % (aw["topRight"]["geo"], lit_rect(g, "topRight")))
         check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
 
 
@@ -1951,6 +2017,7 @@ SCENARIOS = [
     s_assist_popup_columns,
     s_assist_quadrants_moves_on,
     s_assist_drag_card_to_zone,
+    s_assist_zone_gap,
     s_assist_drag_survives_refresh,
     s_assist_click_empty_zone_ends,
     s_assist_off_by_default,

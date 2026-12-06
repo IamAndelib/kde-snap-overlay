@@ -233,8 +233,9 @@ PlasmaCore.Dialog {
     // Open while assistActive (its windows exist only then). The snapped
     // window, its monitor, that monitor's desktop and KWin's quick tiles
     // there (Logic.quickTilesOf); the empty zones in reading order, each
-    // {id, rect} with rect its quick tile's absoluteGeometry; the windows
-    // offered (stacking order, top first) and those placed so far, in order.
+    // {id, rect, lit} with rect its quick tile's absoluteGeometry and lit
+    // the part lit (Logic.insetZoneRect); the windows offered (stacking
+    // order, top first) and those placed so far, in order.
     property bool assistActive: false
     property var assistScreen: null
     property var assistDesktop: null
@@ -1008,8 +1009,9 @@ PlasmaCore.Dialog {
         snapCardZones = []
     }
 
-    // The empty zones ({id, rect}, reading order) and the windows to offer
-    // for them (stacking order, top first), from KWin's quick tiles now. A
+    // The empty zones ({id, rect: the tile's, lit: what the assist lights},
+    // reading order) and the windows to offer for them (stacking order, top
+    // first), from KWin's quick tiles now. A
     // tile is occupied by a window in it that is on the desktop and not
     // minimized; the snapped window's own zone always is.
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop) {
@@ -1036,7 +1038,12 @@ PlasmaCore.Dialog {
         for (var j = 0; j < zones.length; j++) {
             var g = tiles[zones[j]] ? tiles[zones[j]].absoluteGeometry : null
             if (g && g.width > 0 && g.height > 0) {
-                empty.push({ id: zones[j], rect: { x: g.x, y: g.y, width: g.width, height: g.height } })
+                var rect = { x: g.x, y: g.y, width: g.width, height: g.height }
+                // What is lit (and takes a drop): the tile inset by
+                // ASSIST_ZONE_GAP inside the quick-tile root, the work area.
+                var root = tiles[zones[j]].parent ? tiles[zones[j]].parent.absoluteGeometry : null
+                var area = root ? { x: root.x, y: root.y, width: root.width, height: root.height } : rect
+                empty.push({ id: zones[j], rect: rect, lit: Logic.insetZoneRect(rect, area, Logic.ASSIST_ZONE_GAP) })
             }
         }
         var offered = []
