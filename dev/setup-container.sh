@@ -30,6 +30,10 @@ PACKAGES=(
     qt6-qtdeclarative-devel
     # tests/kwin: the driver (fake input, D-Bus, outputctl.c)
     python3-pywayland python3-dbus gcc wayland-devel plasma-wayland-protocols-devel
+    # backtraces of a crashing nested KWin (symbols come from Fedora's
+    # debuginfod server on first use: DEBUGINFOD_URLS, set by
+    # elfutils-debuginfod-client)
+    gdb elfutils-debuginfod-client
 )
 
 echo ">>> Installing packages..."

@@ -130,6 +130,8 @@ test('isAssistCandidate: a plain window on this output and desktop, nothing else
     assert.equal(Logic.isAssistCandidate(mk({ minimized: true }), ctx), false)
     assert.equal(Logic.isAssistCandidate(mk({ skipTaskbar: true }), ctx), false)
     assert.equal(Logic.isAssistCandidate(mk({ skipSwitcher: true }), ctx), false)
+    // Closed: KWin keeps it in the stacking order until its close animation ends.
+    assert.equal(Logic.isAssistCandidate(mk({ deleted: true }), ctx), false)
     assert.equal(Logic.isAssistCandidate(mk({ output: {} }), ctx), false)
     assert.equal(Logic.isAssistCandidate(mk({ desktops: [{}] }), ctx), false)
     assert.equal(Logic.isAssistCandidate(snapped, ctx), false)

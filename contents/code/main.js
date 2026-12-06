@@ -10,7 +10,7 @@
  * The KWin Window properties Snap Assist reads. A missing one counts as failing.
  * @typedef {{normalWindow?: boolean, resizeable?: boolean, fullScreen?: boolean,
  *     minimized?: boolean, skipTaskbar?: boolean, skipSwitcher?: boolean, output?: any,
- *     onAllDesktops?: boolean, desktops?: any[]}} AssistWindow
+ *     onAllDesktops?: boolean, desktops?: any[], deleted?: boolean}} AssistWindow
  */
 /** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
 /**
@@ -583,7 +583,9 @@ function assistOnDesktop(w, desktop) {
 // entries of `desktops` are compared by identity, like KWin hands them out.
 // ctx.scope picks the places: 0 (default) this desktop on this screen, 1 any
 // desktop on this screen, 2 every screen's own current desktop (desktopOf),
-// 3 everything. Minimized windows only with ctx.includeMinimized.
+// 3 everything. Minimized windows only with ctx.includeMinimized. Never a
+// closed window (`deleted`: KWin keeps it in the stacking order until its
+// close animation ends), whose card would outlive it.
 /**
  * @param {AssistWindow} w
  * @param {{output: any, desktop: any, snapped: any, occupied: any[], scope?: number,
@@ -591,7 +593,7 @@ function assistOnDesktop(w, desktop) {
  * @returns {boolean}
  */
 function isAssistCandidate(w, ctx) {
-    if (!w || w === ctx.snapped || ctx.occupied.indexOf(w) >= 0) return false;
+    if (!w || w.deleted || w === ctx.snapped || ctx.occupied.indexOf(w) >= 0) return false;
     if (!w.normalWindow || !w.resizeable || w.fullScreen ||
             w.skipTaskbar || w.skipSwitcher) return false;
     if (w.minimized && !ctx.includeMinimized) return false;

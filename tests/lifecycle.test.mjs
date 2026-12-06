@@ -1994,6 +1994,33 @@ test('a refresh while a placed window is on its way keeps its zone lit', () => {
     assert.deepEqual(st(env, 'assistWindows'), [b], 'the closed window\'s card went with it')
 })
 
+// A Repeater building a card for a destroyed window crashes KWin
+// (docs/kwin-notes.md, tests/kwin s_assist_offered_closes_during_arrival):
+// an offered window closing leaves the cards at once, even while a
+// placement's arrival wait holds the refresh, badges and all.
+test('an offered window closing during an arrival wait leaves the cards at once', () => {
+    const { env, b, c, d } = openOnQuarters()
+    c.deferGeometry = true
+    call(env, 'placeInZone', c, 'topRight')
+    assert.equal(st(env, 'assistArriving'), c, 'setup: c on its way')
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b], 'setup: no refresh yet')
+    env.rt.set('assistBadges', [['d'], ['c'], ['b']])
+    d.deleted = true
+    env.Workspace.windowRemoved.emit(d)
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'its card is gone before the wait ends')
+    assert.deepEqual(st(env, 'assistBadges'), [['c'], ['b']], 'and its badges, the others kept in step')
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'the arriving zone stays lit')
+    env.applyTile(c)
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+    // A closed window still in the stacking order is never offered again,
+    // whoever it was (here one never offered: on another desktop).
+    const r = openOnRight()
+    const e = addWindow(r.env)
+    e.deleted = true
+    r.c.minimized = true
+    assert.deepEqual(st(r.env, 'assistWindows'), [r.b], 'a refresh offers no closed window')
+})
+
 test('a refused placement drops the card', () => {
     const { env, a, b, c, d } = openOnQuarters()
     d.unmanageable = true

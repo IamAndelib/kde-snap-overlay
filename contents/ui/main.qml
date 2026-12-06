@@ -938,6 +938,13 @@ PlasmaCore.Dialog {
                 }
             } else if (assistWindows.indexOf(window) >= 0) {
                 assistExcluded = assistExcluded.concat([window])
+                // Its card goes now, even while a placement's arrival wait
+                // holds the refresh: no card may outlive its window (a
+                // Repeater building a card for a destroyed window crashes
+                // KWin, docs/kwin-notes.md).
+                var gone = assistWindows.indexOf(window)
+                assistBadges = assistBadges.filter(function (b, i) { return i !== gone })
+                assistWindows = assistWindows.filter(function (w) { return w !== window })
                 refreshAssist()
             }
         }
