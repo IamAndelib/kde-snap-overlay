@@ -2996,7 +2996,9 @@ def s_assist_rule_kept_maximized_refused(sb_factory):
     not tile: Tile::manage lists it and returns true, but Window::requestTile
     keeps the rule's maximize mode and tiles nothing. The assist must not
     report it placed: it drops the listing, takes the card away and stays
-    open for the rest; a later snap then finds the right half empty."""
+    open for the rest; a later snap then finds the right half empty. A
+    window KWin maximized (no rule) is still placed: its maximize mode
+    changes only when the client acks, after the placement."""
     with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
         g = screen_of(sb, "Virtual-0")
         sb.open_window("C", 1100, 400, 600, 400)
@@ -3028,13 +3030,24 @@ def s_assist_rule_kept_maximized_refused(sb_factory):
         # A later snap: no stale listing of B occupies the right half.
         click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
         check(wait_for(lambda: not assist_left(sb)), "setup: a click on the empty zone did not end the assist")
+        sb.probe("win('C').setMaximize(true, true); return 1")
+        check(wait_for(lambda: sb.window("C")["geo"]["w"] == g[2]), "setup: C was not maximized (%s)"
+              % sb.window("C")["geo"])
         sb.probe("workspace.activeWindow = win('A'); return 1")
         since = len(sb.log_text())
         sb.shortcut(KEY_LEFTMETA, KEY_UP)
         check(near(rect(sb.window("A")["geo"]), zone_rect(g, "topLeft")), "setup: Meta+Up did not tile A top-left")
-        check(assist_on(sb, ["topRight", "bottomLeft", "bottomRight"]) is not None,
-              "after Meta+Up: assist windows %s (log %s), expected the three other quarters"
+        aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
+        check(aw is not None, "after Meta+Up: assist windows %s (log %s), expected the three other quarters"
               % (sorted(assist_windows(sb)), assist_lines(sb, since)))
+        # C, maximized by KWin and no rule, is placed like any window.
+        since = len(sb.log_text())
+        pick_offered(sb, aw["topRight"], "C")
+        check(wait_for(lambda: near(rect(sb.window("C")["geo"]), zone_rect(g, "topRight"))),
+              "C, maximized without a rule, was not tiled top-right (%s, log %s)"
+              % (sb.window("C")["geo"], assist_lines(sb, since)))
+        check(assist_lines(sb, since)[:1] == ["place topRight tiled"],
+              "C, maximized without a rule, was reported %s, expected placed" % assist_lines(sb, since))
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 

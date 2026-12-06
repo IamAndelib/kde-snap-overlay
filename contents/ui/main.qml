@@ -1384,7 +1384,10 @@ PlasmaCore.Dialog {
             // Tile::manage lists a window a rule keeps maximized and returns
             // true, but Window::requestTile keeps the maximize mode and tiles
             // nothing (docs/kwin-notes.md): refused, without the listing.
-            if (placed && (window.tile !== tile || window.maximizeMode)) {
+            // `window.tile` is the requested tile, set at once; maximizeMode
+            // follows the client's ack, so a window KWin itself maximized
+            // still reads maximized here though it is being tiled.
+            if (placed && window.tile !== tile) {
                 tile.unmanage(window)
                 placed = false
             }
