@@ -267,6 +267,9 @@ PlasmaCore.Dialog {
     // left over the window behind it in between.
     property var assistArriving: null
     property string assistArrivingZone: ""
+    // When it was placed (Date.now()): its wait is over 300 ms later even
+    // if assistArriveTimer, which fires on the animation tick, has not run.
+    property real assistArriveStart: 0
     // The latest snap, waiting out assistTimer before the assist opens.
     property var snapWindow: null
     property string snapSource: ""
@@ -1214,6 +1217,12 @@ PlasmaCore.Dialog {
     // assist is worked out again, after a placement once the window fills
     // its tile (no pick meanwhile). Returns whether it took.
     function placeInZone(window, zoneId) {
+        // The previous placement's wait ends 300 ms after it: a QML Timer
+        // fires on the animation tick, some 8 ms past its interval
+        // (docs/kwin-notes.md), and a pick after the 300 ms is taken.
+        if (assistArriving && Date.now() - assistArriveStart >= assistArriveTimer.interval) {
+            onAssistArrival(true)
+        }
         if (!assistActive || assistArriving || assistWindows.indexOf(window) < 0
             || !assistEmpty.some(function (z) { return z.id === zoneId })) {
             return false
@@ -1262,6 +1271,7 @@ PlasmaCore.Dialog {
             // Moved on once KWin has applied the tile (onAssistArrival).
             assistArriving = window
             assistArrivingZone = zoneId
+            assistArriveStart = Date.now()
             assistArriveTimer.restart()
             return placed
         }

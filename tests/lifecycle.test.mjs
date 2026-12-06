@@ -95,10 +95,13 @@ const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, heig
 const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'assistActive', 'assistScreen',
     'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistBadges', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
-    'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone']
+    'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
+    'assistArriveStart']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
+// The harness's arrival timer has main.qml's interval.
+assert.match(qml, /id: assistArriveTimer\s+interval: 300\b/, 'harness drift: assistArriveTimer is no longer 300 ms')
 
 const D1 = { id: 'd1' }
 const D2 = { id: 'd2' }
@@ -277,7 +280,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistBadges = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
-        var assistArriving = null, assistArrivingZone = "";
+        var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0;
         var snapWindow = null, snapSource = "", snapCardZones = [], dragStartTile = null;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
@@ -305,7 +308,8 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                  desktopFor: desktopFor, onSettingsChanged: onSettingsChanged };
         }
     `)
-    const timers = { poll: timer(), commit: timer(), dwell: timer(), hide: timer(), assist: timer(), arrive: timer() }
+    const timers = { poll: timer(), commit: timer(), dwell: timer(), hide: timer(), assist: timer(),
+        arrive: Object.assign(timer(), { interval: 300 }) }
     const readConfig = (k, d) => (k in config ? config[k] : d)
     const rt = env.call({}, Workspace, { MaximizeArea: 2, readConfig },
         { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
@@ -1595,6 +1599,33 @@ test('a placed window\'s zone stays lit until KWin has applied its tile', () => 
     closing.env.Workspace.windowRemoved.emit(closing.c)
     assert.deepEqual(emptyIds(closing.env), ['topRight', 'bottomLeft', 'bottomRight'])
     assert.equal(st(closing.env, 'assistArriving'), null)
+})
+
+// A QML Timer fires on the animation tick, so assistArriveTimer runs out
+// about 308 ms after a placement (tests/kwin, docs/kwin-notes.md): a pick
+// past the 300 ms the contract promises is taken by the clock.
+test('a pick 300 ms or more after a placement is taken though the arrival timer has not fired yet', () => {
+    const realNow = Date.now
+    let now = 1000000
+    Date.now = () => now
+    try {
+        const { env, b, c, d } = openOnQuarters()
+        c.deferGeometry = true
+        assert.equal(call(env, 'placeInZone', c, 'topRight'), true)
+        now += 290
+        assert.equal(call(env, 'placeInZone', d, 'bottomLeft'), false, '290 ms after: inside the wait, ignored')
+        assert.equal(env.manages.length, 1)
+        now += 15
+        assert.equal(env.timers.arrive.running, true, 'setup: the timer has not fired')
+        assert.equal(call(env, 'placeInZone', d, 'bottomLeft'), true, '305 ms after: taken')
+        assert.deepEqual(env.manages.map((m) => m.zone), ['topRight', 'bottomLeft'])
+        assert.equal(st(env, 'assistArriving'), null)
+        assert.equal(env.timers.arrive.running, false)
+        assert.deepEqual(emptyIds(env), ['bottomRight'], 'c counts in its zone once its wait is over')
+        assert.deepEqual(st(env, 'assistWindows'), [b])
+    } finally {
+        Date.now = realNow
+    }
 })
 
 test('a focus change to another window ends it with nothing activated', () => {
