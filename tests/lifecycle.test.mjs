@@ -1817,6 +1817,56 @@ test('the snapped window minimized ends the assist, activating nothing', () => {
     assert.equal(st(r.env, 'assistActive'), true)
 })
 
+// The snapped window moved to another desktop is hidden here, still in its
+// tile: the assist ends, nothing activated; on all desktops it still shows.
+test('the snapped window moved to another desktop ends the assist, activating nothing', () => {
+    let { env, a, b } = openOnRight()
+    a.desktops = [D2]
+    assert.equal(st(env, 'assistActive'), false)
+    assert.ok(assistEnds(env).at(-1).includes('snapped desktop'), assistEnds(env).at(-1))
+    assert.deepEqual(st(env, 'assistWindows'), [])
+    assert.deepEqual(env.manages, [])
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
+    assert.notEqual(env.Workspace.activeWindow, b)
+    // On all desktops: still shown, the assist stays.
+    ;({ env, a } = openOnRight())
+    a.onAllDesktops = true
+    a.desktops = []
+    assert.equal(st(env, 'assistActive'), true, 'all desktops')
+    // Another desktop that includes this one: still shown.
+    ;({ env, a } = openOnRight())
+    a.desktops = [D2, D1]
+    assert.equal(st(env, 'assistActive'), true, 'on this desktop among others')
+})
+
+test('the snapped window moved to another desktop in the settle wait opens no assist', () => {
+    const env = assistSetup()
+    const [a, b] = [addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    assert.equal(env.timers.assist.running, true, 'setup: the settle wait runs')
+    a.desktops = [D2]
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.deepEqual(env.manages, [])
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
+    assert.notEqual(env.Workspace.activeWindow, b)
+})
+
+// Minimized inside the 150 ms settle wait after the snap: the assist would
+// open over a hidden window, which its ending on minimizing rules out.
+test('the snapped window minimized in the settle wait opens no assist', () => {
+    const env = assistSetup()
+    const [a, b] = [addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    assert.equal(env.timers.assist.running, true, 'setup: the settle wait runs')
+    a.minimized = true
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.deepEqual(env.manages, [])
+    assert.equal(env.Workspace.activeWindow, a, 'nothing activated')
+    assert.notEqual(env.Workspace.activeWindow, b)
+})
+
 // Completing activates the last window placed; one minimized or sent away
 // since would be unminimized (or its desktop switched to): the last one
 // still shown there gets the focus instead, or none.
