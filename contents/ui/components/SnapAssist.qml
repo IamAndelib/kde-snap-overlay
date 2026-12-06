@@ -95,11 +95,16 @@ Item {
     // builds its card and thumbnail, which must see that real size, not
     // 1x1 (a thumbnail that size has no texture: Qt warns "No QSGTexture
     // provided"), and so never flashes at the idle size or place. A drag
-    // starting raises the copy above the zone windows first.
+    // starting raises the copy above the zone windows first. The size is
+    // set as the copy shows: the card keeps its size while it is dragged
+    // (new zones or windows drop the drag first), so a move builds nothing
+    // but the cursor's place.
     function dragMove(window, width, height) {
         var c = KWin.Workspace.cursorPos
-        dragSize = Qt.size(Math.round(width * 0.6), Math.round(height * 0.6))
-        dragPos = Qt.point(c.x, c.y)
+        if (!dragShown) {
+            dragSize = Qt.size(Math.round(width * 0.6), Math.round(height * 0.6))
+        }
+        dragPos = c
         dragZone = zoneAt(c.x, c.y)
         dragWindow = window
         if (!dragShown) {
