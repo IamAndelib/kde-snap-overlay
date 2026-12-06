@@ -88,6 +88,15 @@ const signal = () => {
     const hs = []
     return { connect: (f) => hs.push(f), emit: (...a) => hs.slice().forEach((f) => f(...a)), hs }
 }
+// Workspace::windowRemoved: KWin marks a closing window deleted first
+// (Window::markAsDeleted, in XdgSurfaceWindow::destroyWindow and
+// X11Window::releaseWindow), and it stays in the stacking order meanwhile.
+const removal = () => {
+    const s = signal()
+    const emit = s.emit
+    s.emit = (w) => { if (w) w.deleted = true; emit(w) }
+    return s
+}
 const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, height: h } })
 
 // Snap Assist state the harness declares in the functions' scope: main.qml
@@ -123,7 +132,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         restart() { this.running = true } })
     const Workspace = {
         screens, stackingOrder: [], cursorPos: { x: 960, y: 500 }, currentDesktop: D1,
-        windowAdded: signal(), windowRemoved: signal(), currentDesktopChanged: signal(),
+        windowAdded: signal(), windowRemoved: removal(), currentDesktopChanged: signal(),
         windowActivated: signal(), screensChanged: signal(),
         _active: null, refuseActivation: false, clientAreaDesktops: [], order,
         get activeWindow() { return this._active },
@@ -2162,6 +2171,33 @@ test('an offered window closing during an arrival wait leaves the cards at once'
     e.deleted = true
     r.c.minimized = true
     assert.deepEqual(st(r.env, 'assistWindows'), [r.b], 'a refresh offers no closed window')
+})
+
+// A placed window that leaves its zone (its app maximizes it) is offered
+// again, so it is placed and has a card at once: closing it during another
+// placement's arrival wait must drop that card too (tests/kwin
+// s_assist_placed_offered_closes_during_arrival, which crashed KWin).
+test('a placed window offered again closing during an arrival wait leaves the cards at once', () => {
+    const { env, b, c, d } = openOnQuarters()
+    call(env, 'placeInZone', d, 'topRight')
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'setup: d placed')
+    env.placeInTile(d, null)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'setup: d\'s zone lit again')
+    assert.deepEqual(st(env, 'assistWindows'), [d, c, b], 'setup: d offered again')
+    assert.deepEqual(st(env, 'assistPlaced'), [d], 'setup: and still placed')
+    c.deferGeometry = true
+    call(env, 'placeInZone', c, 'topRight')
+    assert.equal(st(env, 'assistArriving'), c, 'setup: c on its way')
+    env.rt.set('assistBadges', [['d'], ['c'], ['b']])
+    d.deleted = true
+    env.Workspace.windowRemoved.emit(d)
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'its card is gone before the wait ends')
+    assert.deepEqual(st(env, 'assistBadges'), [['c'], ['b']], 'and its badges, the others kept in step')
+    assert.deepEqual(st(env, 'assistPlaced'), [c], 'no longer placed')
+    assert.equal(st(env, 'assistArriving'), c, 'c\'s wait goes on')
+    env.applyTile(c)
+    assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'])
+    assert.deepEqual(st(env, 'assistWindows'), [b])
 })
 
 // Tile::manage lists a window a rule keeps maximized and returns true, but
