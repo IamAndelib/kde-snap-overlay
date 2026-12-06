@@ -1548,9 +1548,14 @@ PlasmaCore.Dialog {
 
     // The active window changed. Only a window the assist placed may take
     // the focus without ending it (e.g. one placed under the pointer, with
-    // focus follows mouse).
+    // focus follows mouse). Nor does KWin handing the focus back to the
+    // snapped window because a placed one that had it is closing: it
+    // hands the focus on (activateNextWindow) after marking the window
+    // deleted and before windowRemoved, whose refresh then lights its zone
+    // (docs/kwin-notes.md).
     function onWindowActivated(window) {
-        if (assistActive && assistPlaced.indexOf(window) < 0) {
+        if (assistActive && assistPlaced.indexOf(window) < 0
+            && !(window === assistSnapped && assistPlaced.some(function (w) { return w.deleted }))) {
             endAssist("focus")
         }
     }

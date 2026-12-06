@@ -1769,6 +1769,31 @@ test('focus moving to a placed window does not end it', () => {
 // offered with scope 2 (each screen's current desktop); once B switches, it
 // is no longer on what B shows, so the cards follow. The assist's own
 // screen switching ends it (next test).
+// KWin hands the focus on (activateNextWindow) before it announces that
+// the focused window closed (marked deleted first): a placed window closing
+// with the focus hands it to the snapped window, which ends nothing
+// (tests/kwin s_assist_placed_focused_closes). A user's own click on it
+// still does.
+test('the focus handed back to the snapped window by a placed one closing ends nothing', () => {
+    const { env, a, b } = openOnQuarters()
+    call(env, 'placeInZone', b, 'topRight')
+    env.Workspace.activeWindow = b
+    assert.equal(st(env, 'assistActive'), true, 'setup: the placed b took the focus')
+    b.deleted = true
+    env.Workspace.activeWindow = a
+    assert.equal(st(env, 'assistActive'), true, 'closing: still open')
+    b.tile.windows = b.tile.windows.filter((x) => x !== b)
+    env.Workspace.windowRemoved.emit(b)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'its zone lit again')
+    // A click on the snapped window while a placed one has the focus ends it.
+    const u = openOnQuarters()
+    call(u.env, 'placeInZone', u.b, 'topRight')
+    u.env.Workspace.activeWindow = u.b
+    u.env.Workspace.activeWindow = u.a
+    assert.equal(st(u.env, 'assistActive'), false)
+    assert.ok(assistEnds(u.env).at(-1).includes('focus'))
+})
+
 function openWithWindowOnB(scope) {
     const [A, B] = twoScreens()
     const shown = { A: D1, B: D3 }
