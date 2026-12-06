@@ -1355,6 +1355,28 @@ test('keyboard snap opens the assist, a move to another monitor in the same zone
     assert.equal(st(env, 'assistEmpty')[0].rect.x, 1920)
 })
 
+// On Wayland a window KWin sends on to a monitor of another size changes
+// `output` only once the client acks (tests/kwin s_assist_next_monitor_slow_client):
+// the assist's monitor is the one its tile tree covers.
+test('a snap sent on to the next monitor opens there before the window\'s output follows', () => {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B] })
+    const [b, a] = [addWindow(env), addWindow(env)]
+    const d = addWindow(env, { output: B, x: 2200 })
+    keySnap(env, a, 'right')
+    settle(env)
+    call(env, 'endAssist', 'click')
+    // KWin's Meta+Right again: the same window into B's left tile, its
+    // output still A (the client has not acked the new size).
+    env.placeInTile(a, env.tilesOf(B).left)
+    settle(env)
+    assert.equal(a.output, A, 'setup: the output has not followed')
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(st(env, 'assistScreen'), B, 'the monitor its tile is on')
+    assert.deepEqual(st(env, 'assistWindows'), [d], 'that monitor\'s windows')
+    assert.notEqual(st(env, 'assistWindows')[0], b)
+})
+
 test('setting off opens nothing', () => {
     const env = setup()
     const [a, b, c] = [addWindow(env), addWindow(env), addWindow(env)]

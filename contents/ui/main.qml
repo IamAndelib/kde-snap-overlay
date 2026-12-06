@@ -1238,7 +1238,13 @@ PlasmaCore.Dialog {
         try {
             var zone = quickZoneOf(window)
             var tiles = zone !== "" ? Logic.quickTilesOf(window.tile) : null
-            var screen = window.output
+            // The monitor the tile tree covers (its root is that monitor's
+            // work area): on Wayland a window sent on to a monitor of another
+            // size changes `output` only once the client has acked, which a
+            // slow app may not have done by now (docs/kwin-notes.md).
+            var root = tiles ? window.tile.parent.absoluteGeometry : null
+            var screen = (root && screenAt(Qt.point(root.x + root.width / 2, root.y + root.height / 2)))
+                || window.output
             var desktop = desktopFor(screen)
             if (!tiles || tiles[zone] !== window.tile || window.minimized
                 || (desktop && !isOnDesktop(window, desktop))) {
