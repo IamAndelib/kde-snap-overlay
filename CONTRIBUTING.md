@@ -23,12 +23,13 @@ distrobox enter dev -- ./dev/setup-container.sh
 | Type check of `main.js` | `node tests/typecheck.mjs` (TypeScript 6.0.3, strict, on the JSDoc types) | Always |
 | Multi-monitor scenarios in a real KWin | `python3 -I tests/kwin/scenarios.py` (about 8 min; `--list`, `-k NAME`) | Anything touching screens, the reveal, the drop, KWin's tiles or Snap Assist |
 | Seeded random stress of Snap Assist in a real KWin | `python3 -I tests/kwin/stress.py --seeds 1-20 --steps 200` (about 4 min a run; `--outputs 2`, `--ffm --dim`, `--seed N` to replay; `--endurance 300` for 300 assist and 300 window open/close cycles with KWin's memory and the script's bookkeeping recorded, about 7 min; see [tests/kwin/README.md](tests/kwin/README.md#stress)) | Snap Assist changes |
+| Performance workload in a real KWin | `python3 -I tests/kwin/perf.py` (KWin's CPU time and memory for one fixed workload, script not installed, Snap Assist off and on, 3 runs each, about 30 min; `--config on --runs 1` for one; see [tests/kwin/README.md](tests/kwin/README.md#performance)) | Changes to the drag path, the per-window handlers or Snap Assist's windows |
 | QML lint | `/usr/lib64/qt6/bin/qmllint contents/ui/main.qml contents/ui/components/*.qml` | QML changes |
 | Shell | `bash -n` and `shellcheck` on `install.sh package.sh dev/*.sh` | Script changes |
 | Test bed | `/opt/kso-tools/bin/pyflakes tests/kwin/*.py tests/config_ui_load.py` | Test bed changes |
 | Workflows | `/opt/kso-tools/bin/actionlint .github/workflows/*.yml` | Workflow changes |
 
-CI runs all of these except the KWin scenarios and stress, qmllint and the form-load test. `tests/config_ui_load.py` is linted in CI (pyflakes) but only ever run in the container, because it needs PySide6.
+CI runs all of these except the KWin scenarios, stress and performance workload, qmllint and the form-load test. `tests/config_ui_load.py` is linted in CI (pyflakes) but only ever run in the container, because it needs PySide6.
 
 The unit suites are `assist` (Snap Assist's pure decisions), `layouts` (the card catalogue, the row layout and hit testing), `install` (install.sh and the highlight file, in a temporary HOME), `lifecycle`, `outline` (the edge-highlight QML), `quicktiles`, `reveal` and `settings`; run `node --test tests/*.test.mjs` for the current count.
 
