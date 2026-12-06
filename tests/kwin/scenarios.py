@@ -1315,6 +1315,53 @@ def s_assist_drag_card_to_zone(sb_factory):
         check(not warnings, "Qt warnings during the card drag: %s" % warnings)
 
 
+def s_assist_drag_no_trail(sb_factory):
+    """With KWin's animations on and Fading Popups, Blur and Translucency
+    loaded (the owner's desktop), the copy following a dragged card is one
+    window, mapped once and moved: KWin adds it once and removes it once per
+    drag, and a capture taken while the card is still moving shows nothing
+    left behind where the copy was a moment earlier. A copy unmapped and
+    mapped again on each move would leave a trail of copies fading out over
+    600 ms (Fading Popups)."""
+    effects = {"fadingpopupsEnabled": "true", "blurEnabled": "true", "translucencyEnabled": "true"}
+    with sb_factory(outputs=1, script_config=ASSIST_ON, plugins=effects, animations=True) as sb:
+        for plugin in effects:
+            effect = plugin[:-len("Enabled")]
+            check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", effect) == "true",
+                  "precondition: KWin did not load the %s effect" % effect)
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        x0, y0, w, h = g
+        time.sleep(0.8)  # past the fade-in
+        sb.watch_windows(ASSIST_TITLE)
+        # Down into the bottom-right zone, then left across it into the
+        # bottom-left one in small steps (a real mouse's stream of moves),
+        # clear of every window. The point behind is in the bottom-right
+        # zone, lit as before the drag again once the card has left it.
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        row = y0 + h * 0.8
+        path = [start, (start[0], row), (x0 + w * 0.9, row), (x0 + w * 0.3, row)]
+        behind = (x0 + w * 0.65, row)  # passed about 200 ms before the capture
+        check(not any(contains(rect(sb.window(c)["geo"]), *behind) for c in "ABCD"),
+              "setup: a window lies under %s" % (behind,))
+        reference = rgba_at(sb.capture(), *behind)
+        sb.drag(path, step_ms=4, steps=100, hold_ms=0, release=False)
+        cap = sb.capture()
+        during = assist_windows(sb)
+        shot(sb, "assist-drag-no-trail")
+        sb.release()
+        drag = during.get("drag")
+        check(drag is not None and contains(rect(drag["geo"]), *path[-1]),
+              "setup: no drag copy under the cursor %s (assist windows %s)" % (path[-1], sorted(during)))
+        check(not contains(rect(drag["geo"]), *behind), "setup: the copy still covers %s" % (behind,))
+        seen = rgba_at(cap, *behind)
+        check(same_colour(seen, reference), "where the copy was 200 ms earlier, %s reads %s, before the drag %s"
+              % (behind, seen, reference))
+        events = [e for e in sb.watched() if e[1] == ASSIST_TITLE + "drag"]
+        check(events == [("added", ASSIST_TITLE + "drag"), ("removed", ASSIST_TITLE + "drag")],
+              "the drag copy was added and removed %d and %d times in one drag (%s)"
+              % (sum(e[0] == "added" for e in events), sum(e[0] == "removed" for e in events), events[:6]))
+
+
 def s_assist_zone_gap(sb_factory):
     """The lit zones keep ASSIST_ZONE_GAP (8 px) between each other and from
     the screen's edges: a pixel in each gap shows what is underneath (the
@@ -2018,6 +2065,7 @@ SCENARIOS = [
     s_assist_quadrants_moves_on,
     s_assist_drag_card_to_zone,
     s_assist_zone_gap,
+    s_assist_drag_no_trail,
     s_assist_drag_survives_refresh,
     s_assist_click_empty_zone_ends,
     s_assist_off_by_default,

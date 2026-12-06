@@ -180,7 +180,8 @@ class Wayland:
 
 class Sandbox:
     def __init__(self, outputs=2, width=1920, height=1080, script_config=None,
-                 windows_config=None, desktops=1, outline=False, plugins=None, script=True, keep=False):
+                 windows_config=None, desktops=1, outline=False, plugins=None, script=True, keep=False,
+                 animations=False):
         self.outputs = outputs
         self.width = width
         self.height = height
@@ -197,6 +198,9 @@ class Sandbox:
         # script=False leaves the package out, as after removing the script
         # in System Settings (our outline.qml may stay behind).
         self.script = script
+        # animations=True keeps KWin's animations at their normal speed (a
+        # real desktop's), e.g. Fading Popups' fade-out of a closed popup.
+        self.animations = animations
         self.keep = keep
         self.procs = []
         self.clients = []
@@ -252,10 +256,11 @@ class Sandbox:
         lines += ["%s=%s" % kv for kv in self.script_config.items()]
         lines += ["", "[Windows]"] + ["%s=%s" % kv for kv in self.windows_config.items()]
         lines += ["", "[Desktops]", "Number=%d" % self.desktops, "Rows=1"]
-        lines += ["", "[Compositing]", "AnimationSpeed=0"]
+        if not self.animations:
+            lines += ["", "[Compositing]", "AnimationSpeed=0"]
         (cfg / "kwinrc").write_text("\n".join(lines) + "\n")
         # No animations: positions settle at once, so probes are deterministic.
-        (cfg / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n")
+        (cfg / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=%s\n" % (1 if self.animations else 0))
 
     def start(self):
         for d in ("home", "config", "data", "cache", "state", "run"):
@@ -420,6 +425,33 @@ class Sandbox:
         finally:
             self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript",
                        name, check=False)
+
+    def watch_windows(self, prefix):
+        """Load a script that stays loaded and logs every window added or
+        removed whose caption starts with `prefix` ("KSOWATCH added|removed
+        <caption>"); read them with watched()."""
+        path = self.root / "kso-watch.js"
+        path.write_text(
+            "var p = " + json.dumps(prefix) + ";\n"
+            "workspace.windowAdded.connect(function (w) {"
+            " if (w.caption.indexOf(p) === 0) print('KSOWATCH added ' + w.caption) });\n"
+            "workspace.windowRemoved.connect(function (w) {"
+            " if (w.caption.indexOf(p) === 0) print('KSOWATCH removed ' + w.caption) });\n"
+            "print('KSOWATCH ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), "kso-watch")
+        self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+        self._wait(lambda: "KSOWATCH ready" in self.log_text(), 5, "the window watcher")
+
+    def watched(self):
+        """The watcher's lines so far, as (event, caption) pairs."""
+        out = []
+        for line in self.log_text().splitlines():
+            i = line.find("KSOWATCH ")
+            if i >= 0 and "KSOWATCH ready" not in line:
+                event, _, caption = line[i + len("KSOWATCH "):].partition(" ")
+                out.append((event, caption))
+        return out
 
     def state(self):
         """Screens, desktops and every window KWin knows (incl. our OSDs)."""

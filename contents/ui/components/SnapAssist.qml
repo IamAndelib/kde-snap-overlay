@@ -230,7 +230,10 @@ Item {
     }
 
     // The copy following a dragged card: input-transparent, so the pointer
-    // is never over it.
+    // is never over it. Mapped once per drag and only moved: KWin makes a
+    // window hidden and shown again a new one, and Fading Popups fades each
+    // closed one out (600 ms), so a copy remapped on each move would leave
+    // a trail (s_assist_drag_no_trail).
     Window {
         title: assist.titlePrefix + "drag"
         flags: Qt.WindowTransparentForInput | Qt.BypassWindowManagerHint | Qt.FramelessWindowHint | Qt.ToolTip
