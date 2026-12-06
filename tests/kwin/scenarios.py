@@ -3033,6 +3033,65 @@ def s_assist_rule_kept_maximized_refused(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_assist_occupier_leaves_relights(sb_factory):
+    """A zone emptied while the assist is open by a window it neither
+    offered nor placed lights again, and a window uncovered meanwhile
+    counts as shown. P tiled top-right holds that quarter (only
+    bottom-right lit): P minimized by its app lights the whole right half;
+    with B under P on the right half, P closing uncovers B, which then
+    fills the half, so nothing is left to light and the assist ends,
+    activating nothing. A placed window maximized by its app empties its
+    zone again too."""
+    with sb_factory(outputs=1) as sb:
+        _tiled_top_right(sb)
+        _snap_left_beside_p(sb)
+        sb.probe("win('P').minimized = true; return 1")
+        check(assist_on(sb, ["right"]) is not None,
+              "after P (top-right, not offered) was minimized: assist windows %s, expected the whole right half lit"
+              % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1000, 300, 700, 450)
+        sb.probe("workspace.activeWindow = win('B'); workspace.slotWindowQuickTileRight(); return 1")
+        sb.open_window("P", 1000, 60, 800, 400)
+        sb.probe("workspace.activeWindow = win('P'); workspace.slotWindowQuickTileTopRight(); return 1")
+        sb.settle(0.3)
+        check(near(rect(sb.window("B")["geo"]), zone_rect(g, "right"))
+              and near(rect(sb.window("P")["geo"]), zone_rect(g, "topRight")), "setup: B not right or P not top-right")
+        sb.set_script_config(snapAssist="true")
+        sb.reconfigure()
+        sb.open_window("C", 100, 600, 700, 400)
+        sb.open_window("A", 300, 250, 500, 350)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["bottomRight"]) is not None, "setup: assist windows %s, expected bottomRight (B covered)"
+              % sorted(assist_windows(sb)))
+        offer_is(sb, [("C", []), ("B", [])], "setup: B covered is offered")
+        since = len(sb.log_text())
+        sb.clients[1].terminate()
+        check(wait_for(lambda: sb.window("P") is None), "setup: P did not close")
+        check(wait_for(lambda: not assist_left(sb)),
+              "after P closed, uncovering B on the right half: assist windows %s, expected none (log %s)"
+              % (sorted(assist_windows(sb)), assist_lines(sb, since)))
+        check(assist_lines(sb, since) == ["end empty"], "expected 'assist end empty': %s" % assist_lines(sb, since))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        placed = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None, "setup: assist windows %s after the pick"
+              % sorted(assist_windows(sb)))
+        sb.probe("win(%s).setMaximize(true, true); return 1" % json.dumps(placed))
+        check(wait_for(lambda: sb.window(placed)["tile"] is None), "setup: the maximized %s kept its tile" % placed)
+        check(assist_on(sb, ["topRight", "bottomLeft", "bottomRight"]) is not None,
+              "after the placed %s was maximized by its app: assist windows %s, expected its zone lit again"
+              % (placed, sorted(assist_windows(sb))))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
 def s_assist_dragged_window_closes(sb_factory):
     """The window whose card is being dragged closes mid-drag: the cards are
     rebuilt without it, the drag is dropped, and the release over a lit
@@ -3290,6 +3349,7 @@ SCENARIOS = [
     s_assist_next_monitor_slow_client,
     s_assist_follows_split_resize,
     s_assist_rule_kept_maximized_refused,
+    s_assist_occupier_leaves_relights,
     s_assist_dragged_window_closes,
     s_assist_snapped_closes_mid_drag,
     s_assist_snapped_closes_in_settle,

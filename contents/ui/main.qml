@@ -554,10 +554,11 @@ PlasmaCore.Dialog {
                     onAssistArrival(false)
                 }
             })
-            // Snap Assist: a window offered or placed being minimized or
-            // leaving the desktop or monitor (KWin's Tile.manage would
-            // still tile a minimized one, hidden): worked out again. Not
-            // for the assist's own moves while it places a window.
+            // Snap Assist: any window being minimized or leaving the desktop
+            // or monitor while it is open (an offered one leaves the cards,
+            // KWin's Tile.manage would still tile a minimized one, hidden;
+            // a placed one or one holding a zone empties it): worked out
+            // again. Not for the assist's own moves while it places a window.
             // The snapped window minimized (KWin keeps it in its tile, hidden)
             // or moved off the assist's desktop (not on all of them) ends the
             // assist, nothing activated.
@@ -570,8 +571,7 @@ PlasmaCore.Dialog {
                     }
                     return
                 }
-                if (assistActive && !assistOwnTileChange
-                    && (assistWindows.indexOf(window) >= 0 || assistPlaced.indexOf(window) >= 0)) {
+                if (assistActive && !assistOwnTileChange) {
                     refreshAssist()
                 }
             }
@@ -904,7 +904,7 @@ PlasmaCore.Dialog {
     // A window going away: reset a drag it was the subject of (if its move
     // never finished), and forget a snap still pending for it. Snap Assist:
     // the snapped window closing ends it, an offered one leaves the cards,
-    // a placed one leaves its zone empty again.
+    // any other one may leave a zone empty again.
     function onWindowRemoved(window) {
         if (window === pendingWindow) {
             clearPending()
@@ -936,7 +936,15 @@ PlasmaCore.Dialog {
                     // window before the script hears of it, Tile::unmanage).
                     refreshAssist()
                 }
-            } else if (assistWindows.indexOf(window) >= 0) {
+            } else if (assistWindows.indexOf(window) < 0) {
+                // Any other window: a zone it held is empty again, and a
+                // window it covered shows (KWin's tiles dropped it already).
+                // Not the assist's own windows: a zone window goes while a
+                // refresh assigns the zones.
+                if (window.normalWindow && !isAssistWindow(window)) {
+                    refreshAssist()
+                }
+            } else {
                 assistExcluded = assistExcluded.concat([window])
                 // Its card goes now, even while a placement's arrival wait
                 // holds the refresh: no card may outlive its window (a
@@ -1110,6 +1118,10 @@ PlasmaCore.Dialog {
         }
         if (assistActive && window === assistSnapped && window.tile !== assistTiles[assistSnappedZone]) {
             endAssist("snapped")
+        } else if (assistActive) {
+            // Another window entering or leaving a tile (its app maximized
+            // it, a script tiled it): the zones are worked out again.
+            refreshAssist()
         }
         if (!dragging && Logic.isKeyboardSnap(previous, zone)) {
             onSnap(window, "kwin", [])
