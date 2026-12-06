@@ -1489,6 +1489,44 @@ def s_assist_drag_survives_refresh(sb_factory):
         check(near(rect(sb.window(dragged)["geo"]), before), "%s moved though its drag was dropped" % dragged)
 
 
+def s_assist_drag_dropped_when_cards_move(sb_factory):
+    """A zone lit again while a card is dragged moves the cards to it (the
+    first empty zone in reading order holds them), though the windows
+    offered stay the same: the drag is dropped (its copy goes, nothing is
+    placed) and the assist stays open."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        placed = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        aw = wait_for(lambda: (lambda a: a if set(a) == {"bottomLeft", "bottomRight"} else None)(assist_windows(sb)))
+        check(aw is not None, "setup: assist windows %s after placing %s in the top-right quarter"
+              % (sorted(assist_windows(sb)), placed))
+        cards = offered(sb, caps, ["A", placed])
+        check(len(cards) == 2, "setup: cards %s" % cards)
+        offers = len(assist_offers(sb))
+        start = assist_card_centre(aw["bottomLeft"], 2, 0)
+        before = rect(sb.window(cards[0])["geo"])
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        sb.drag([start, (start[0], start[1] - 150), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        # The placed window minimized: its quarter is empty again and, first
+        # in reading order, takes the cards; it is not offered (minimized).
+        sb.probe("win(%s).minimized = true; return 1" % json.dumps(placed))
+        moved = wait_for(lambda: len(assist_offers(sb)) > offers
+                         and {"topRight", "bottomLeft", "bottomRight"} <= set(assist_windows(sb)))
+        check(moved, "setup: the top-right quarter was not lit again (assist windows %s)"
+              % sorted(assist_windows(sb)))
+        check(assist_offers(sb)[-1] == assist_offers(sb)[offers - 1],
+              "setup: the cards changed (%s, then %s)" % (assist_offers(sb)[offers - 1], assist_offers(sb)[-1]))
+        gone = wait_for(lambda: "drag" not in assist_windows(sb))
+        sb.release()
+        check(gone, "the drag copy stayed up after the cards moved to the top-right quarter")
+        aw = assist_windows(sb)
+        check(set(aw) == {"topRight", "bottomLeft", "bottomRight"},
+              "assist windows %s, expected all three quarters empty" % sorted(aw))
+        check(near(rect(sb.window(cards[0])["geo"]), before), "%s moved though its drag was dropped" % cards[0])
+
+
 def s_assist_click_empty_zone_ends(sb_factory):
     """A click on a lit empty zone outside the cards is the assist's: it
     closes the assist, nothing moves, nothing is activated, even with
@@ -2993,6 +3031,7 @@ SCENARIOS = [
     s_assist_zone_gap,
     s_assist_drag_no_trail,
     s_assist_drag_survives_refresh,
+    s_assist_drag_dropped_when_cards_move,
     s_assist_click_empty_zone_ends,
     s_assist_off_by_default,
     s_assist_drag_card_elsewhere,

@@ -726,3 +726,39 @@ function insetZoneRect(rect, area, gap) {
         (onEdge(rect.y + rect.height, area.y + area.height) ? gap : trail);
     return { x: left, y: top, width: Math.max(right - left, 0), height: Math.max(bottom - top, 0) };
 }
+
+// Whether two lists hold the same items in the same order, each pair
+// compared by `same` (identity without it). Snap Assist assigns a list it
+// worked out again only when it differs (main.qml refreshAssist).
+/**
+ * @template T
+ * @param {T[]} a
+ * @param {T[]} b
+ * @param {function(T, T): boolean} [same]
+ * @returns {boolean}
+ */
+function sameList(a, b, same) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+        if (same ? !same(a[i], b[i]) : a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
+// Whether two of an offer's empty zones ({id, rect, lit}) are the same.
+/**
+ * @param {{id: string, rect: Rect, lit: Rect}} a
+ * @param {{id: string, rect: Rect, lit: Rect}} b
+ * @returns {boolean}
+ */
+function sameZone(a, b) {
+    /**
+     * @param {Rect} r
+     * @param {Rect} s
+     */
+    var sameRect = function (r, s) {
+        return r.x === s.x && r.y === s.y && r.width === s.width && r.height === s.height;
+    };
+    return a.id === b.id && sameRect(a.rect, b.rect) && sameRect(a.lit, b.lit);
+}

@@ -165,9 +165,19 @@ Item {
         })
     }
 
-    onZonesChanged: syncZones()
-    // A new list rebuilds the cards, the dragged one included, so its
-    // release never arrives: drop the drag (its copy goes, nothing placed).
+    // main.qml assigns a list only when it changed. New zones can move the
+    // cards to another zone window (the first empty zone holds them),
+    // destroying the dragged card, whose release then never arrives: the
+    // drag is dropped (its copy goes, nothing placed). A dragged card that
+    // stays takes the drag up again at its next move, as after a list of
+    // windows assigned again unchanged (a Repeater keeps its delegates for
+    // an equal model).
+    onZonesChanged: {
+        syncZones()
+        dragClear()
+    }
+    // A new list of windows rebuilds the cards, the dragged one included:
+    // drop the drag too.
     onWindowsChanged: dragClear()
     Component.onCompleted: syncZones()
 

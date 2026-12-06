@@ -1283,9 +1283,20 @@ PlasmaCore.Dialog {
             endAssist(assistPlaced.length > 0 ? "done" : "empty")
             return
         }
-        assistEmpty = offer.empty
-        assistBadges = offer.badges
-        assistWindows = offer.windows
+        // Only what changed is assigned. An equal list assigned again still
+        // notifies: SnapAssist drops a card drag (its copy blinks out until
+        // the next move) and every zone window and card re-evaluates what
+        // reads it. The cards themselves stay either way: a Repeater keeps
+        // its delegates for an equal model (QQuickRepeater::setModel).
+        if (!Logic.sameList(assistEmpty, offer.empty, Logic.sameZone)) {
+            assistEmpty = offer.empty
+        }
+        if (!Logic.sameList(assistBadges, offer.badges, Logic.sameList)) {
+            assistBadges = offer.badges
+        }
+        if (!Logic.sameList(assistWindows, offer.windows)) {
+            assistWindows = offer.windows
+        }
         logOffer(offer)
     }
 
