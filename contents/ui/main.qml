@@ -236,8 +236,9 @@ PlasmaCore.Dialog {
     // window, its monitor, that monitor's desktop and KWin's quick tiles
     // there (Logic.quickTilesOf); the empty zones in reading order, each
     // {id, rect, lit} with rect its quick tile's absoluteGeometry and lit
-    // the part lit (Logic.insetZoneRect); the windows offered (stacking
-    // order, top first) and those placed so far, in order.
+    // the part lit (Logic.insetZoneRect); the windows offered (in card
+    // order, Logic.assistOrder) with each one's badges (Logic.assistBadges,
+    // one list per window, same order), and those placed so far, in order.
     property bool assistActive: false
     property var assistScreen: null
     property var assistDesktop: null
@@ -245,6 +246,7 @@ PlasmaCore.Dialog {
     property var assistTiles: null
     property var assistEmpty: []
     property var assistWindows: []
+    property var assistBadges: []
     property var assistPlaced: []
     // What the open assist was worked out from (recomputed after every
     // placement): the snapped window's zone, the snap source ("card" or
@@ -1020,11 +1022,12 @@ PlasmaCore.Dialog {
     }
 
     // The empty zones ({id, rect: the tile's, lit: what the assist lights},
-    // reading order) and the windows to offer for them (stacking order, top
-    // first), from KWin's quick tiles now. Only the visible top layer
-    // occupies its zone (Logic.topLayer): the snapped window, then each
-    // quick-tiled window on the desktop and not minimized that no window
-    // above it overlaps. A covered window is offered like any other.
+    // reading order), the windows to offer for them (Logic.assistOrder) and
+    // each one's badges (where it comes from, Logic.assistBadges), from
+    // KWin's quick tiles now. Only the visible top layer occupies its zone
+    // (Logic.topLayer): the snapped window, then each quick-tiled window on
+    // the desktop and not minimized that no window above it overlaps. A
+    // covered window is offered like any other.
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop) {
         // The tiled windows, each with the zone of its own tile, else the
         // first tile listing it (defensive: KWin lists a window in one tile
@@ -1088,7 +1091,18 @@ PlasmaCore.Dialog {
                 offered.push(order[n])
             }
         }
-        return { empty: empty, windows: Logic.assistOrder(offered, ctx) }
+        var windows = Logic.assistOrder(offered, ctx)
+        var badges = windows.map(function (w) { return Logic.assistBadges(w, ctx) })
+        return { empty: empty, windows: windows, badges: badges }
+    }
+
+    // debugLog: the cards an offer shows, in order, each [caption, badges].
+    function logOffer(offer) {
+        if (debugLog) {
+            console.info("[kde-snap-overlay] assist offer", JSON.stringify(offer.windows.map(function (w, i) {
+                return [w.caption, offer.badges[i]]
+            })))
+        }
     }
 
     // assistTimer ran out: open the assist for the latest snap, if the
@@ -1132,6 +1146,7 @@ PlasmaCore.Dialog {
             assistCardZones = cardZones
             assistPlaced = []
             assistEmpty = offer.empty
+            assistBadges = offer.badges
             assistWindows = offer.windows
             assistActive = true
             if (debugLog) {
@@ -1139,6 +1154,7 @@ PlasmaCore.Dialog {
                     "zones=" + offer.empty.map(function (z) { return z.id }).join(","),
                     "windows=" + offer.windows.length, "screen=" + (screen ? screen.name : "?"))
             }
+            logOffer(offer)
         } catch (e) {
             // Tile tree not reachable: no assist.
         }
@@ -1160,14 +1176,16 @@ PlasmaCore.Dialog {
                 assistCardZones, assistScreen, assistDesktop)
         } catch (e) {
             // Tile tree gone (its output removed): nothing to offer.
-            offer = { empty: [], windows: [] }
+            offer = { empty: [], windows: [], badges: [] }
         }
         if (offer.empty.length === 0 || offer.windows.length === 0) {
             endAssist(assistPlaced.length > 0 ? "done" : "empty")
             return
         }
         assistEmpty = offer.empty
+        assistBadges = offer.badges
         assistWindows = offer.windows
+        logOffer(offer)
     }
 
     // Tile an offered window into an empty zone with KWin's own tiling
@@ -1340,6 +1358,7 @@ PlasmaCore.Dialog {
         assistTiles = null
         assistEmpty = []
         assistWindows = []
+        assistBadges = []
         assistPlaced = []
         assistSnappedZone = ""
         assistSource = ""
@@ -1506,6 +1525,7 @@ PlasmaCore.Dialog {
             sourceComponent: Components.SnapAssist {
                 zones: popup.assistEmpty
                 windows: popup.assistWindows
+                badges: popup.assistBadges
                 onPicked: function (window, zoneId) { popup.placeInZone(window, zoneId) }
                 onDismissed: popup.endAssist("click")
             }

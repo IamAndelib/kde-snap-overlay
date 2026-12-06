@@ -34,8 +34,10 @@ Item {
     // zones never touch each other or the work area's edges). The first
     // holds the cards.
     property var zones: []
-    // The windows offered, one card each, in this order.
+    // The windows offered, one card each, in this order, and each one's
+    // badges (one list of strings per window, same order).
     property var windows: []
+    property var badges: []
 
     // A card chose a zone for its window: a click (the zone holding the
     // cards) or a drop on an empty zone.
@@ -73,6 +75,12 @@ Item {
             }
         }
         return ""
+    }
+
+    // The badges of an offered window ([] for none).
+    function badgesOf(window) {
+        var i = windows.indexOf(window)
+        return i >= 0 && badges[i] ? badges[i] : []
     }
 
     function pick(window, zoneId) {
@@ -238,10 +246,12 @@ Item {
 
                                 AssistCard {
                                     required property var modelData
+                                    required property int index
 
                                     width: panel.grid.cardW
                                     height: panel.grid.cardH
                                     window: modelData
+                                    badges: assist.badges[index] || []
                                     onChosen: assist.pick(modelData, zoneWindow.zoneId)
                                     onDragStarted: assist.dragMove(modelData, width, height)
                                     onDragMoved: assist.dragMove(modelData, width, height)
@@ -282,6 +292,7 @@ Item {
 
             sourceComponent: AssistCard {
                 window: assist.dragWindow
+                badges: assist.badgesOf(assist.dragWindow)
                 interactive: false
             }
         }

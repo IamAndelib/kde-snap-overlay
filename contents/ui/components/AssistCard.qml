@@ -1,6 +1,7 @@
-// One Snap Assist card: a window's live picture over its icon, and its
-// caption. A click picks it; a press moved past the drag threshold drags
-// it instead (the owner, SnapAssist, follows the cursor and drops it).
+// One Snap Assist card: a window's live picture over its icon, its
+// caption, and badges for a window from elsewhere. A click picks it; a
+// press moved past the drag threshold drags it instead (the owner,
+// SnapAssist, follows the cursor and drops it).
 // KWin's WindowThumbnail needs OpenGL compositing: without it nothing is
 // drawn over the icon, so the card still shows the icon and the caption.
 import QtQuick
@@ -14,6 +15,9 @@ Item {
 
     // The KWin window this card offers.
     property var window: null
+    // Where it comes from ("Minimized", "Other screen", a desktop's name):
+    // chips over the picture's top-left corner, wrapping left to right.
+    property list<string> badges
     // false for the drag copy: no mouse handling, no hover.
     property bool interactive: true
     // How far (px) a press must move before it becomes a drag.
@@ -58,6 +62,41 @@ Item {
             width: picture.width
             height: picture.height
             client: card.window
+        }
+
+        Flow {
+            id: chips
+            x: 6
+            y: 6
+            width: picture.width - 12
+            spacing: 4
+
+            Repeater {
+                model: card.badges
+
+                Rectangle {
+                    id: chip
+                    required property string modelData
+
+                    width: chipText.width + 12
+                    height: chipText.implicitHeight + 4
+                    radius: height / 2
+                    color: Kirigami.Theme.backgroundColor
+                    border.width: 1
+                    border.color: colorHelper.getBorderColor(color)
+
+                    Text {
+                        id: chipText
+                        anchors.centerIn: parent
+                        width: Math.min(implicitWidth, chips.width - 12)
+                        text: chip.modelData
+                        font: Kirigami.Theme.smallFont
+                        elide: Text.ElideRight
+                        maximumLineCount: 1
+                        color: Kirigami.Theme.textColor
+                    }
+                }
+            }
         }
     }
 
