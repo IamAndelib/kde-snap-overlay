@@ -1533,12 +1533,13 @@ test('closing windows mid-assist', () => {
 // KWin's tiles drop a closing window before the script hears of it: each
 // Tile connected to Workspace::windowRemoved first (Tile::unmanage, which
 // requests no tile for it), so the zone it was placed in is empty again.
+// The window is still in the stacking order then (Workspace::removeWindow
+// emits windowRemoved before restacking), so it must not be offered again.
 test('a placed window closing lights its zone again', () => {
     const { env, b, c, d } = openOnQuarters()
     call(env, 'placeInZone', b, 'topRight')
     assert.deepEqual(emptyIds(env), ['bottomLeft', 'bottomRight'], 'setup: topRight filled')
     env.placeInTile(b, null)
-    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== b)
     env.Workspace.windowRemoved.emit(b)
     assert.equal(st(env, 'assistActive'), true)
     assert.deepEqual(st(env, 'assistPlaced'), [])
