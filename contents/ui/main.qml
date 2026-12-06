@@ -1551,6 +1551,23 @@ PlasmaCore.Dialog {
             function onConfigChanged() { popup.onSettingsChanged() }
         }
 
+        // Snap Assist: a split moved while it is open (a tiled window
+        // resized, KWin's tryReset) moves the empty zones; their lit rects
+        // follow at the next refresh. The left tile's edge is the vertical
+        // split, the top tile's the horizontal one; connected only while an
+        // assist is open, and once per batch of changes (an interactive
+        // resize moves the split at every step).
+        Connections {
+            target: popup.assistActive && popup.assistTiles ? popup.assistTiles.left : null
+            ignoreUnknownSignals: true
+            function onAbsoluteGeometryChanged() { Qt.callLater(popup.refreshAssist) }
+        }
+        Connections {
+            target: popup.assistActive && popup.assistTiles ? popup.assistTiles.top : null
+            ignoreUnknownSignals: true
+            function onAbsoluteGeometryChanged() { Qt.callLater(popup.refreshAssist) }
+        }
+
         // KZones-style selector (forked from KZones' Selector.qml): the
         // chosen layout cards in their grid. The panel skin is this
         // Dialog's own theme background, and the reveal (resting offset /
