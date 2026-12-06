@@ -261,7 +261,7 @@ PlasmaCore.Dialog {
     // What the open assist was worked out from (recomputed after every
     // placement): the snapped window's zone, the snap source ("card" or
     // "kwin") with the dropped card's zones, and windows no longer offered
-    // (refused by Tile.manage, or closed).
+    // (refused by Tile.manage; a closed one is marked deleted).
     property string assistSnappedZone: ""
     property string assistSource: ""
     property var assistCardZones: []
@@ -931,37 +931,32 @@ PlasmaCore.Dialog {
         if (assistActive) {
             if (window === assistSnapped) {
                 endAssist("snapped")
-            } else if (assistPlaced.indexOf(window) >= 0) {
-                assistPlaced = assistPlaced.filter(function (w) { return w !== window })
-                // Still in Workspace.stackingOrder until its close animation
-                // ends (Workspace::removeWindow emits before restacking): never
-                // offer it again.
-                assistExcluded = assistExcluded.concat([window])
+            } else {
+                // Its card goes now, whatever else it was (a placed window
+                // that left its zone is offered too), even while a
+                // placement's arrival wait holds the refresh: no card may
+                // outlive its window (a Repeater building a card for a
+                // destroyed window crashes KWin, docs/kwin-notes.md). Still
+                // in Workspace.stackingOrder until its close animation ends,
+                // it is never offered again: KWin has marked it deleted.
+                var card = assistWindows.indexOf(window)
+                if (card >= 0) {
+                    assistBadges = assistBadges.filter(function (b, i) { return i !== card })
+                    assistWindows = assistWindows.filter(function (w) { return w !== window })
+                }
+                var placed = assistPlaced.indexOf(window) >= 0
+                if (placed) {
+                    assistPlaced = assistPlaced.filter(function (w) { return w !== window })
+                }
                 if (window === assistArriving) {
                     onAssistArrival(true)
-                } else {
-                    // Its zone is empty again (KWin's tiles drop a closing
-                    // window before the script hears of it, Tile::unmanage).
+                } else if (card >= 0 || placed || (window.normalWindow && !isAssistWindow(window))) {
+                    // A zone it held is empty again, and a window it covered
+                    // shows (KWin's tiles dropped it already). Not the
+                    // assist's own windows: a zone window goes while a
+                    // refresh assigns the zones.
                     refreshAssist()
                 }
-            } else if (assistWindows.indexOf(window) < 0) {
-                // Any other window: a zone it held is empty again, and a
-                // window it covered shows (KWin's tiles dropped it already).
-                // Not the assist's own windows: a zone window goes while a
-                // refresh assigns the zones.
-                if (window.normalWindow && !isAssistWindow(window)) {
-                    refreshAssist()
-                }
-            } else {
-                assistExcluded = assistExcluded.concat([window])
-                // Its card goes now, even while a placement's arrival wait
-                // holds the refresh: no card may outlive its window (a
-                // Repeater building a card for a destroyed window crashes
-                // KWin, docs/kwin-notes.md).
-                var gone = assistWindows.indexOf(window)
-                assistBadges = assistBadges.filter(function (b, i) { return i !== gone })
-                assistWindows = assistWindows.filter(function (w) { return w !== window })
-                refreshAssist()
             }
         }
         logSizes("removed")
