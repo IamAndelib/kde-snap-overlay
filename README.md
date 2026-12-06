@@ -146,6 +146,7 @@ After a window snaps into one of KWin's quick tiles, the other empty zones of th
   - Without OpenGL compositing KWin draws no window pictures, so a card shows the icon and title only.
   - KWin's custom tiles (Meta+T, Shift-drop) and layouts quick tiles can't express are not covered.
   - With a great many windows the cards shrink to a minimum and the panel scrolls; a click in a gap between cards doesn't end the assist, a click on the zone's padding does.
+  - Overview (Meta+W) shows the lit zones and cards in the small picture of the desktop the assist is on, in its row of desktops at the top, just as they are on screen. They don't show on the other desktops' pictures, nor as windows of their own.
 
 ## Edge-tiling highlight
 

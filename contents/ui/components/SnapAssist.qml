@@ -54,7 +54,7 @@ Item {
     property string dragZone: ""
     property size dragSize: Qt.size(0, 0)
 
-    readonly property string titlePrefix: "kde-snap-overlay assist "
+    readonly property string titlePrefix: Logic.ASSIST_TITLE_PREFIX
 
     function zoneById(id) {
         for (var i = 0; i < zones.length; i++) {

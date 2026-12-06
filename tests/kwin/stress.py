@@ -370,6 +370,13 @@ class Run:
             i, g = w["caption"][len(ASSIST_TITLE):], rect(w["geo"])
             if not inside(g, sg):
                 out.append("assist window %s at %s is off the assist's screen %s %s" % (i, g, a["screen"], sg))
+            # On the assist's desktop only (Overview draws a window on every
+            # desktop it is on); the copy carried onto another monitor goes
+            # on the desktop shown there.
+            shown = a["desktop"] if w["output"] == a["screen"] else screens.get(w["output"], {}).get("desktop")
+            if a["desktop"] is not None and w["desktops"] != [shown]:
+                out.append("assist window %s on %s is on %s, expected only %s"
+                           % (i, w["output"], w["desktops"], shown))
             if i == "drag":
                 if g[2] * g[3] > 1:
                     out.append("the drag copy is %s with no card dragged" % (g,))

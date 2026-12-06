@@ -2016,6 +2016,124 @@ def s_assist_dim_inactive(sb_factory):
         check(same_colour(seen, fill), "with Dim Inactive the lit zone reads %s, the zone overlay %s" % (seen, fill))
 
 
+def assist_desktops(sb):
+    """Every assist window KWin knows (shown or not, the idle 1x1 copy too),
+    by the end of its title: (the desktops it is on, ['*'] for all, its
+    output)."""
+    return {w["caption"][len(ASSIST_TITLE):]: (w["desktops"], w["output"]) for w in sb.state()["windows"]
+            if w["caption"].startswith(ASSIST_TITLE)}
+
+
+def s_assist_windows_on_assist_desktop_only(sb_factory):
+    """The assist's windows (the lit zones and the drag copy, idle and in
+    the middle of a card drag) are on the assist's desktop only, here
+    desktop 2 of 2, not on all desktops as KWin puts its internal windows.
+    Overview draws every window on a desktop in that desktop's thumbnail, so
+    on all desktops the assist showed on every desktop there."""
+    with sb_factory(outputs=1, desktops=2, script_config=ASSIST_ON) as sb:
+        sb.probe("workspace.currentDesktop = workspace.desktops[1]; return 1")
+        sb.settle(0.3)
+        check(sb.state()["desktop"] == "Desktop 2", "setup: KWin's current desktop is %s" % sb.state()["desktop"])
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        where = {c: sb.window(c)["desktops"] for c in "ABCD"}
+        check(all(d == ["Desktop 2"] for d in where.values()), "setup: windows on %s" % where)
+        want = {z: (["Desktop 2"], "Virtual-0") for z in zones + ["drag"]}
+        got = assist_desktops(sb)
+        check(got == want, "assist windows on %s, expected each on Desktop 2 only" % got)
+        # In the middle of a card drag: the copy shows the card, still on
+        # desktop 2 only. Dropped over A (no lit zone there), nothing goes.
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        during = assist_windows(sb)
+        mid = assist_desktops(sb)
+        sb.hover(*centre(sb.window("A")), ms=200)
+        sb.release()
+        check("drag" in during and contains(rect(during["drag"]["geo"]), *target),
+              "setup: no drag copy under the cursor %s (assist windows %s)" % (target, sorted(during)))
+        check(mid == want, "mid drag, assist windows on %s, expected each on Desktop 2 only" % mid)
+        check(set(assist_windows(sb)) == set(zones), "setup: assist windows %s after a drop over A"
+              % sorted(assist_windows(sb)))
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings: %s" % warnings)
+
+
+def s_assist_windows_on_assist_desktop_only_per_output(sb_factory):
+    """Per-output desktops (Virtual-0 shows desktop 1, Virtual-1 desktop
+    2), the pointer on Virtual-0, so KWin's current desktop is desktop 1: the
+    windows of an assist opened on Virtual-1 are on desktop 2 only, on
+    Virtual-1, and drawn there (a window on a desktop its output does not
+    show is not drawn). The copy following a card dragged onto Virtual-0
+    goes on desktop 1 meanwhile, so it stays drawn under the cursor."""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config=ASSIST_ON) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        check([s["desktop"] for s in sb.screens()] == ["Desktop 1", "Desktop 2"],
+              "setup: desktops per screen %s" % [s["desktop"] for s in sb.screens()])
+        sb.open_window("B", g1[0] + 260, 200, 700, 450)
+        sb.open_window("E", 200, 150, 700, 450)
+        sb.open_window("A", g1[0] + 300, 250, 700, 450)
+        where = {c: (sb.window(c)["output"], sb.window(c)["desktops"]) for c in "ABE"}
+        check(where == {"A": ("Virtual-1", ["Desktop 2"]), "B": ("Virtual-1", ["Desktop 2"]),
+                        "E": ("Virtual-0", ["Desktop 1"])}, "setup: windows at %s" % where)
+        sb.hover(960, 900)
+        check(sb.state()["desktop"] == "Desktop 1", "precondition: KWin's current desktop is %s with the pointer "
+              "on Virtual-0, expected Desktop 1" % sb.state()["desktop"])
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g1, "left")), "setup: Meta+Left did not tile A left "
+              "on Virtual-1 (A at %s)" % sb.window("A")["geo"])
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
+        want = {z: (["Desktop 2"], "Virtual-1") for z in ["right", "drag"]}
+        got = assist_desktops(sb)
+        check(got == want, "assist windows on %s, expected each on Desktop 2 only, on Virtual-1" % got)
+        # Drawn: low in the lit zone, below the card and clear of B.
+        lit = lit_rect(g1, "right")
+        probe = (lit[0] + 40, lit[1] + lit[3] - 40)
+        check(not any(contains(rect(sb.window(c)["geo"]), *probe) for c in "AB"),
+              "setup: a window lies under the probe point %s" % (probe,))
+        time.sleep(0.3)
+        seen = rgba_at(sb.capture(), *probe)
+        check(seen[3] > 0, "the lit zone is not drawn at %s (reads %s)" % (probe, seen))
+        # Mid drag on Virtual-1: the copy too. Carried on to Virtual-0, the
+        # copy goes on the desktop shown there (desktop 1), so it is still
+        # drawn under the cursor (the card's picture of B), as it was on all
+        # desktops; back on Virtual-1, on desktop 2 again.
+        start = assist_card_centre(aw["right"], 1, 0)
+        target = (g1[0] + g1[2] * 0.75, g1[1] + g1[3] * 0.85)
+        other = (900, 700)
+        check(not contains(rect(sb.window("E")["geo"]), *other), "setup: E lies under %s" % (other,))
+        sb.drag([start, target], release=False, hold_ms=300)
+        during = assist_windows(sb)
+        mid = assist_desktops(sb)
+        sb.hover(g1[0] + 300, 700, ms=200)
+        sb.hover(*other, ms=400)
+        across = assist_desktops(sb)
+        seen_across = rgba_at(sb.capture(), *other)
+        sb.hover(*centre(sb.window("A")), ms=400)
+        back = assist_desktops(sb)
+        sb.release()
+        check("drag" in during, "setup: no drag copy during the card drag (assist windows %s)" % sorted(during))
+        check(mid == want, "mid drag, assist windows on %s, expected each on Desktop 2 only, on Virtual-1" % mid)
+        check(across == {"right": (["Desktop 2"], "Virtual-1"), "drag": (["Desktop 1"], "Virtual-0")},
+              "with the card dragged onto Virtual-0, assist windows on %s, expected the copy on Desktop 1 there"
+              % across)
+        check(same_colour(seen_across[:3], WINDOW_FILL) and seen_across[3] == 255,
+              "the copy is not drawn under the cursor on Virtual-0: %s reads %s, expected the card's picture %s"
+              % (other, seen_across, WINDOW_FILL))
+        check(back == want, "dragged back onto Virtual-1, assist windows on %s, expected each on Desktop 2 only"
+              % back)
+        check(set(assist_windows(sb)) == {"right"} and sb.window("B")["tile"] is None,
+              "setup: the drop over A placed B or ended the assist (assist windows %s)" % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings: %s" % warnings)
+
+
 def s_assist_minimized_offered_window(sb_factory):
     """An offered window minimized while the assist is open leaves the
     cards at once: the one card left offers the other window, which a click
@@ -2892,6 +3010,8 @@ SCENARIOS = [
     s_assist_click_other_window_works,
     s_assist_desktop_switch_ends,
     s_assist_dim_inactive,
+    s_assist_windows_on_assist_desktop_only,
+    s_assist_windows_on_assist_desktop_only_per_output,
     s_assist_minimized_offered_window,
     s_assist_ends_when_snapped_minimized,
     s_assist_ends_when_snapped_moves_desktop,

@@ -643,6 +643,12 @@ function assistBadges(w, ctx) {
     return badges;
 }
 
+// The title of every Snap Assist window, followed by its zone id or "drag"
+// (the copy following a dragged card): how main.qml finds its own windows
+// among KWin's (and how tests/kwin finds them).
+/** @type {string} */
+var ASSIST_TITLE_PREFIX = "kde-snap-overlay assist ";
+
 // Assist card sizes, in pixels.
 /** @type {number} */
 var ASSIST_PADDING = 24;

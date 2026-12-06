@@ -489,6 +489,9 @@ PlasmaCore.Dialog {
 
     function connectWindow(window) {
         try {
+            if (assistActive && window) {
+                keepOnAssistDesktop(window)
+            }
             if (!window || !window.normalWindow) {
                 return
             }
@@ -563,6 +566,31 @@ PlasmaCore.Dialog {
         } catch (e) {
             // This window simply gets no popup.
         }
+    }
+
+    // Snap Assist's own windows (the lit zones, the drag copy) go on the
+    // assist's desktop only, as KWin adds each one (Workspace.windowAdded,
+    // emitted at its first frame, before KWin composites it). KWin puts every
+    // internal window on all desktops (InternalWindow's constructor), and
+    // Overview draws each window on a desktop in that desktop's thumbnail, so
+    // the assist showed on every desktop there. They take no focus either way
+    // (InternalWindow::wantsInput is false: FocusChain::update leaves them
+    // out). The copy follows a dragged card onto another monitor, whose
+    // desktop (per-output desktops) may be another: KWin draws a window only
+    // on a desktop its output shows (WindowItem::computeVisibility), so it
+    // goes on that one meanwhile. See docs/kwin-notes.md.
+    function keepOnAssistDesktop(window) {
+        if (!assistDesktop || String(window.caption).indexOf(Logic.ASSIST_TITLE_PREFIX) !== 0) {
+            return
+        }
+        var follow = function() {
+            if (assistActive) {
+                var screen = window.output
+                window.desktops = [screen && screen !== assistScreen ? desktopFor(screen) : assistDesktop]
+            }
+        }
+        follow()
+        connectSignal(window, "outputChanged", follow)
     }
 
     function onDragStarted(window) {
