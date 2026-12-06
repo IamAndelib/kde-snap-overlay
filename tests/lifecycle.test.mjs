@@ -1477,6 +1477,46 @@ test('each offered window carries its badges, in card order, logged on every ref
     assert.deepEqual(st(env, 'assistBadges'), [])
 })
 
+// An equal list assigned again still notifies (SnapAssist drops a card
+// drag, every zone window and card re-evaluates): a refresh that finds the
+// same zones, windows and badges keeps the lists it has, and one that
+// changes only the badges keeps the windows. Each refresh is still logged
+// (the test bed reads it).
+test('a refresh keeps the offer\'s lists that did not change', () => {
+    const [A, B] = twoScreens()
+    const env = assistSetup({ screens: [A, B], perOutputDesktops: { A: D1, B: D1 },
+        config: { snapAssistScope: 2 } })
+    const two = { id: 'd2', name: 'Desktop 2' }
+    const [a, b, c] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    settle(env)
+    const offers = () => env.logs.filter((l) => l.includes('assist offer')).length
+    const [empty, windows, badges, logged] = [st(env, 'assistEmpty'), st(env, 'assistWindows'),
+        st(env, 'assistBadges'), offers()]
+    assert.deepEqual(windows, [c, b], 'setup: two cards')
+    // Scope 2 works the offer out again when another monitor switches desktop.
+    env.Workspace.currentDesktopChanged.emit(D1, D2, B)
+    assert.equal(offers(), logged + 1, 'setup: refreshed')
+    assert.equal(st(env, 'assistEmpty'), empty, 'the same zones: the list kept')
+    assert.equal(st(env, 'assistWindows'), windows, 'the same windows: the list kept')
+    assert.equal(st(env, 'assistBadges'), badges, 'the same badges: the list kept')
+    // Only the badges change: with scope 1 (this monitor, any desktop) an
+    // offered window taken to another desktop is still offered, badged.
+    env.config.snapAssistScope = 1
+    env.rt.onSettingsChanged()
+    call(env, 'refreshAssist')
+    assert.equal(st(env, 'assistWindows'), windows, 'setup: still the same windows')
+    b.desktops = [two]
+    assert.deepEqual(st(env, 'assistWindows'), [c, b], 'setup: b still offered, now from desktop 2')
+    assert.deepEqual(st(env, 'assistBadges'), [[], ['Desktop 2']], 'the new badges shown')
+    assert.equal(st(env, 'assistWindows'), windows, 'the same windows: the list kept')
+    assert.equal(st(env, 'assistEmpty'), empty, 'the same zones: the list kept')
+    // A window going: a new list of windows.
+    env.Workspace.windowRemoved.emit(c)
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+    assert.notEqual(st(env, 'assistWindows'), windows)
+})
+
 // Layered tiling: A left and C right, then D snapped to the top-left quarter
 // over A. Only the visible top layer occupies its zone, so the bottom-left
 // quarter (A showing through) is empty and A, covered, is offered.

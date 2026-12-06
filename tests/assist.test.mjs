@@ -12,7 +12,7 @@ const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, isKeyboardSnap,' +
     ' isAssistCandidate, assistOrder, assistBadges, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
-    ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect }')()
+    ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone }')()
 
 test('zonesOverlap: topology of the quick tiles', () => {
     assert.equal(Logic.zonesOverlap('left', 'topLeft'), true)
@@ -300,4 +300,25 @@ test('insetZoneRect: neighbours end up exactly gap apart, odd gaps and offset ar
     const right = Logic.insetZoneRect({ x: 683.5, y: 0, width: 683.5, height: 768 }, { x: 0, y: 0, width: 1367, height: 768 }, 8)
     assert.equal(right.x - (left.x + left.width), 8)
     assert.ok(Number.isInteger(left.width) && Number.isInteger(right.x))
+})
+
+test('sameList and sameZone: an unchanged offer is told from a new one', () => {
+    const [w1, w2] = [{ caption: 'A' }, { caption: 'A' }]
+    // Windows by identity: a look-alike is another window.
+    assert.equal(Logic.sameList([w1, w2], [w1, w2]), true)
+    assert.equal(Logic.sameList([w1], [w2]), false)
+    assert.equal(Logic.sameList([w1, w2], [w2, w1]), false, 'the order counts')
+    assert.equal(Logic.sameList([w1], [w1, w2]), false)
+    assert.equal(Logic.sameList([], []), true)
+    // Badges: one list of strings per card.
+    assert.equal(Logic.sameList([[], ['Minimized']], [[], ['Minimized']], Logic.sameList), true)
+    assert.equal(Logic.sameList([[], ['Minimized']], [[], ['Other screen']], Logic.sameList), false)
+    assert.equal(Logic.sameList([['Minimized']], [['Minimized', 'Desktop 2']], Logic.sameList), false)
+    // Zones by value: id, the tile's rect and the lit rect.
+    const zone = (id, x, litX) => ({ id, rect: { x, y: 0, width: 960, height: 1080 },
+        lit: { x: litX, y: 8, width: 948, height: 1064 } })
+    assert.equal(Logic.sameList([zone('right', 960, 964)], [zone('right', 960, 964)], Logic.sameZone), true)
+    assert.equal(Logic.sameZone(zone('right', 960, 964), zone('left', 960, 964)), false)
+    assert.equal(Logic.sameZone(zone('right', 960, 964), zone('right', 900, 964)), false, 'the tile moved')
+    assert.equal(Logic.sameZone(zone('right', 960, 964), zone('right', 960, 970)), false, 'the lit rect moved')
 })
