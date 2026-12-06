@@ -12,7 +12,7 @@ const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, isKeyboardSnap,' +
     ' isAssistCandidate, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
-    ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid }')()
+    ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect }')()
 
 test('zonesOverlap: topology of the quick tiles', () => {
     assert.equal(Logic.zonesOverlap('left', 'topLeft'), true)
@@ -96,4 +96,56 @@ test('assistCardGrid: largest uniform cards that fit, else scroll at the minimum
     assert.equal(many.cardW, 160)
     assert.equal(many.scroll, true)
     assert.ok(many.cols >= 1)
+})
+
+test('insetZoneRect: gap from the area edges, half a gap on the inner sides', () => {
+    const area = { x: 0, y: 0, width: 1920, height: 1036 }
+    const g = 8
+    // A half: three sides on the edges, one inside.
+    assert.deepEqual(Logic.insetZoneRect({ x: 960, y: 0, width: 960, height: 1036 }, area, g),
+        { x: 964, y: 8, width: 948, height: 1020 })
+    assert.deepEqual(Logic.insetZoneRect({ x: 0, y: 0, width: 960, height: 1036 }, area, g),
+        { x: 8, y: 8, width: 948, height: 1020 })
+    // A quarter touching two edges (top and right), two sides inside.
+    assert.deepEqual(Logic.insetZoneRect({ x: 960, y: 0, width: 960, height: 518 }, area, g),
+        { x: 964, y: 8, width: 948, height: 506 })
+    assert.deepEqual(Logic.insetZoneRect({ x: 0, y: 518, width: 960, height: 518 }, area, g),
+        { x: 8, y: 522, width: 948, height: 506 })
+    // A zone filling the area: the full gap on every side.
+    assert.deepEqual(Logic.insetZoneRect(area, area, g), { x: 8, y: 8, width: 1904, height: 1020 })
+    // gap 0 leaves the rect alone.
+    assert.deepEqual(Logic.insetZoneRect({ x: 960, y: 0, width: 960, height: 518 }, area, 0),
+        { x: 960, y: 0, width: 960, height: 518 })
+    assert.equal(Logic.ASSIST_ZONE_GAP, 8)
+})
+
+test('insetZoneRect: neighbours end up exactly gap apart, odd gaps and offset areas too', () => {
+    // A second monitor right of the first, a 44 px panel at its top, an
+    // uneven vertical split.
+    const area = { x: 1920, y: 44, width: 1366, height: 724 }
+    const split = 1920 + 547
+    const mid = 44 + 301
+    const zones = {
+        topLeft: { x: 1920, y: 44, width: split - 1920, height: mid - 44 },
+        topRight: { x: split, y: 44, width: 1920 + 1366 - split, height: mid - 44 },
+        bottomLeft: { x: 1920, y: mid, width: split - 1920, height: 44 + 724 - mid },
+        bottomRight: { x: split, y: mid, width: 1920 + 1366 - split, height: 44 + 724 - mid },
+    }
+    for (const gap of [8, 7, 1, 0]) {
+        const r = Object.fromEntries(Object.entries(zones).map(([k, z]) => [k, Logic.insetZoneRect(z, area, gap)]))
+        assert.equal(r.topRight.x - (r.topLeft.x + r.topLeft.width), gap, 'gap ' + gap + ' between left and right')
+        assert.equal(r.bottomLeft.y - (r.topLeft.y + r.topLeft.height), gap, 'gap ' + gap + ' between top and bottom')
+        assert.equal(r.topLeft.x - area.x, gap, 'gap ' + gap + ' from the left edge')
+        assert.equal(r.topLeft.y - area.y, gap, 'gap ' + gap + ' from the top edge')
+        assert.equal(area.x + area.width - (r.bottomRight.x + r.bottomRight.width), gap, 'from the right edge')
+        assert.equal(area.y + area.height - (r.bottomRight.y + r.bottomRight.height), gap, 'from the bottom edge')
+        for (const z of Object.values(r)) {
+            for (const v of [z.x, z.y, z.width, z.height]) assert.ok(Number.isInteger(v), 'whole pixels')
+        }
+    }
+    // A fractional split (KWin's RectF): still whole pixels, still gap apart.
+    const left = Logic.insetZoneRect({ x: 0, y: 0, width: 683.5, height: 768 }, { x: 0, y: 0, width: 1367, height: 768 }, 8)
+    const right = Logic.insetZoneRect({ x: 683.5, y: 0, width: 683.5, height: 768 }, { x: 0, y: 0, width: 1367, height: 768 }, 8)
+    assert.equal(right.x - (left.x + left.width), 8)
+    assert.ok(Number.isInteger(left.width) && Number.isInteger(right.x))
 })

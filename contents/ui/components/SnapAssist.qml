@@ -28,8 +28,11 @@ import "../../code/main.js" as Logic
 Item {
     id: assist
 
-    // The empty zones, [{id, rect: {x, y, width, height}}] in reading
-    // order (global px); the first holds the cards.
+    // The empty zones, [{id, rect, lit}] in reading order (global px
+    // rects {x, y, width, height}): rect is the zone's quick tile, lit the
+    // part shown and taking a drop (inset by Logic.ASSIST_ZONE_GAP, so lit
+    // zones never touch each other or the work area's edges). The first
+    // holds the cards.
     property var zones: []
     // The windows offered, one card each, in this order.
     property var windows: []
@@ -58,10 +61,11 @@ Item {
         return null
     }
 
-    // The empty zone containing the global point (x, y), "" when none.
+    // The empty zone whose lit rect contains the global point (x, y), ""
+    // when none: a drop in the gap between two lit zones places nothing.
     function zoneAt(x, y) {
         for (var i = 0; i < zones.length; i++) {
-            var r = zones[i].rect
+            var r = zones[i].lit
             if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
                 return zones[i].id
             }
@@ -148,10 +152,10 @@ Item {
             color: "transparent"
             // Not transient for the (usually hidden) popup dialog.
             transientParent: null
-            x: zone ? zone.rect.x : 0
-            y: zone ? zone.rect.y : 0
-            width: zone ? zone.rect.width : 1
-            height: zone ? zone.rect.height : 1
+            x: zone ? zone.lit.x : 0
+            y: zone ? zone.lit.y : 0
+            width: zone ? Math.max(zone.lit.width, 1) : 1
+            height: zone ? Math.max(zone.lit.height, 1) : 1
             visible: zone !== null
 
             // The zone overlay's look; stronger while a dragged card is over it.

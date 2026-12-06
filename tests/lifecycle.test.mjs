@@ -168,8 +168,9 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     function tilesFor(output, desktop) {
         const key = output.name + '/' + desktop.id
         if (!trees.has(key)) {
-            const root = { parent: null, tiles: [] }
             const g = output.geometry
+            // The root covers the work area (no panels here: the output).
+            const root = { parent: null, tiles: [], absoluteGeometry: { x: g.x, y: g.y, width: g.width, height: g.height } }
             for (const [zone, [fx, fy, fw, fh]] of Object.entries(FRACS)) {
                 const tile = { zone, parent: root, windows: [],
                     relativeGeometry: { x: fx, y: fy, width: fw, height: fh },
@@ -1166,7 +1167,10 @@ test('popup drop opens the assist on the other zones', () => {
     assert.equal(env.timers.assist.running, true, 'the settle wait runs')
     settle(env)
     assert.equal(st(env, 'assistActive'), true)
-    assert.deepEqual(st(env, 'assistEmpty'), [{ id: 'right', rect: { x: 960, y: 0, width: 960, height: 1080 } }])
+    // Lit (and taking a drop) inset by ASSIST_ZONE_GAP: 8 px from the
+    // screen's edges, 4 px from the snapped half's side.
+    assert.deepEqual(st(env, 'assistEmpty'), [{ id: 'right', rect: { x: 960, y: 0, width: 960, height: 1080 },
+        lit: { x: 964, y: 8, width: 948, height: 1064 } }])
     assert.deepEqual(st(env, 'assistWindows'), [c, b], 'most recently used first, never the snapped one')
     assert.equal(st(env, 'assistSnapped'), a)
     assert.equal(st(env, 'assistScreen'), env.Workspace.screens[0])
