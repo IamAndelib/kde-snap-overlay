@@ -1107,9 +1107,12 @@ def lit_rect(area, zone, gap=ASSIST_ZONE_GAP):
 
 def assist_windows(sb):
     """The visible assist windows, by the end of their title: a zone id,
-    or "drag" for the copy following a dragged card."""
+    or "drag" for the copy following a dragged card. The copy stays mapped
+    for the whole assist, empty and 1x1 while no card is dragged; it counts
+    only while it shows a card (larger than that)."""
     return {w["caption"][len(ASSIST_TITLE):]: w for w in sb.state()["windows"]
-            if w["caption"].startswith(ASSIST_TITLE) and w["visible"]}
+            if w["caption"].startswith(ASSIST_TITLE) and w["visible"]
+            and not (w["caption"] == ASSIST_TITLE + "drag" and w["geo"]["w"] * w["geo"]["h"] <= 1)}
 
 
 def wait_for(cond, timeout=3.0, step=0.1):
@@ -1318,33 +1321,47 @@ def s_assist_drag_card_to_zone(sb_factory):
 def s_assist_drag_no_trail(sb_factory):
     """With KWin's animations on and Fading Popups, Blur and Translucency
     loaded (the owner's desktop), the copy following a dragged card is one
-    window, mapped once and moved: KWin adds it once and removes it once per
-    drag, and a capture taken while the card is still moving shows nothing
-    left behind where the copy was a moment earlier. A copy unmapped and
-    mapped again on each move would leave a trail of copies fading out over
+    window for the whole assist: KWin adds it once when the assist opens
+    (empty and 1x1 there) and removes it once when the assist ends, never
+    during a drag, and a capture taken while the card is still moving shows
+    nothing left behind where the copy was a moment earlier. A copy unmapped
+    and mapped again during a drag leaves a trail of copies fading out over
     600 ms (Fading Popups)."""
     effects = {"fadingpopupsEnabled": "true", "blurEnabled": "true", "translucencyEnabled": "true"}
+    drag_title = ASSIST_TITLE + "drag"
     with sb_factory(outputs=1, script_config=ASSIST_ON, plugins=effects, animations=True) as sb:
         for plugin in effects:
             effect = plugin[:-len("Enabled")]
             check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", effect) == "true",
                   "precondition: KWin did not load the %s effect" % effect)
-        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        sb.watch_windows(ASSIST_TITLE)
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
         x0, y0, w, h = g
         time.sleep(0.8)  # past the fade-in
-        sb.watch_windows(ASSIST_TITLE)
-        # Down into the bottom-right zone, then left across it into the
-        # bottom-left one in small steps (a real mouse's stream of moves),
-        # clear of every window. The point behind is in the bottom-right
-        # zone, lit as before the drag again once the card has left it.
+        idle = sb.window(drag_title)
+        check(idle is not None and idle["visible"] and idle["geo"]["w"] == 1 and idle["geo"]["h"] == 1,
+              "with no card dragged the copy should be mapped, empty and 1x1: %s" % idle)
+        drag_events = lambda: [e for e in sb.watched() if e[1] == drag_title]  # noqa: E731
+        check(drag_events() == [("added", drag_title)], "setup: copy events when the assist opened: %s"
+              % drag_events())
+        # Down into the bottom-right zone, left across it and the bottom-left
+        # one in small steps (a real mouse's stream of moves), then up over
+        # the snapped window, outside every lit zone, so the drop places
+        # nothing. The point behind, in the bottom-left zone and clear of
+        # every window, is lit as before the drag again once the card left.
         start = assist_card_centre(aw["topRight"], 3, 0)
         row = y0 + h * 0.8
         path = [start, (start[0], row), (x0 + w * 0.9, row), (x0 + w * 0.3, row)]
-        behind = (x0 + w * 0.65, row)  # passed about 200 ms before the capture
+        over_a = (x0 + w * 0.3, y0 + h * 0.3)
+        behind = (x0 + w * 0.45, row)  # passed about 200 ms before the capture
         check(not any(contains(rect(sb.window(c)["geo"]), *behind) for c in "ABCD"),
               "setup: a window lies under %s" % (behind,))
+        check(contains(rect(sb.window("A")["geo"]), *over_a), "setup: A is not under %s" % (over_a,))
         reference = rgba_at(sb.capture(), *behind)
         sb.drag(path, step_ms=4, steps=100, hold_ms=0, release=False)
+        sb.hover(*over_a, ms=0, steps=10)
+        path.append(over_a)
         cap = sb.capture()
         during = assist_windows(sb)
         shot(sb, "assist-drag-no-trail")
@@ -1356,10 +1373,18 @@ def s_assist_drag_no_trail(sb_factory):
         seen = rgba_at(cap, *behind)
         check(same_colour(seen, reference), "where the copy was 200 ms earlier, %s reads %s, before the drag %s"
               % (behind, seen, reference))
-        events = [e for e in sb.watched() if e[1] == ASSIST_TITLE + "drag"]
-        check(events == [("added", ASSIST_TITLE + "drag"), ("removed", ASSIST_TITLE + "drag")],
-              "the drag copy was added and removed %d and %d times in one drag (%s)"
-              % (sum(e[0] == "added" for e in events), sum(e[0] == "removed" for e in events), events[:6]))
+        check(set(assist_windows(sb)) == set(zones), "setup: assist windows %s after a drop over A"
+              % sorted(assist_windows(sb)))
+        idle = sb.window(drag_title)
+        check(idle is not None and idle["geo"]["w"] == 1 and idle["geo"]["h"] == 1,
+              "after the drag the copy should be empty and 1x1 again: %s" % idle)
+        check(drag_events() == [("added", drag_title)],
+              "the copy was unmapped or mapped again during the drag: %s" % drag_events())
+        # Ending the assist removes it, once.
+        click(sb, x0 + w * 0.05, y0 + h * 0.95)
+        check(wait_for(lambda: not assist_left(sb)), "setup: the assist stayed open: %s" % assist_left(sb))
+        check(drag_events() == [("added", drag_title), ("removed", drag_title)],
+              "copy events over the whole assist: %s, expected one add and one remove" % drag_events())
 
 
 def s_assist_zone_gap(sb_factory):
@@ -1644,8 +1669,9 @@ def s_assist_other_monitor_windows_not_offered(sb_factory):
         check(near(rect(sb.window("A")["geo"]), zone_rect(g0, "left")), "setup: A not snapped left on Virtual-0")
         aw = assist_on(sb, ["right"])
         check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
-        check(len(assist_left(sb)) == 1, "assist windows KWin knows: %s, expected only Virtual-0's right"
-              % assist_left(sb))
+        zone_windows = [c for c in assist_left(sb) if c != ASSIST_TITLE + "drag"]
+        check(len(zone_windows) == 1, "assist zone windows KWin knows: %s, expected only Virtual-0's right"
+              % zone_windows)
         check(aw["right"]["output"] == "Virtual-0" and near(rect(aw["right"]["geo"]), lit_rect(g0, "right")),
               "assist window right on %s at %s, expected Virtual-0's right half %s"
               % (aw["right"]["output"], aw["right"]["geo"], lit_rect(g0, "right")))
