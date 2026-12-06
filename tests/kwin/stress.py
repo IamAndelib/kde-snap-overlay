@@ -5,9 +5,11 @@ takes `--steps` random steps from a weighted mix of what a person does
 around it (ACTIONS): snaps through the popup, KWin's edge tiling and the
 keyboard, Escape-cancelled drags, card clicks and drags, clicks on the lit
 zones and on other windows, pointer sweeps (focus follows mouse), windows
-opening, closing and (un)minimizing, desktop switches and reconfigures. After
-every step it checks the assist's invariants (Run.problems) against KWin's
-window list and the script's debugLog, allowing for the documented waits.
+opening, closing, (un)minimizing and (un)maximizing (as their apps do), slow
+apps (a card's window frozen for up to 400 ms as it is picked), desktop
+switches and reconfigures. After every step it checks the assist's
+invariants (Run.problems) against KWin's window list and the script's
+debugLog, allowing for the documented waits.
 
 A failing run prints its seed, the step, the failing invariants and the
 step log, and keeps its sandbox (kwin.log, steps.txt). `--seed N` replays a
@@ -27,8 +29,10 @@ Usage: see tests/kwin/README.md (python3 -I tests/kwin/stress.py --help).
 
 import argparse
 import json
+import os
 import random
 import re
+import signal
 import shutil
 import sys
 import time
@@ -55,6 +59,7 @@ ACTIONS = [
     ("meta_shift_arrow", 3),
     ("escape_drag", 3),
     ("click_card", 12),
+    ("slow_pick", 3),
     ("drag_card", 8),
     ("click_empty_zone", 3),
     ("click_window", 5),
@@ -62,18 +67,22 @@ ACTIONS = [
     ("open_window", 4),
     ("close_window", 3),
     ("minimize", 4),
+    ("maximize", 3),
     ("switch_desktop", 3),
     ("reconfigure", 2),
     ("wait", 6),
 ]
-CARD_ACTIONS = ("click_card", "drag_card", "click_empty_zone")
+CARD_ACTIONS = ("click_card", "slow_pick", "drag_card", "click_empty_zone")
 
 # At most 7 windows: 6 cards at most, which fit a quarter without scrolling.
 MAX_WINDOWS, MIN_WINDOWS, START_WINDOWS = 7, 2, 4
 # How long an invariant may take to hold after a step: the 150 ms settle
 # wait, the 300 ms arrival wait and KWin's own work, with room for a loaded
-# machine.
+# machine. It starts afresh while the problems change (Run.check), so a
+# real lag of 3 to 6 s passes here: the scenarios hold the real timing.
 SETTLE = 3.0
+# slow_pick: the longest a card's window is frozen (SIGSTOP) as it is picked.
+FREEZE_MS = 400
 
 OPEN_RE = re.compile(r"\[kde-snap-overlay\] assist open (\S+) (\S+) zones=(\S*) windows=(\d+) screen=(\S+)")
 END_RE = re.compile(r"\[kde-snap-overlay\] assist end (\S+)")
@@ -186,6 +195,9 @@ class Run:
         self.n = 0               # the current step's number
         self.sizes = None        # the latest `sizes` line: {name: count}
         self.records = []        # --endurance: one dict per record
+        self.clients = {}        # caption -> its client process
+        self.frozen = {}         # caption -> when its client is thawed (time.time())
+        self.handoff = None      # (assist, "close" | "minimize"): this step took the focus holder away
 
     # ---- KWin's state and the log ----------------------------------------------
 
@@ -195,6 +207,7 @@ class Run:
     def snapshot(self):
         """KWin's state and the log up to that probe's line: what the script
         logged before KWin answered, so the two agree."""
+        self.thaw()
         world = self.world()
         text = self.sb.log_text()
         cut = text.rfind("KSOPROBE ")
@@ -417,15 +430,16 @@ class Run:
                        % (a["screen"], a["desktop"], screens[a["screen"]]["desktop"]))
         # Nothing activated before completion: the focus stays where it was
         # when the assist opened, or moves to a window it placed: one placed
-        # under the pointer with focus follows mouse, one clicked, or the one
-        # KWin's focus chain picks when the focused window is minimized or
-        # closed (a step marks those in a["may"]); KWin's focus chain may
-        # also hand it back to the snapped window then (a placed window
-        # closing with the focus leaves the assist open).
+        # under the pointer with focus follows mouse, one clicked (a["may"]),
+        # or, in the step that minimizes or closes the focused window, the
+        # one KWin's focus chain picks; after a close it may also hand it
+        # back to the snapped window (a placed window closing with the focus
+        # leaves the assist open; minimized, it ends the assist).
         active = world["active"]
         if active != a["holder"]:
-            may = a["placed"] if self.ffm or a["may"] is True else [c for c in a["placed"] if c in a["may"]]
-            if a["may"] is True:
+            handoff = self.handoff[1] if self.handoff and self.handoff[0] is a else None
+            may = a["placed"] if self.ffm or handoff else [c for c in a["placed"] if c in a["may"]]
+            if handoff == "close":
                 may = may + [a["snapped"]]
             if active in may:
                 a["holder"] = active
@@ -509,11 +523,24 @@ class Run:
         """A window the assist placed sits in that zone's tile (KWin's tile
         geometry), once it arrived."""
         out = []
+        desk = {s["name"]: s["desktop"] for s in world["screens"]}
         for p in list(self.pending):
+            t = wins.get(p["target"]) if p["target"] else None
+            if p["target"] not in self.windows:
+                self.pending.remove(p)  # closed by a step before it arrived
+                continue
+            if p["target"] in self.frozen:
+                continue  # its client cannot take the tile yet: judged once thawed
+            if t and (t["minimized"] or not on_desktop(t, desk.get(t["output"]))):
+                # Hidden before it arrived: a client that had not acked the
+                # tile's configure by then keeps its old size even once
+                # shown again (KWin alone does it too, docs/kwin-notes.md),
+                # so from now on KWin's tile is what counts.
+                p["hidden"] = True
+                continue
             sg = p["screen_geo"]
             zr = zone_rect(sg, p["zone"]) if sg else None
-            t = wins.get(p["target"]) if p["target"] else None
-            if zr and t and t["tile"] and near(rect(t["tile"]), zr) and near(rect(t["geo"]), zr):
+            if zr and t and t["tile"] and near(rect(t["tile"]), zr) and (p.get("hidden") or near(rect(t["geo"]), zr)):
                 self.pending.remove(p)
                 continue
             # Another window on top in that tile: right only if the cards
@@ -658,12 +685,22 @@ class Run:
         self.note("%s left %s untiled: KWin's stale tile listing (its desktops changed while tiled)" % (what, cap))
         return None
 
-    def focus_goes(self, cap):
-        """`cap` is about to be minimized or closed: if it has the focus,
-        KWin's focus chain may hand it to any window the assist placed."""
+    def focus_goes(self, cap, how):
+        """`cap` is about to be minimized or closed (`how`): if it has the
+        focus, KWin's focus chain may hand it on within this step."""
         a = self.assist
         if a is not None and cap == a["holder"]:
-            a["may"] = True
+            self.handoff = (a, how)
+
+    def thaw(self, everything=False):
+        """Thaw the frozen clients whose time is up (or all of them)."""
+        for cap, until in list(self.frozen.items()):
+            if everything or time.time() >= until:
+                try:
+                    os.kill(self.clients[cap].pid, signal.SIGCONT)
+                except ProcessLookupError:
+                    pass
+                del self.frozen[cap]
 
     def expect_no_place(self):
         places = self.stats["place"]
@@ -805,6 +842,30 @@ class Run:
         self.tap(*centre, after=0.05 + u[2] * 0.4)
         return "click card %d/%d (%s) in %s" % (i + 1, len(cards), cards[i], host["caption"].split()[-1])
 
+    def a_slow_pick(self, world, u):
+        """A card clicked for an app slow to take its tile: its client is
+        frozen for up to FREEZE_MS, so the arrival wait runs to its bound,
+        and the next steps may land inside it."""
+        host, cards = self.cards(world)
+        if not host:
+            return None
+        i = min(int(u[1] * len(cards)), len(cards) - 1)
+        cap = cards[i]
+        if cap not in self.clients or cap in self.frozen:
+            return None
+        try:
+            centre = assist_card_centre(host, len(cards), i)
+        except Fail:
+            return None
+        ms = int(u[2] * FREEZE_MS)
+        os.kill(self.clients[cap].pid, signal.SIGSTOP)
+        self.frozen[cap] = time.time() + ms / 1000
+        self.target = cap
+        self.stats["slow pick"] += 1
+        self.tap(*centre, after=0.02)
+        return "slow pick: card %d/%d (%s) in %s, its app frozen %d ms" % (
+            i + 1, len(cards), cap, host["caption"].split()[-1], ms)
+
     def a_drag_card(self, world, u):
         host, cards = self.cards(world)
         if not host:
@@ -862,7 +923,7 @@ class Run:
             return None
         cap = win["caption"]
         a = self.assist
-        if a is not None and cap in a["placed"] and a["may"] is not True:
+        if a is not None and cap in a["placed"]:
             a["may"].add(cap)
         self.tap(*p, after=0.05 + u[1] * 0.4)
         self.expect.append(lambda w: None if w["active"] == cap else "the click on %s did not activate it (%s is)"
@@ -889,6 +950,7 @@ class Run:
         self.serial += 1
         cap = "W%d" % self.serial
         self.sb.open_window(cap, x, y, w, h)
+        self.clients[cap] = self.sb.clients[-1]
         self.windows.append(cap)
         return "open %s at %s" % (cap, (x, y, w, h))
 
@@ -902,7 +964,7 @@ class Run:
         return self.close(self.windows[-1]) if len(self.windows) > MIN_WINDOWS else None
 
     def close(self, cap):
-        self.focus_goes(cap)
+        self.focus_goes(cap, "close")
         self.sb.probe("win(%s).closeWindow(); return 1" % json.dumps(cap))
         self.windows.remove(cap)
         self.expect.append(lambda w: "%s did not close" % cap if any(v["caption"] == cap for v in w["windows"])
@@ -915,9 +977,23 @@ class Run:
         if w is None:
             return None
         if not w["minimized"]:
-            self.focus_goes(cap)
+            self.focus_goes(cap, "minimize")
         self.sb.probe("var c = win(%s); c.minimized = !c.minimized; return 1" % json.dumps(cap))
         return "%s %s" % ("unminimize" if w["minimized"] else "minimize", cap)
+
+    def a_maximize(self, world, u):
+        """Its app maximizes or restores a window (KWin untiles one it
+        maximizes, XdgToplevelWindow::maximize); mostly one the open assist
+        placed, which then leaves its zone and is offered again."""
+        a = self.assist
+        placed = [c for c in (a["placed"] if a else []) if c in self.windows]
+        cap = pick(sorted(placed), u[2]) if placed and u[1] < 0.5 else pick(sorted(self.windows), u[2])
+        if cap is None:
+            return None
+        was = self.sb.probe("var c = win(%s); var m = c.maximizeMode === 3; c.setMaximize(!m, !m); return m"
+                            % json.dumps(cap))["result"]
+        self.stats["restore" if was else "maximize"] += 1
+        return "%s %s" % ("restore" if was else "maximize", cap)
 
     def a_switch_desktop(self, world, u):
         n = world["desktops"]
@@ -968,6 +1044,7 @@ class Run:
             self.serial += 1
             cap = "W%d" % self.serial
             self.sb.open_window(cap, g[0] + 150 + 120 * i, g[1] + 100 + 80 * i, 700, 450)
+            self.clients[cap] = self.sb.clients[-1]
             self.windows.append(cap)
         self.check()
 
@@ -982,7 +1059,7 @@ class Run:
         """Step `n`: action `kind` with the random numbers `u`, then the
         invariants. `strict` (--endurance): the action must run as asked."""
         self.n = n
-        self.expect, self.ended, self.target = [], [], None
+        self.expect, self.ended, self.target, self.handoff = [], [], None, None
         world = self.snapshot()
         self.read_assist = self.assist
         self.read_offer = list(self.assist["offer"]) if self.assist and self.assist["offer"] else None
@@ -1089,12 +1166,15 @@ def run_one(seed, args):
     try:
         with sb:
             run = Run(sb, seed, args.ffm, per_output, args.verbose)
-            run.setup()
-            if args.endurance:
-                run.endurance(args.endurance)
-            else:
-                for step in range(1, args.steps + 1):
-                    run.step(step)
+            try:
+                run.setup()
+                if args.endurance:
+                    run.endurance(args.endurance)
+                else:
+                    for step in range(1, args.steps + 1):
+                        run.step(step)
+            finally:
+                run.thaw(everything=True)
     except StressFail as e:
         failure = str(e)
     except Exception:
