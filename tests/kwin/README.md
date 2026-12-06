@@ -15,6 +15,19 @@ python3 -I tests/kwin/scenarios.py --shots DIR  # also save screenshots of key m
 
 `--keep` keeps each sandbox folder (`kwin.log` with the script's `debugLog` output, probe scripts). From the host: `distrobox enter dev -- bash -c 'cd ~/Projects/kde-snap-overlay && python3 -I tests/kwin/scenarios.py'`.
 
+## Stress
+
+`stress.py` drives Snap Assist at random and checks its contract after every step, in one sandbox per seed:
+
+```sh
+python3 -I tests/kwin/stress.py --seeds 1-20 --steps 200                  # one monitor, two desktops
+python3 -I tests/kwin/stress.py --seeds 1-10 --steps 200 --outputs 2      # two monitors, per-output desktops
+python3 -I tests/kwin/stress.py --seeds 1-10 --steps 200 --ffm --dim      # focus follows mouse, Dim Inactive
+python3 -I tests/kwin/stress.py --seed 7 --steps 57 -v                    # replay seed 7 up to step 57
+```
+
+Each step is drawn from a weighted mix (`ACTIONS`): popup, edge and keyboard snaps, Meta+Shift+arrow, Escape-cancelled drags of tiled windows, card clicks and drags (onto a lit zone or nowhere), clicks on empty lit zones and on other windows, pointer sweeps, windows opening, closing and (un)minimizing, desktop switches (per output with more than one monitor), reconfigures with a random scope, minimized setting and now and then Snap Assist off, and waits of 0 to 400 ms. After each step `Run.problems` must hold within 3 s (the settle and arrival waits): assist windows only while an assist is open (per the `assist open`/`assist end` debugLog lines), on its screen, one per lit zone at its `lit_rect`, none over the snapped zone, plus the idle 1x1 copy; nothing activated before completion (the focus may move only to a window the assist placed: under the pointer, clicked, or picked by KWin's focus chain when the focused window is minimized or closed), and completion activating the last window placed (click to focus); a popup drop landing in its zone; a placed window in KWin's tile for its zone and its zone dark; every card a live window its offer's scope and minimized setting cover, with the right badges, the windows here first; the assist ending when its snapped window leaves its tile or its screen switches desktop, and never open with the setting off; every opened assist matching a snap the driver made; no script warnings, JS exceptions or thumbnail complaints in `kwin.log`. One KWin bug is noted, not failed: a window whose desktops changed while it was tiled stays listed in its tile of the desktop it left, and KWin's own quick tiling there then does nothing (`kwin stale tile` in the run's counts; see docs/kwin-notes.md). A failing run prints its seed, the step, the problems and the step log, and keeps its sandbox (`steps.txt`, `kwin.log`); `--seed N` replays it (the same steps as long as KWin answers the same). A run of 200 steps takes about 4 minutes; seeds run one after the other, so run setups in parallel shells for speed.
+
 ## Environment
 
 | Variable | Effect |
@@ -31,6 +44,7 @@ python3 -I tests/kwin/scenarios.py --shots DIR  # also save screenshots of key m
 | `window.qml` | A plain test window (Breeze-decorated by KWin, so drags start on a real titlebar). |
 | `panel.qml` | A layer-shell top panel with an exclusive zone, standing in for a Plasma panel. |
 | `scenarios.py` | The scenarios and the runner. |
+| `stress.py` | The seeded random stress for Snap Assist (see Stress); imports the sandbox and the scenarios' helpers. |
 
 ## Writing a scenario
 

@@ -46,6 +46,7 @@ KEY_UP = 103
 KEY_PAGEUP = 104
 KEY_LEFT = 105
 KEY_RIGHT = 106
+KEY_DOWN = 108
 PROTOCOLS = "/usr/share/plasma-wayland-protocols/"
 
 
