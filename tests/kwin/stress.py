@@ -14,6 +14,14 @@ step log, and keeps its sandbox (kwin.log, steps.txt). `--seed N` replays a
 run: every step draws the same random numbers, so the steps are the same as
 long as KWin answers the same (its timing can still differ).
 
+`--endurance N` replaces the random steps with N assist cycles (snap, pick
+the first card, the assist done) and then N window cycles (open one, close
+it), with the same invariants after every step. After every ENDURANCE_EVERY
+cycles it records KWin's resident memory, the assist windows KWin has and
+the script's bookkeeping sizes (its `sizes` debugLog line); every sizes line
+must stay within the windows KWin has, with nothing kept for an assist
+outside one, and the memory must not grow steadily (rss_problem).
+
 Usage: see tests/kwin/README.md (python3 -I tests/kwin/stress.py --help).
 """
 
@@ -71,6 +79,15 @@ OPEN_RE = re.compile(r"\[kde-snap-overlay\] assist open (\S+) (\S+) zones=(\S*) 
 END_RE = re.compile(r"\[kde-snap-overlay\] assist end (\S+)")
 PLACE_RE = re.compile(r"\[kde-snap-overlay\] assist place (\S+) (tiled|refused)")
 OFFER_MARK = "[kde-snap-overlay] assist offer "
+SIZES_RE = re.compile(r"\[kde-snap-overlay\] sizes (\S+) ((?:\w+=\d+ ?)+)")
+# What the script keeps for the open assist (cleared when it ends).
+ASSIST_SIZES = ("assistWindows", "assistPlaced", "assistExcluded", "assistEmpty")
+
+# --endurance: a record every ENDURANCE_EVERY cycles. KWin's resident memory
+# fails the run only when, after the first ENDURANCE_EVERY cycles of a phase,
+# it grows at every record and by more than RSS_GROWTH_KB (see rss_problem).
+ENDURANCE_EVERY = 50
+RSS_GROWTH_KB = 16 * 1024
 
 # Everything the invariants read, in one probe: screens with the desktop
 # each shows, every window in stacking order (bottom first), the active one.
@@ -164,6 +181,9 @@ class Run:
         self.stale = set()
         # The open assist and its cards as the current step read them.
         self.read_assist, self.read_offer = None, None
+        self.n = 0               # the current step's number
+        self.sizes = None        # the latest `sizes` line: {name: count}
+        self.records = []        # --endurance: one dict per record
 
     # ---- KWin's state and the log ----------------------------------------------
 
@@ -206,6 +226,11 @@ class Run:
             m = PLACE_RE.search(line)
             if m:
                 self.on_place(m.group(1), m.group(2) == "tiled", world)
+                continue
+            m = SIZES_RE.search(line)
+            if m:
+                self.on_sizes(m.group(1), dict((k, int(v)) for k, v in
+                                               (kv.split("=") for kv in m.group(2).split())))
                 continue
             i = line.find(OFFER_MARK)
             if i >= 0:
@@ -289,6 +314,17 @@ class Run:
             return
         self.assist["offer"] = [(c, b) for c, b in cards]
         self.assist["offer_cfg"] = self.config_at(where)
+
+    def on_sizes(self, reason, sizes):
+        """The script's bookkeeping never outgrows the windows KWin has, and
+        keeps nothing for an assist outside one."""
+        self.sizes = sizes
+        windows = sizes.get("windows", 0)
+        over = {k: v for k, v in sizes.items() if k != "windows" and v > windows}
+        if over:
+            self.sticky.append("the script keeps more than the %d windows KWin has (%s): %s" % (windows, reason, over))
+        if self.assist is None and any(sizes.get(k) for k in ASSIST_SIZES):
+            self.sticky.append("the script keeps assist state with no assist open (%s): %s" % (reason, sizes))
 
     @staticmethod
     def screen_geo(world, name):
@@ -827,7 +863,13 @@ class Run:
     def a_close_window(self, world, u):
         if len(self.windows) <= MIN_WINDOWS:
             return None
-        cap = pick(sorted(self.windows), u[1])
+        return self.close(pick(sorted(self.windows), u[1]))
+
+    def a_close_newest(self, world, u):
+        """--endurance: close the window opened last."""
+        return self.close(self.windows[-1]) if len(self.windows) > MIN_WINDOWS else None
+
+    def close(self, cap):
         self.focus_goes(cap)
         self.sb.probe("win(%s).closeWindow(); return 1" % json.dumps(cap))
         self.windows.remove(cap)
@@ -900,13 +942,23 @@ class Run:
         weights = [w for _, w in ACTIONS]
         kind = self.rng.choices(names, weights)[0]
         u = [self.rng.random() for _ in range(8)]
+        self.act(n, kind, u)
+
+    def act(self, n, kind, u, strict=False):
+        """Step `n`: action `kind` with the random numbers `u`, then the
+        invariants. `strict` (--endurance): the action must run as asked."""
+        self.n = n
         self.expect, self.ended, self.target = [], [], None
         world = self.snapshot()
         self.read_assist = self.assist
         self.read_offer = list(self.assist["offer"]) if self.assist and self.assist["offer"] else None
         if kind in CARD_ACTIONS and self.assist is None:
+            if strict:
+                raise StressFail("step %d: %s with no assist open" % (n, kind))
             kind = "popup_snap"
         desc = getattr(self, "a_" + kind)(world, u)
+        if desc is None and strict:
+            raise StressFail("step %d: %s could not run" % (n, kind))
         if desc is None:
             # Nothing to act on: a window more when few are on screen (a
             # desktop switch can leave none), else a wait.
@@ -916,6 +968,73 @@ class Run:
         if self.verbose:
             print(self.steps[-1], flush=True)
         self.check(min_wait=0.5 if kind in ("escape_drag", "meta_shift_arrow") else 0.0)
+
+    # ---- --endurance ----------------------------------------------------------------------
+
+    def wait_assist(self, opened, what):
+        """Poll until the log shows an assist open (or none), within SETTLE."""
+        end = time.time() + SETTLE
+        while (self.assist is not None) != opened:
+            if time.time() > end:
+                raise StressFail("step %d: %s" % (self.n, what))
+            time.sleep(0.05)
+            self.check()
+
+    def assist_cycle(self):
+        """Meta+Left on the active window (it leaves the right half empty),
+        the assist opens there, the first card is clicked, the assist is
+        done."""
+        done = self.stats["end done"]
+        self.act(self.n + 1, "meta_arrow", [0.0] * 8, strict=True)
+        self.wait_assist(True, "no assist opened after Meta+Left")
+        self.act(self.n + 1, "click_card", [0.0] * 8, strict=True)
+        self.wait_assist(False, "the assist did not end after its last zone was filled")
+        if self.stats["end done"] != done + 1:
+            raise StressFail("step %d: the assist ended, but not by being filled: %s" % (self.n, dict(self.stats)))
+
+    def window_cycle(self):
+        self.act(self.n + 1, "open_window", [0.3] * 8, strict=True)
+        self.act(self.n + 1, "close_newest", [0.0] * 8, strict=True)
+
+    def record(self, phase, cycle):
+        world = self.check()
+        kwin = next(p for p in self.sb.procs if p.args[0] == "kwin_wayland")
+        rss = int(next(line.split()[1] for line in Path("/proc/%d/status" % kwin.pid).read_text().splitlines()
+                       if line.startswith("VmRSS:")))
+        ours = [w["caption"] for w in world["windows"] if w["caption"].startswith(ASSIST_TITLE)]
+        rec = {"phase": phase, "cycle": cycle, "rss_kb": rss, "assist_windows": len(ours),
+               "windows": len(world["windows"]), "sizes": dict(self.sizes or {})}
+        self.records.append(rec)
+        print("  %-7s %4d  RSS %7d kB  assist windows %d  windows %d  sizes %s"
+              % (phase, cycle, rss, len(ours), rec["windows"], rec["sizes"]), flush=True)
+        if ours:
+            raise StressFail("step %d: assist windows with no assist open: %s" % (self.n, ours))
+
+    def endurance(self, cycles):
+        for phase, cycle in (("assist", self.assist_cycle), ("windows", self.window_cycle)):
+            self.record(phase, 0)
+            for i in range(1, cycles + 1):
+                cycle()
+                if i % ENDURANCE_EVERY == 0 or i == cycles:
+                    self.record(phase, i)
+            problem = rss_problem([r["rss_kb"] for r in self.records if r["phase"] == phase and r["cycle"] > 0])
+            if problem:
+                raise StressFail("%s cycles: %s" % (phase, problem))
+
+
+def rss_problem(values):
+    """KWin's resident memory at one phase's records from the first
+    ENDURANCE_EVERY cycles on: a problem only if it grew at every record
+    and by more than RSS_GROWTH_KB in all. The first cycles warm KWin and
+    the QML engine up (about 9 MB in two runs of 300 assist cycles); after
+    them the same runs grew about 4 MB over 250 cycles (some 17 kB a cycle,
+    the engine's garbage collector trimming late), and probes alone grow
+    nothing. 16 MB is four times that: a zone window's buffers (about
+    2 MB) leaked every cycle would go past it within ten cycles."""
+    rises = all(b > a for a, b in zip(values, values[1:]))
+    if len(values) > 2 and rises and values[-1] - values[0] > RSS_GROWTH_KB:
+        return "KWin's memory grew at every record, by %d kB in all: %s" % (values[-1] - values[0], values)
+    return None
 
 
 def run_one(seed, args):
@@ -927,35 +1046,39 @@ def run_one(seed, args):
     setup = "%d output%s, %d desktops%s%s%s" % (args.outputs, "s" if args.outputs > 1 else "", args.desktops,
                                                ", per output" if per_output else "", ", FFM" if args.ffm else "",
                                                ", Dim Inactive" if args.dim else "")
+    what = "endurance %d" % args.endurance if args.endurance else "%d steps" % args.steps
     t = time.time()
     sb = Sandbox(outputs=args.outputs, desktops=args.desktops, windows_config=windows, plugins=plugins,
                  script_config={"snapAssist": "true"}, keep=True)
     run = None
     failure = None
-    step = 0
     try:
         with sb:
             run = Run(sb, seed, args.ffm, per_output, args.verbose)
             run.setup()
-            for step in range(1, args.steps + 1):
-                run.step(step)
+            if args.endurance:
+                run.endurance(args.endurance)
+            else:
+                for step in range(1, args.steps + 1):
+                    run.step(step)
     except StressFail as e:
         failure = str(e)
     except Exception:
         failure = traceback.format_exc()
     took = time.time() - t
     stats = dict(run.stats) if run else {}
+    step = run.n if run else 0
     if failure is None:
-        print("PASS  seed %-4d %s, %d steps, %.0fs  %s" % (seed, setup, args.steps, took, json.dumps(stats)),
-              flush=True)
+        print("PASS  seed %-4d %s, %s, %.0fs  %s" % (seed, setup, what, took, json.dumps(stats)), flush=True)
         if not args.keep:
             shutil.rmtree(sb.root, ignore_errors=True)
         return True
     log = run.steps if run else []
     (sb.root / "steps.txt").write_text("\n".join(log) + "\n")
-    print("FAIL  seed %-4d %s, step %d of %d, %.0fs\n  %s\n  replay: python3 -I tests/kwin/stress.py --seed %d "
-          "--steps %d%s\n  sandbox: %s\n  steps:\n%s"
-          % (seed, setup, step, args.steps, took, failure, seed, step,
+    print("FAIL  seed %-4d %s, %s, step %d, %.0fs\n  %s\n  replay: python3 -I tests/kwin/stress.py --seed %d "
+          "%s%s\n  sandbox: %s\n  steps:\n%s"
+          % (seed, setup, what, step, took, failure, seed,
+             "--endurance %d" % args.endurance if args.endurance else "--steps %d" % step,
              "".join(" " + f for f in (("--outputs %d" % args.outputs) if args.outputs != 1 else "",
                                        ("--desktops %d" % args.desktops) if args.desktops != 2 else "",
                                        "--ffm" if args.ffm else "", "--dim" if args.dim else "") if f),
@@ -972,6 +1095,9 @@ def main():
     ap.add_argument("--desktops", type=int, default=2, help="virtual desktops (default 2)")
     ap.add_argument("--ffm", action="store_true", help="focus follows mouse")
     ap.add_argument("--dim", action="store_true", help="KWin's Dim Inactive effect on")
+    ap.add_argument("--endurance", type=int, metavar="N", default=0,
+                    help="N assist cycles, then N window open/close cycles, recording KWin's memory and the"
+                         " script's bookkeeping every %d (instead of random steps)" % ENDURANCE_EVERY)
     ap.add_argument("--keep", action="store_true", help="keep the sandbox of a passing run too")
     ap.add_argument("-v", "--verbose", action="store_true", help="print each step as it runs")
     args = ap.parse_args()
@@ -984,7 +1110,7 @@ def main():
     if missing:
         sys.exit("missing: %s\nRun dev/setup-container.sh inside the dev container." % ", ".join(missing))
     failed = [s for s in seeds if not run_one(s, args)]
-    print(json.dumps({"runs": len(seeds), "steps": args.steps, "failed": failed}))
+    print(json.dumps({"runs": len(seeds), "steps": args.steps, "endurance": args.endurance, "failed": failed}))
     sys.exit(1 if failed else 0)
 
 

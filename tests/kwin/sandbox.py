@@ -348,13 +348,15 @@ class Sandbox:
             subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Script-" + PKG_ID,
                             "--key", key, str(value)], env=self._env(), check=True, timeout=10)
 
-    def reconfigure(self, timeout=5):
+    def reconfigure(self, timeout=5, during=None):
         """KWin re-reads kwinrc and emits Options::configChanged, as after
         the settings dialog or a plain `qdbus ... reconfigure`. The D-Bus
         call only starts KWin's 200 ms reconfigure timer, so this returns
         once configChanged has been emitted: a watcher script connected to
-        it after our script prints a token, and Qt calls the slots in the
-        order they were connected, so ours has run by then."""
+        it after our script prints a token ("KSOCONFIG <token> fired"), and
+        Qt calls the slots in the order they were connected, so ours has run
+        by then. `during`, if given, is called as soon as the D-Bus call
+        returns, so it runs inside KWin's 200 ms."""
         token = uuid.uuid4().hex
         name = "kso-watch-" + token[:8]
         path = self.root / (name + ".js")
@@ -367,6 +369,8 @@ class Sandbox:
             self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
             self._wait_log("KSOCONFIG " + token + " ready", timeout, "the reconfigure watcher did not start")
             self.qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure")
+            if during:
+                during()
             self._wait_log("KSOCONFIG " + token + " fired", timeout, "no configChanged after the reconfigure")
         finally:
             self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript",
@@ -400,6 +404,9 @@ class Sandbox:
         token = uuid.uuid4().hex
         name = "kso-probe-" + token[:8]
         path = self.root / (name + ".js")
+        # Its line comes after this point: read only from here on, so a
+        # long run's growing log does not slow every probe down.
+        since = self.log_path.stat().st_size
         path.write_text(
             "function g(r){return r?{x:r.x,y:r.y,w:r.width,h:r.height}:null}\n"
             "function win(c){var o=workspace.stackingOrder;for(var i=0;i<o.length;i++)"
@@ -414,7 +421,10 @@ class Sandbox:
             marker = "KSOPROBE " + token + " "
             end = time.time() + timeout
             while time.time() < end:
-                for line in self.log_text().splitlines():
+                with open(self.log_path, "rb") as f:
+                    f.seek(since)
+                    tail = f.read().decode(errors="replace")
+                for line in tail.splitlines():
                     i = line.find(marker)
                     if i >= 0:
                         out = json.loads(line[i + len(marker):])
@@ -453,6 +463,22 @@ class Sandbox:
                 event, _, caption = line[i + len("KSOWATCH "):].partition(" ")
                 out.append((event, caption))
         return out
+
+    def watch_tiles(self):
+        """Load a script that stays loaded and logs "KSOTILE <caption>"
+        whenever a window's requested tile changes (requestedTileChanged,
+        synchronous with Window::requestTile), so a scenario can order a
+        snap against other log lines."""
+        path = self.root / "kso-tiles.js"
+        path.write_text(
+            "function hook(w) { w.requestedTileChanged.connect(function () { print('KSOTILE ' + w.caption) }); }\n"
+            "workspace.stackingOrder.forEach(hook);\n"
+            "workspace.windowAdded.connect(hook);\n"
+            "print('KSOTILE ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), "kso-tiles")
+        self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+        self._wait(lambda: "KSOTILE ready" in self.log_text(), 5, "the tile watcher")
 
     def state(self):
         """Screens, desktops and every window KWin knows (incl. our OSDs)."""

@@ -9,7 +9,9 @@ Usage: see tests/kwin/README.md (python3 -I tests/kwin/scenarios.py --help).
 
 import argparse
 import json
+import os
 import re
+import signal
 import sys
 import time
 import traceback
@@ -1189,18 +1191,24 @@ def assist_card_grid(count, width, height):
     return cols, -(-count // cols), ASSIST_CARD_MIN_W, int(ASSIST_CARD_MIN_W * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H), True
 
 
-def assist_card_centre(zone_win, count, index):
-    """Centre of card `index` of `count` in the assist window hosting the
-    cards: the grid is centred in the zone, rows of `cols` filled left to
-    right (no scrolling: the scenarios offer a few windows)."""
+def assist_card_rect(zone_win, count, index):
+    """(x, y, w, h) of card `index` of `count` in the assist window hosting
+    the cards: the grid is centred in the zone, rows of `cols` filled left
+    to right (no scrolling: the scenarios offer a few windows)."""
     x, y, w, h = rect(zone_win["geo"])
     cols, rows, card_w, card_h, scroll = assist_card_grid(count, w, h)
-    check(not scroll, "assist_card_centre: %d cards scroll in %dx%d" % (count, w, h))
+    check(not scroll, "assist_card_rect: %d cards scroll in %dx%d" % (count, w, h))
     grid_w = cols * card_w + (cols - 1) * ASSIST_GAP
     grid_h = rows * card_h + (rows - 1) * ASSIST_GAP
     col, row = index % cols, index // cols
-    return (x + (w - grid_w) / 2 + col * (card_w + ASSIST_GAP) + card_w / 2,
-            y + (h - grid_h) / 2 + row * (card_h + ASSIST_GAP) + card_h / 2)
+    return (x + (w - grid_w) / 2 + col * (card_w + ASSIST_GAP), y + (h - grid_h) / 2 + row * (card_h + ASSIST_GAP),
+            card_w, card_h)
+
+
+def assist_card_centre(zone_win, count, index):
+    """Centre of card `index` of `count` (see assist_card_rect)."""
+    x, y, w, h = assist_card_rect(zone_win, count, index)
+    return (x + w / 2, y + h / 2)
 
 
 def offered(sb, captions, exclude):
@@ -2350,6 +2358,321 @@ def s_assist_thumbnails_freed(sb_factory):
         check(not warnings, "warnings in kwin.log: %s" % warnings[:5])
 
 
+
+# ---- Snap Assist under timing pressure ----------------------------------------------
+
+def sleep_until(t):
+    """Sleep until time.perf_counter() reaches `t`, to about a millisecond."""
+    while True:
+        left = t - time.perf_counter()
+        if left <= 0:
+            return
+        time.sleep(left - 0.002 if left > 0.004 else 0.0005)
+
+
+def assist_lines(sb, since):
+    """The script's "assist ..." debugLog lines (open, end, place, skipped;
+    not the offers) logged after offset `since`, without the prefix."""
+    mark = "[kde-snap-overlay] assist "
+    return [line[line.find(mark) + len(mark):].strip() for line in sb.log_text()[since:].splitlines()
+            if mark in line and mark + "offer" not in line]
+
+
+def chain_snaps(sb, keys, gap_ms):
+    """Meta held, tap each arrow of `keys` `gap_ms` apart (press to press);
+    returns when each press was sent (perf_counter seconds)."""
+    p = sb.pointer
+    p.key(True, KEY_LEFTMETA)
+    time.sleep(0.03)
+    sent = []
+    start = time.perf_counter()
+    for i, key in enumerate(keys):
+        sleep_until(start + i * gap_ms / 1000)
+        p.key(True, key)
+        sent.append(time.perf_counter())
+        time.sleep(0.005)
+        p.key(False, key)
+    time.sleep(0.02)
+    p.key(False, KEY_LEFTMETA)
+    return sent
+
+
+def is_subsequence(part, whole):
+    it = iter(whole)
+    return all(any(x == y for y in it) for x in part)
+
+
+CHAIN_GAPS_MS = (20, 80, 140, 160)
+
+
+def s_assist_snap_chain_timing(sb_factory):
+    """Four Meta+arrow snaps of one window (left, right, left, right) 20, 80
+    and 140 ms apart, inside the 150 ms settle wait: only the last opens an
+    assist. 160 ms apart, just past it: the assist left open is the last
+    snap's, and any earlier one that opened closed before the next opened.
+    (Whether one did is a race: QML's Timer fires on the animation tick,
+    measured 162 to 171 ms after a snap; docs/kwin-notes.md.)"""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        snaps = ["left", "right", "left", "right"]
+        for gap in CHAIN_GAPS_MS:
+            check(active_caption(sb) == "A", "setup %d ms: A is not the active window" % gap)
+            since = len(sb.log_text())
+            sent = chain_snaps(sb, [KEY_LEFT, KEY_RIGHT, KEY_LEFT, KEY_RIGHT], gap)
+            gaps = [round((b - a) * 1000) for a, b in zip(sent, sent[1:])]
+            aw = assist_on(sb, ["left"])
+            time.sleep(0.5)
+            lines = assist_lines(sb, since)
+            w = sb.window("A")
+            check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "right")),
+                  "setup %d ms: the chain did not leave A right (at %s, gaps %s)" % (gap, w["geo"], gaps))
+            check(aw is not None, "%d ms: assist windows %s after the chain, expected the left zone lit (log %s)"
+                  % (gap, sorted(assist_windows(sb)), lines))
+            events = [line for line in lines if line.startswith(("open ", "end "))]
+            opens = [line.split()[2] for line in events if line.startswith("open ")]
+            ends = [line.split()[1] for line in events if line.startswith("end ")]
+            if gap < 150:
+                check(len(opens) == 1 and events[0].startswith("open kwin right ") and not ends,
+                      "%d ms apart (sent %s): expected one assist, for the last snap (right): %s" % (gap, gaps, events))
+            else:
+                alternate = all(e.startswith("open " if i % 2 == 0 else "end ") for i, e in enumerate(events))
+                check(events and alternate and events[-1].startswith("open kwin right ")
+                      and is_subsequence(opens, snaps) and ends == ["snapped"] * (len(opens) - 1),
+                      "%d ms apart (sent %s): expected each assist opened for the snap of its time, closed by the"
+                      " next snap, the last one the right snap's: %s" % (gap, gaps, events))
+            # Dismissed with a click on the empty left zone, so the next chain starts with none open.
+            click(sb, g[0] + 40, g[1] + g[3] - 40)
+            check(wait_for(lambda: not assist_left(sb)), "%d ms: the assist stayed after a click on its empty zone"
+                  % gap)
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+# (ms after the previous pick, taken): ignored while that placement's
+# arrival wait runs, which ends 300 ms after it at the latest.
+ARRIVAL_PICKS = ((0, False), (100, False), (290, False), (310, True))
+
+
+def s_assist_pick_during_arrival(sb_factory):
+    """A pick 0, 100 or 290 ms after the previous one is ignored while that
+    placement's arrival wait runs; one 310 ms after is taken, since the
+    wait ends 300 ms after a placement at the latest. The first window
+    placed is a frozen client (SIGSTOP), so it never fills its tile and only
+    that bound can end the wait."""
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    for delay, taken in ARRIVAL_PICKS:
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g, aw = open_assist(sb, ["B", "C"], "A", "topLeft", zones)
+            frozen = sb.clients[0]
+            cards = [c for c, _ in assist_offers(sb)[-1]]
+            check(cards == ["C", "B"], "setup %d ms: cards %s, expected C then B" % (delay, cards))
+            # A point on C's card both with two cards and with C alone (once
+            # B's wait is over): the click lands on C whichever the assist
+            # shows then. (A card alone sits where the grid starts, so it is
+            # there even before the grid has laid out new cards.)
+            r2 = assist_card_rect(aw["topRight"], 2, 0)
+            r1 = assist_card_rect(aw["topRight"], 1, 0)
+            x0, y0 = max(r2[0], r1[0]) + 4, max(r2[1], r1[1]) + 4
+            x1, y1 = min(r2[0] + r2[2], r1[0] + r1[2]) - 4, min(r2[1] + r2[3], r1[1] + r1[3]) - 4
+            check(x0 < x1 and y0 < y1, "setup: C's card at %s with two cards and %s alone do not overlap" % (r2, r1))
+            point = ((x0 + x1) / 2, (y0 + y1) / 2)
+            start = assist_card_centre(aw["topRight"], 2, 1)
+            drop = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+            os.kill(frozen.pid, signal.SIGSTOP)
+            try:
+                since = len(sb.log_text())
+                sb.drag([start, (start[0], start[1] + 200), drop], release=False, hold_ms=300)
+                p = sb.pointer
+                p.button(False)
+                first = time.perf_counter()
+                p.move(*point)
+                sleep_until(first + delay / 1000)
+                # Press and release back to back: a refresh between them
+                # would rebuild the cards under the press.
+                p.button(True)
+                p.button(False)
+                second = time.perf_counter()
+                time.sleep(1.0)
+                lines = assist_lines(sb, since)
+                places = [line for line in lines if line.startswith("place ")]
+                b, c = sb.window("B"), sb.window("C")
+                check(not near(rect(b["geo"]), zone_rect(g, "bottomRight")),
+                      "setup %d ms: the frozen B filled its tile (%s)" % (delay, b["geo"]))
+                check(places[:1] == ["place bottomRight tiled"],
+                      "setup %d ms: B's card dropped on the bottom-right zone placed %s" % (delay, places))
+                ms = round((second - first) * 1000)
+                in_tile = c["tile"] is not None and near(rect(c["tile"]), zone_rect(g, "topRight"))
+                if taken:
+                    check(places == ["place bottomRight tiled", "place topRight tiled"] and in_tile,
+                          "a pick %d ms after the previous one (sent %d ms) was not taken: %s; C at %s (tile %s)"
+                          % (delay, ms, lines, c["geo"], c["tile"]))
+                    # Nothing left to offer: done, and the last window placed gets the focus.
+                    check(wait_for(lambda: not assist_left(sb)) and active_caption(sb) == "C",
+                          "%d ms: expected the assist done and C active: %s, active %s"
+                          % (delay, assist_lines(sb, since), active_caption(sb)))
+                else:
+                    check(len(places) == 1 and not in_tile,
+                          "a pick %d ms after the previous one (sent %d ms), inside its arrival wait, was taken: %s"
+                          % (delay, ms, lines))
+                    aw2 = assist_on(sb, ["topRight", "bottomLeft"])
+                    check(aw2 is not None, "%d ms: assist windows %s after B's arrival wait, expected topRight and"
+                          " bottomLeft" % (delay, sorted(assist_windows(sb))))
+                    offer_is(sb, [("C", [])], "%d ms: after B's arrival wait" % delay)
+                    check(active_caption(sb) == "A", "%d ms: %s became active" % (delay, active_caption(sb)))
+                check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+            finally:
+                os.kill(frozen.pid, signal.SIGCONT)
+
+
+def s_assist_dragged_window_closes(sb_factory):
+    """The window whose card is being dragged closes mid-drag: the cards are
+    rebuilt without it, the drag is dropped, and the release over a lit
+    zone places nothing; the assist stays open for the rest, with no
+    script error."""
+    caps = ["B", "C", "D", "A"]
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        dragged = offered(sb, caps, ["A"])[0]
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        since = len(sb.log_text())
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.probe("win(%s).closeWindow(); return 1" % json.dumps(dragged))
+        closed = wait_for(lambda: sb.window(dragged) is None)
+        sb.release()
+        check(closed, "setup: %s did not close" % dragged)
+        check(not [line for line in assist_lines(sb, since) if line.startswith(("place ", "end "))],
+              "the release after the dragged %s closed placed or ended something: %s"
+              % (dragged, assist_lines(sb, since)))
+        aw = assist_windows(sb)
+        check(set(aw) == set(zones), "assist windows %s, expected all three zones still lit and no copy" % sorted(aw))
+        offer_is(sb, [(c, []) for c in offered(sb, caps, ["A"])], "after the dragged window closed")
+        check(dragged not in [c for c, _ in assist_offers(sb)[-1]], "the closed %s is still offered" % dragged)
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_snapped_closes_mid_drag(sb_factory):
+    """The snapped window closes while a card is dragged: the assist ends
+    at once, its windows go while the button is still held, the release
+    places nothing and moves no window, with no script error. (It ends by
+    "focus": KWin hands the focus of the closing window on before it
+    announces the removal, which would end it as "snapped".)"""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        before = {c: rect(sb.window(c)["geo"]) for c in caps if c != "A"}
+        since = len(sb.log_text())
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.probe("win('A').closeWindow(); return 1")
+        check(wait_for(lambda: sb.window("A") is None), "setup: A did not close")
+        gone = wait_for(lambda: not assist_left(sb))
+        sb.release()
+        check(gone, "assist windows left with the snapped A closed mid-drag: %s" % assist_left(sb))
+        lines = assist_lines(sb, since)
+        check([line for line in lines if line.startswith(("place ", "end "))] in (["end focus"], ["end snapped"]),
+              "expected the assist to end (focus or snapped) and nothing placed: %s" % lines)
+        after = {c: rect(sb.window(c)["geo"]) for c in before}
+        check(after == before, "windows moved: %s -> %s" % (before, after))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_snapped_closes_in_settle(sb_factory):
+    """A window snapped and closed within the 150 ms settle wait opens no
+    assist and leaves no error; the next snap opens one as usual."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        since = len(sb.log_text())
+        # One probe: the snap's tile change and the close request run back
+        # to back; the client's close reaches KWin a few ms later.
+        sb.probe("workspace.activeWindow = win('A'); workspace.slotWindowQuickTileLeft();"
+                 " win('A').closeWindow(); return 1")
+        check(wait_for(lambda: sb.window("A") is None), "setup: A did not close")
+        time.sleep(0.8)
+        check(not assist_left(sb) and not assist_opens(sb),
+              "an assist opened for the snapped A that closed within the settle wait: %s, log %s"
+              % (assist_left(sb), assist_lines(sb, since)))
+        sb.probe("workspace.activeWindow = win('C'); return 1")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("C")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile C left")
+        check(assist_on(sb, ["right"]) is not None, "no assist after the next snap: %s" % assist_lines(sb, since))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_setting_off_mid_assist(sb_factory):
+    """Snap Assist turned off by a reconfigure while an assist is open ends
+    it ("setting") with nothing placed or activated, and a snap opens none
+    while it is off; turned on again, the next snap opens one."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"])
+        since = len(sb.log_text())
+        sb.set_script_config(snapAssist="false")
+        sb.reconfigure()
+        check(wait_for(lambda: not assist_left(sb)), "assist windows left after the setting went off: %s"
+              % assist_left(sb))
+        check(assist_lines(sb, since) == ["end setting"], "expected only 'assist end setting': %s"
+              % assist_lines(sb, since))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile A right")
+        time.sleep(0.8)
+        check(not assist_left(sb) and len(assist_opens(sb)) == 1, "an assist opened with the setting off: %s"
+              % assist_lines(sb, since))
+        sb.set_script_config(snapAssist="true")
+        sb.reconfigure()
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "no assist after the setting came back on: %s"
+              % assist_lines(sb, since))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_setting_off_in_settle(sb_factory):
+    """Snap Assist turned off by a reconfigure that lands inside a snap's
+    150 ms settle wait: no assist opens. The snap is pressed 100 ms into
+    KWin's 200 ms reconfigure timer; the log must show it before the
+    reconfigure took effect (else the attempt is repeated)."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.watch_tiles()
+        attempts = []
+        for key, zone in ((KEY_LEFT, "left"), (KEY_RIGHT, "right"), (KEY_LEFT, "left")):
+            check(active_caption(sb) == "A", "setup: A is not the active window")
+            since = len(sb.log_text())
+            sb.set_script_config(snapAssist="false")
+            sb.reconfigure(during=lambda: (time.sleep(0.1), sb.shortcut(KEY_LEFTMETA, key, settle=0)))
+            time.sleep(0.8)
+            text = sb.log_text()[since:]
+            check(near(rect(sb.window("A")["geo"]), zone_rect(g, zone)), "setup: A not tiled %s" % zone)
+            snap_at = text.find("KSOTILE A")
+            fired_at = text.find(" fired", text.find("KSOCONFIG "))
+            open_at = text.find("[kde-snap-overlay] assist open")
+            attempts.append((snap_at, fired_at, open_at))
+            if 0 <= snap_at < fired_at and not (0 <= open_at < fired_at):
+                check(open_at < 0 and not assist_left(sb),
+                      "an assist opened after Snap Assist was turned off inside the settle wait: %s"
+                      % assist_lines(sb, since))
+                check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+                return
+            # Missed the wait (the snap after the reconfigure, or its assist
+            # before it): on again, and once more.
+            sb.set_script_config(snapAssist="true")
+            sb.reconfigure()
+            sb.probe("workspace.activeWindow = win('A'); return 1")
+        check(False, "setup: the snap never landed inside the reconfigure's settle wait (log offsets snap, reconfigure,"
+                     " open: %s)" % attempts)
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -2419,6 +2742,13 @@ SCENARIOS = [
     s_assist_stale_tile_listing,
     s_assist_placed_window_closes,
     s_assist_thumbnails_freed,
+    s_assist_snap_chain_timing,
+    s_assist_pick_during_arrival,
+    s_assist_dragged_window_closes,
+    s_assist_snapped_closes_mid_drag,
+    s_assist_snapped_closes_in_settle,
+    s_assist_setting_off_mid_assist,
+    s_assist_setting_off_in_settle,
 ]
 
 
