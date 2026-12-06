@@ -1423,6 +1423,25 @@ test('setting off remembers no zones; turned on, it knows every window\'s zone',
     assert.equal(env.timers.assist.running, false)
 })
 
+// lastQuickZones is keyed by window: a quick-tiled window closing (no
+// requestedTileChanged then: Window::requestTile returns early for a
+// deleted window) must leave no entry behind, or it grows with every
+// window ever tiled. The sizes line reports it with the assist's lists.
+test('a quick-tiled window closing leaves no remembered zone', () => {
+    const env = assistSetup()
+    const [b, a] = [addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    keySnap(env, b, 'right')
+    assert.deepEqual(Object.values(st(env, 'lastQuickZones')).sort(), ['left', 'right'], 'setup: both remembered')
+    a.deleted = true
+    a.tile.windows = a.tile.windows.filter((x) => x !== a)
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== a)
+    env.Workspace.windowRemoved.emit(a)
+    assert.deepEqual(st(env, 'lastQuickZones'), { [b.internalId]: 'right' })
+    const sizes = env.logs.filter((l) => l.includes('sizes removed')).at(-1)
+    assert.match(sizes, /lastQuickZones=1 assistWindows=\d+ assistBadges=\d+ assistPlaced=/)
+})
+
 test('no other window opens nothing', () => {
     const [A, B] = twoScreens()
     const env = assistSetup({ screens: [A, B] })

@@ -81,7 +81,7 @@ PLACE_RE = re.compile(r"\[kde-snap-overlay\] assist place (\S+) (tiled|refused)"
 OFFER_MARK = "[kde-snap-overlay] assist offer "
 SIZES_RE = re.compile(r"\[kde-snap-overlay\] sizes (\S+) ((?:\w+=\d+ ?)+)")
 # What the script keeps for the open assist (cleared when it ends).
-ASSIST_SIZES = ("assistWindows", "assistPlaced", "assistExcluded", "assistEmpty")
+ASSIST_SIZES = ("assistWindows", "assistBadges", "assistPlaced", "assistExcluded", "assistEmpty")
 
 # --endurance: a record every ENDURANCE_EVERY cycles. KWin's resident memory
 # fails the run only when, after the first ENDURANCE_EVERY cycles of a phase,
@@ -529,17 +529,24 @@ class Run:
 
     def check(self, min_wait=0.0):
         """Poll the invariants until they hold (allowing SETTLE for the
-        assist's waits); a problem the log showed fails at once."""
-        start = time.time()
+        assist's waits); a problem the log showed fails at once. The SETTLE
+        budget starts afresh whenever the problems change (an end that
+        leaves windows closing, then their removal), up to twice SETTLE in
+        all, so a slow probe under load does not eat the next wait's time."""
+        first = start = time.time()
+        last = None
         while True:
             world = self.snapshot()
             if self.sticky:
                 raise StressFail("; ".join(self.sticky) + "\n  world: " + self.describe(world))
             found = self.problems(world)
-            waited = time.time() - start
-            if not found and waited >= min_wait:
+            now = time.time()
+            if found != last and now - first < SETTLE:
+                start = now
+            last = found
+            if not found and now - first >= min_wait:
                 return world
-            if found and waited > SETTLE:
+            if found and now - start > SETTLE:
                 raise StressFail("; ".join(found) + "\n  world: " + self.describe(world))
             time.sleep(0.05)
 
