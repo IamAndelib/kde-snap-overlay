@@ -575,18 +575,27 @@ class Sandbox:
 
     # ---- windows ------------------------------------------------------------
 
-    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False):
+    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False, keys=False):
         """A test window (window.qml); fixed_size makes it 800x500 and not
         resizable; dialog also opens its non-modal dialog, "<caption> dialog"
-        (KWin places it)."""
-        args = (["--fixed-size"] if fixed_size else []) + (["--dialog"] if dialog else [])
+        (KWin places it); keys logs the Escapes it gets (escapes())."""
+        args = ((["--fixed-size"] if fixed_size else []) + (["--dialog"] if dialog else [])
+                + (["--keys"] if keys else []))
+        err = open(self.root / ("keys-" + caption + ".log"), "w") if keys else subprocess.DEVNULL
         p = subprocess.Popen([QML, str(HERE / "window.qml"), "--", *args, caption], env=self._env(),
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdout=subprocess.DEVNULL, stderr=err)
+        if keys:
+            err.close()
         self.clients.append(p)
         self._wait(lambda: self.probe("return !!win(%s)" % json.dumps(caption))["result"],
                    10, "window " + caption)
         self.place(caption, x, y, w, h)
         return caption
+
+    def escapes(self, caption):
+        """How many Escapes window `caption` (opened with keys=True) got."""
+        path = self.root / ("keys-" + caption + ".log")
+        return path.read_text(errors="replace").count("KSOKEY Escape") if path.exists() else 0
 
     def place(self, caption, x, y, w, h):
         """Move/resize a window and activate it. With per-output desktops it

@@ -90,6 +90,13 @@ Verified in `Plasma/6.8` (`xdgshellwindow.cpp` `XdgToplevelWindow::maximize`, `w
 - Putting the window back in its tile on restore: `Qt.callLater` from `maximizedAboutToChange(0)` → `tile.manage(w)` works for Meta+PgUp and a title-bar double-click, and runs before the restore's ack. Not synchronously in the handler: `Window::requestTile` on a window still requested maximized calls `setMaximize(false, false)`, re-entering `maximize()`, and the outer call then moves the window back to its floating rect.
 - After Meta+PgUp the re-tile and the restore reach the client as one configure (no flash). After a title-bar double-click or the maximize button the window shows one frame at its floating size first: `DecoratedWindowImpl::requestToggleMaximization` queues the request (`Qt::QueuedConnection`), so `maximize()` runs inside a posted-event pass, the `Qt.callLater` lands in the next one, and KWin's 0 ms configure timer (`m_configureTimer`, started by `moveResize`) has sent the floating size by then.
 
+## Global shortcuts from a script
+
+Verified in `Plasma/6.8` (`scripting/shortcuthandler.cpp`) and KF6 `kglobalaccel.cpp`.
+- `ShortcutHandler` registers its key with `KGlobalAccel::setShortcut` when the component completes; name and sequence can't change afterwards. A global shortcut takes the key from every app while registered.
+- Destroying it only marks the shortcut inactive (`QObject::destroyed` → `remove(action, SetInactive)`): its entry stays in `kglobalshortcutsrc` and in System Settings' shortcut list.
+- Snap Assist's windows never take the keyboard focus, so a key such as Escape reaches the focused app, never the assist. Escape closing it is therefore a `ShortcutHandler` created only while the assist is open (an `Instantiator`). Measured in `tests/kwin` (KWin 6.8.2): the Escape that triggers it doesn't reach the app; after it goes, Escape reaches the app again (30 open/close cycles, no warnings); `kglobalshortcutsrc` keeps `KDE Snap Overlay: Close Snap Assist=Esc,none,...` (current, default, name: `setShortcut` sets no default), shown in the KWin shortcuts list and rebindable there.
+
 ## Script settings and reconfigure
 
 Verified in `Plasma/6.8`.

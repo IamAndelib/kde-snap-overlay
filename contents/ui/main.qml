@@ -2022,6 +2022,22 @@ PlasmaCore.Dialog {
             }
         }
 
+        // Escape closes Snap Assist, nothing activated. Its windows never take
+        // the keyboard focus, so Escape is a global shortcut, and one that
+        // exists only while the assist is open: the rest of the time Escape
+        // reaches the apps. KGlobalAccel keeps the entry, inactive, once it
+        // goes (docs/kwin-notes.md), so it can be rebound in System Settings.
+        Instantiator {
+            active: popup.assistActive
+            model: 1
+            delegate: ShortcutHandler {
+                name: "KDE Snap Overlay: Close Snap Assist"
+                text: "KDE Snap Overlay: Close Snap Assist"
+                sequence: "Escape"
+                onActivated: popup.endAssist("escape")
+            }
+        }
+
         Timer {
             id: pollTimer
             interval: 16

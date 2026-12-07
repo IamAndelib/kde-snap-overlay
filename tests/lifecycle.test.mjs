@@ -2188,6 +2188,27 @@ test('desktop switch, new drag and the snapped window leaving its tile end it', 
     assert.equal(env.Workspace.activeWindow, a, 'none of these activates anything')
 })
 
+// Escape closes Snap Assist: a global shortcut that exists only while it is
+// open (an Instantiator on assistActive), so Escape reaches the apps the
+// rest of the time (tests/kwin s_assist_escape_closes).
+test('main.qml: Escape ends the assist through a shortcut held only while it is open', () => {
+    const m = qml.match(/\n(\s*)Instantiator \{\n([\s\S]*?)\n\1\}\n/)
+    assert.ok(m, 'no Instantiator')
+    const body = m[2]
+    assert.match(body, /active:\s*popup\.assistActive\s*\n/, 'the shortcut must exist only while the assist is open')
+    assert.match(body, /ShortcutHandler \{/)
+    assert.match(body, /sequence:\s*"Escape"/)
+    assert.match(body, /onActivated:[\s\S]*popup\.endAssist\("escape"\)/)
+})
+
+test('an assist ended by Escape activates nothing', () => {
+    const { env, a } = openOnRight()
+    call(env, 'endAssist', 'escape')
+    assert.equal(st(env, 'assistActive'), false)
+    assert.equal(env.Workspace._active, a, 'the snapped window keeps the focus')
+    assert.ok(assistEnds(env).some((l) => l.endsWith('assist end escape')), assistEnds(env).join('; '))
+})
+
 test('closing windows mid-assist', () => {
     const { env, a, b, c, d } = openOnQuarters()
     call(env, 'placeInZone', b, 'topRight')
