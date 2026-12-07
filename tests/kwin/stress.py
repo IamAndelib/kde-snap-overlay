@@ -63,6 +63,7 @@ ACTIONS = [
     ("drag_card", 8),
     ("click_empty_zone", 3),
     ("click_window", 5),
+    ("raise_tiled", 5),
     ("sweep", 4),
     ("open_window", 4),
     ("close_window", 3),
@@ -89,6 +90,11 @@ END_RE = re.compile(r"\[kde-snap-overlay\] assist end (\S+)")
 PLACE_RE = re.compile(r"\[kde-snap-overlay\] assist place (\S+) (tiled|refused)")
 OFFER_MARK = "[kde-snap-overlay] assist offer "
 SIZES_RE = re.compile(r"\[kde-snap-overlay\] sizes (\S+) ((?:\w+=\d+ ?)+)")
+GROUP_RE = re.compile(r"\[kde-snap-overlay\] group raise (.+) \+ (\d+)\s*$")
+# --groups: what the watcher (DRAG_JS) logs, so a group raise can be placed
+# against a drag and the activations of a step.
+DRAG_RE = re.compile(r"KSODRAG (start|end) ")
+ACTIVE_RE = re.compile(r"KSOACTIVE (.*?)\s*$")
 # What the script keeps for the open assist (cleared when it ends).
 ASSIST_SIZES = ("assistWindows", "assistBadges", "assistPlaced", "assistExcluded", "assistEmpty")
 
@@ -113,6 +119,33 @@ WORLD_JS = """
     return {screens: s, windows: w, active: workspace.activeWindow ? workspace.activeWindow.caption : null,
             desktops: workspace.desktops.length, cursor: [workspace.cursorPos.x, workspace.cursorPos.y]};
 """
+
+
+# --groups: a script that stays loaded and logs every interactive move or
+# resize starting and ending ("KSODRAG start|end <caption>") and every
+# activation ("KSOACTIVE <caption>"), in kwin.log's order with the script's
+# own lines.
+DRAG_JS = """
+function hook(w) {
+    w.interactiveMoveResizeStarted.connect(function () { print('KSODRAG start ' + w.caption) });
+    w.interactiveMoveResizeFinished.connect(function () { print('KSODRAG end ' + w.caption) });
+}
+workspace.stackingOrder.forEach(hook);
+workspace.windowAdded.connect(hook);
+workspace.windowActivated.connect(function (w) { print('KSOACTIVE ' + (w ? w.caption : '')) });
+print('KSODRAG ready');
+"""
+
+
+def top_layer(zone, tiled):
+    """main.js topLayer: of `tiled` ((caption, zone) from the top of the
+    stack), those whose zone overlaps no zone above them, `zone` on top."""
+    above, kept = [zone], []
+    for cap, z in tiled:
+        if not any(zones_overlap(a, z) for a in above):
+            kept.append(cap)
+        above.append(z)
+    return kept
 
 
 class StressFail(AssertionError):
@@ -147,7 +180,7 @@ def bad_line(line):
     scenarios.script_warnings looks for (Qt naming one of the script's own
     files, thumbnail complaints), any JS exception, and a script log line
     reporting an error."""
-    if any(m in line for m in ("KSOPROBE", "KSOCONFIG", "KSOWATCH")):
+    if any(m in line for m in ("KSOPROBE", "KSOCONFIG", "KSOWATCH", "KSODRAG", "KSOACTIVE")):
         return False
     # KWin's own scripted effects run without a file name; the script's
     # errors always name its file. KWin 6.8's maximize effect throws at
@@ -167,7 +200,7 @@ def pick(seq, u):
 
 
 class Run:
-    def __init__(self, sb, seed, ffm, per_output, verbose=False):
+    def __init__(self, sb, seed, ffm, per_output, verbose=False, groups=False):
         self.sb = sb
         self.seed = seed
         self.rng = random.Random(seed)
@@ -204,6 +237,11 @@ class Run:
         self.clients = {}        # caption -> its client process
         self.frozen = {}         # caption -> when its client is thawed (time.time())
         self.handoff = None      # (assist, "close" | "minimize"): this step took the focus holder away
+        self.groups = groups     # --groups: snap groups on
+        self.kind = None         # the current step's action
+        self.in_drag = False     # between a KSODRAG start and end line
+        self.step_groups = []    # this step's group raises: (trigger caption, members)
+        self.step_active = []    # this step's activations (KSOACTIVE)
 
     # ---- KWin's state and the log ----------------------------------------------
 
@@ -254,6 +292,18 @@ class Run:
             m = PLACE_RE.search(line)
             if m:
                 self.on_place(m.group(1), m.group(2) == "tiled", world)
+                continue
+            m = GROUP_RE.search(line)
+            if m:
+                self.on_group(m.group(1), int(m.group(2)))
+                continue
+            m = DRAG_RE.search(line)
+            if m:
+                self.in_drag = m.group(1) == "start"
+                continue
+            m = ACTIVE_RE.search(line)
+            if m:
+                self.step_active.append(m.group(1))
                 continue
             m = SIZES_RE.search(line)
             if m:
@@ -342,6 +392,49 @@ class Run:
             return
         self.assist["offer"] = [(c, b) for c, b in cards]
         self.assist["offer_cfg"] = self.config_at(where, offer=True)
+
+    def on_group(self, trigger, members):
+        """A group raise: only with the setting on, never while an assist
+        is open or during a drag."""
+        self.stats["group raise"] += 1
+        self.stats["group raise in " + (self.kind or "setup")] += 1
+        self.step_groups.append((trigger, members))
+        if not self.groups:
+            self.sticky.append("a group raise (%s + %d) with snap groups off" % (trigger, members))
+        if self.assist is not None:
+            self.sticky.append("a group raise (%s + %d) while an assist is open" % (trigger, members))
+        if self.in_drag:
+            self.sticky.append("a group raise (%s + %d) during a drag" % (trigger, members))
+
+    def group_after_click(self, world, cap):
+        """After a click on `cap`: each group raise of this step is `cap`'s,
+        which stays active, with its visible top layer (top_layer over the
+        quick-tiled windows below it on its screen and that screen's
+        desktop) right below it, and nothing but `cap` was activated."""
+        if not self.step_groups:
+            return None
+        if any(t != cap for t, _ in self.step_groups):
+            return "a click on %s brought up the group of %s" % (cap, self.step_groups)
+        if any(a != cap for a in self.step_active):
+            return "a click on %s with a group raise activated %s" % (cap, self.step_active)
+        if world["active"] != cap:
+            return None  # the click's own check reports it
+        wins = {w["caption"]: w for w in world["windows"]}
+        me = wins.get(cap)
+        if me is None:
+            return "%s, clicked and raised with its group, is gone" % cap
+        desk = {s["name"]: s["desktop"] for s in world["screens"]}.get(me["output"])
+        stack = [w["caption"] for w in reversed(world["windows"]) if w["caption"] in self.windows
+                 and not w["minimized"] and w["output"] == me["output"] and on_desktop(w, desk)]
+        zone = self.zone_of(world, cap)[0]
+        if not stack or stack[0] != cap or zone is None:
+            return "after the group raise of %s it is not on top of its screen's windows or not tiled (%s)" % (cap, stack)
+        tiled = [(c, z) for c, z in ((c, self.zone_of(world, c)[0]) for c in stack[1:]) if z]
+        members = top_layer(zone, tiled)
+        n = self.step_groups[-1][1]
+        if len(members) != n or set(stack[1:1 + n]) != set(members):
+            return "after the group raise of %s + %d: below it %s, its top layer %s" % (cap, n, stack[1:], members)
+        return None
 
     def on_sizes(self, reason, sizes):
         """The script's bookkeeping never outgrows the windows KWin has, and
@@ -929,7 +1022,15 @@ class Run:
         return "click empty %s at %s" % (zone, corner)
 
     def a_click_window(self, world, u):
-        win, p = self.window_with_point(world, self.shown(world), "body", u[0], u[7])
+        return self.click_one(world, self.shown(world), u)
+
+    def a_raise_tiled(self, world, u):
+        """A click on a visible part of a quick-tiled window (with --groups,
+        its group comes up behind it)."""
+        return self.click_one(world, [w for w in self.shown(world) if w["tile"]], u)
+
+    def click_one(self, world, cands, u):
+        win, p = self.window_with_point(world, cands, "body", u[0], u[7])
         if not win:
             return None
         cap = win["caption"]
@@ -947,6 +1048,7 @@ class Run:
         self.tap(*p, after=0.05 + u[1] * 0.4)
         self.expect.append(lambda w: None if w["active"] == cap else "the click on %s did not activate it (%s is)"
                            % (cap, w["active"]))
+        self.expect.append(lambda w: self.group_after_click(w, cap))
         return "click window %s at %s" % (cap, tuple(round(v) for v in p))
 
     def a_sweep(self, world, u):
@@ -1057,6 +1159,16 @@ class Run:
     # ---- the run ----------------------------------------------------------------------------
 
     def setup(self):
+        if self.groups:
+            path = self.sb.root / "kso-drag.js"
+            path.write_text(DRAG_JS)
+            sid = self.sb.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", str(path), "kso-drag")
+            self.sb.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+            end = time.time() + 5
+            while "KSODRAG ready" not in self.sb.log_text():
+                if time.time() > end:
+                    raise StressFail("the drag watcher did not start")
+                time.sleep(0.05)
         screens = sorted(self.world()["screens"], key=lambda s: s["name"])
         for i in range(START_WINDOWS):
             g = rect(screens[i % len(screens)]["geo"])
@@ -1086,6 +1198,7 @@ class Run:
             if strict:
                 raise StressFail("step %d: %s with no assist open" % (n, kind))
             kind = "popup_snap"
+        self.kind, self.step_groups, self.step_active = kind, [], []
         desc = getattr(self, "a_" + kind)(world, u)
         if desc is None and strict:
             raise StressFail("step %d: %s could not run" % (n, kind))
@@ -1173,18 +1286,21 @@ def run_one(seed, args):
     if per_output:
         windows["PerOutputVirtualDesktops"] = "true"
     plugins = {"diminactiveEnabled": "true"} if args.dim else {}
-    setup = "%d output%s, %d desktops%s%s%s" % (args.outputs, "s" if args.outputs > 1 else "", args.desktops,
-                                               ", per output" if per_output else "", ", FFM" if args.ffm else "",
-                                               ", Dim Inactive" if args.dim else "")
+    setup = "%d output%s, %d desktops%s%s%s%s" % (args.outputs, "s" if args.outputs > 1 else "", args.desktops,
+                                                 ", per output" if per_output else "", ", FFM" if args.ffm else "",
+                                                 ", Dim Inactive" if args.dim else "", ", groups" if args.groups else "")
     what = "endurance %d" % args.endurance if args.endurance else "%d steps" % args.steps
     t = time.time()
+    config = {"snapAssist": "true"}
+    if args.groups:
+        config["snapGroups"] = "true"
     sb = Sandbox(outputs=args.outputs, desktops=args.desktops, windows_config=windows, plugins=plugins,
-                 script_config={"snapAssist": "true"}, keep=True)
+                 script_config=config, keep=True)
     run = None
     failure = None
     try:
         with sb:
-            run = Run(sb, seed, args.ffm, per_output, args.verbose)
+            run = Run(sb, seed, args.ffm, per_output, args.verbose, args.groups)
             try:
                 run.setup()
                 if args.endurance:
@@ -1214,7 +1330,8 @@ def run_one(seed, args):
              "--endurance %d" % args.endurance if args.endurance else "--steps %d" % step,
              "".join(" " + f for f in (("--outputs %d" % args.outputs) if args.outputs != 1 else "",
                                        ("--desktops %d" % args.desktops) if args.desktops != 2 else "",
-                                       "--ffm" if args.ffm else "", "--dim" if args.dim else "") if f),
+                                       "--ffm" if args.ffm else "", "--dim" if args.dim else "",
+                                       "--groups" if args.groups else "") if f),
              sb.root, "\n".join(log)), flush=True)
     return False
 
@@ -1228,6 +1345,7 @@ def main():
     ap.add_argument("--desktops", type=int, default=2, help="virtual desktops (default 2)")
     ap.add_argument("--ffm", action="store_true", help="focus follows mouse")
     ap.add_argument("--dim", action="store_true", help="KWin's Dim Inactive effect on")
+    ap.add_argument("--groups", action="store_true", help="snap groups on (Bring up snapped windows together)")
     ap.add_argument("--endurance", type=int, metavar="N", default=0,
                     help="N assist cycles, then N window open/close cycles, recording KWin's memory and the"
                          " script's bookkeeping every %d (instead of random steps)" % ENDURANCE_EVERY)

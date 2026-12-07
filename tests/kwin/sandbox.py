@@ -480,6 +480,28 @@ class Sandbox:
         self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
         self._wait(lambda: "KSOTILE ready" in self.log_text(), 5, "the tile watcher")
 
+    def watch_activations(self):
+        """Load a script that stays loaded and logs "KSOACTIVE <caption>"
+        whenever a window is activated (windowActivated); read them with
+        activations()."""
+        path = self.root / "kso-active.js"
+        path.write_text(
+            "workspace.windowActivated.connect(function (w) { print('KSOACTIVE ' + (w ? w.caption : '')) });\n"
+            "print('KSOACTIVE ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), "kso-active")
+        self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+        self._wait(lambda: "KSOACTIVE ready" in self.log_text(), 5, "the activation watcher")
+
+    def activations(self, since=0):
+        """The captions activated after log offset `since`, in order."""
+        out = []
+        for line in self.log_text()[since:].splitlines():
+            i = line.find("KSOACTIVE ")
+            if i >= 0 and "KSOACTIVE ready" not in line:
+                out.append(line[i + len("KSOACTIVE "):])
+        return out
+
     def state(self):
         """Screens, desktops and every window KWin knows (incl. our OSDs)."""
         return self.probe("""

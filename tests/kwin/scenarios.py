@@ -3676,6 +3676,325 @@ def s_assist_setting_off_in_settle(sb_factory):
                      " open: %s)" % attempts)
 
 
+# ---- snap groups ----------------------------------------------------------------
+
+GROUPS_ON = {"snapGroups": "true"}
+GROUP_MARK = "[kde-snap-overlay] group raise "
+
+
+def group_raises(sb, since=0):
+    """The script's "group raise" debugLog lines after log offset `since`,
+    each "<trigger> + <members>"."""
+    return [line.split(GROUP_MARK, 1)[1].strip() for line in sb.log_text()[since:].splitlines()
+            if GROUP_MARK in line]
+
+
+def quick_tile(sb, caption, zone):
+    """Activate `caption` and quick-tile it into `zone` with KWin's own slot
+    (as Meta+arrow does: no restack), on the screen it is on."""
+    sb.probe("workspace.activeWindow = win(%s); workspace.slotWindowQuickTile%s(); return 1"
+             % (json.dumps(caption), zone[0].upper() + zone[1:]))
+    sb.settle(0.3)
+    w = sb.window(caption)
+    g = screen_of(sb, w["output"])
+    check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, zone)),
+          "setup: %s not tiled %s on %s (%s)" % (caption, zone, w["output"], w["geo"]))
+
+
+def over(g, zone, w=600, h=400):
+    """A floating window's (x, y, w, h) inside `zone` of the screen `g`,
+    clear of the zone's edges."""
+    zx, zy, zw, zh = zone_rect(g, zone)
+    return (zx + 100, zy + 120, min(w, zw - 200), min(h, zh - 200))
+
+
+def zone_centre(g, zone):
+    x, y, w, h = zone_rect(g, zone)
+    return (x + w / 2, y + h / 2)
+
+
+def _snapped_pair(sb, g, names="ABC", zones=("left", "right")):
+    """On the screen `g`: B quick-tiled into zones[1], A into zones[0], then
+    the floating C over B, on top and active (names: A, B, C)."""
+    a, b, c = names
+    sb.open_window(b, g[0] + 900, g[1] + 150, 700, 450)
+    quick_tile(sb, b, zones[1])
+    sb.open_window(a, g[0] + 200, g[1] + 150, 700, 450)
+    quick_tile(sb, a, zones[0])
+    sb.open_window(c, *over(g, zones[1]))
+    check(stacking(sb, names) == [b, a, c], "setup: stacking %s, expected %s" % (stacking(sb, names), [b, a, c]))
+    check(active_caption(sb) == c, "setup: %s is not the active window (%s)" % (c, active_caption(sb)))
+
+
+def _group_click(sb):
+    """s_group_raise_on_click on a started sandbox; returns the log offset
+    before the click."""
+    g = screen_of(sb, "Virtual-0")
+    _snapped_pair(sb, g)
+    check(not group_raises(sb), "setup: a group came up while the windows were opened and snapped: %s"
+          % group_raises(sb))
+    sb.watch_activations()
+    since = len(sb.log_text())
+    click(sb, *zone_centre(g, "left"))
+    check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+          "clicking A left B under C: stacking %s, expected C, B, A (bottom first)" % stacking(sb, "ABC"))
+    check(active_caption(sb) == "A", "active %s, expected the clicked A" % active_caption(sb))
+    check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected one, A + 1" % group_raises(sb, since))
+    acts = sb.activations(since)
+    check(acts and acts[-1] == "A" and "B" not in acts, "activated %s, expected A alone (B never)" % acts)
+    return since
+
+
+def s_group_raise_on_click(sb_factory):
+    """Snap groups: A left, B right, a floating C over B. A click on A
+    brings B up right behind it, over C: A is active and B was never
+    activated."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        _group_click(sb)
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_group_ffm_hover_no_raise(sb_factory):
+    """Snap groups with focus follows mouse: B right under a floating C, A
+    left on top. The pointer resting on C, then on A, gives each the focus
+    without raising it, so nothing comes up, though A is on top with C
+    between it and B."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 900, 150, 700, 450)
+        quick_tile(sb, "B", "right")
+        sb.open_window("C", *over(g, "right"))
+        sb.open_window("A", 200, 150, 700, 450)
+        quick_tile(sb, "A", "left")
+        check(stacking(sb, "ABC") == ["B", "C", "A"], "setup: stacking %s" % stacking(sb, "ABC"))
+        since = len(sb.log_text())
+        sb.hover(*centre(sb.window("C")), ms=600, steps=12)
+        time.sleep(0.5)
+        check(active_caption(sb) == "C", "setup: focus follows mouse did not activate C (active %s)"
+              % active_caption(sb))
+        sb.hover(*zone_centre(g, "left"), ms=600, steps=12)
+        time.sleep(0.5)
+        check(active_caption(sb) == "A", "setup: focus follows mouse did not activate A (active %s)"
+              % active_caption(sb))
+        check(stacking(sb, "ABC") == ["B", "C", "A"], "the pointer resting on C, then A restacked: %s, expected"
+              " B, C, A (bottom first)" % stacking(sb, "ABC"))
+        check(not group_raises(sb, since), "the pointer resting on A brought a group up: %s" % group_raises(sb, since))
+
+
+def s_group_covered_layer(sb_factory):
+    """Snap groups, the owner's layered case: A left, C right, D top-left
+    over A and a floating F across A's lower half and C. A click on D
+    brings up C, its visible top layer, over F; A, covered by D, stays
+    where it was, under F."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        for caption, zone in (("A", "left"), ("C", "right"), ("D", "topLeft")):
+            sb.open_window(caption, 200, 150, 700, 450)
+            quick_tile(sb, caption, zone)
+        sb.open_window("F", 760, 600, 500, 380)
+        check(stacking(sb, "ACDF") == ["A", "C", "D", "F"], "setup: stacking %s" % stacking(sb, "ACDF"))
+        since = len(sb.log_text())
+        click(sb, 300, 270)
+        check(active_caption(sb) == "D", "setup: the click did not activate D (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ACDF") == ["A", "F", "C", "D"]),
+              "after the click on D: stacking %s, expected A, F, C, D (C over F; A, covered by D, not raised)"
+              % stacking(sb, "ACDF"))
+        check(group_raises(sb, since) == ["D + 1"], "group raise lines %s, expected D + 1" % group_raises(sb, since))
+
+
+def _set_desktop(sb, screen, desktop):
+    sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[%d], workspace.screens[%d]); return 1"
+             % (desktop, screen))
+    sb.settle(0.4)
+
+
+def s_group_other_desktop_untouched(sb_factory):
+    """Snap groups with per-output desktops on two screens: a click on A
+    (top-left, desktop 1 of Virtual-0) brings B (top-right) up over C and
+    leaves the windows snapped on Virtual-0's desktop 2 (X bottom-left, Y
+    bottom-right under a floating Z) and on Virtual-1 where they are.
+    Switching Virtual-0 to desktop 2 then hands the focus to Y, its last
+    active window, without raising it: nothing comes up and nothing on
+    Virtual-1 moves."""
+    with sb_factory(outputs=2, desktops=2, script_config=GROUPS_ON,
+                    windows_config={"PerOutputVirtualDesktops": "true"}) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.hover(g0[0] + 960, g0[1] + 900)
+        _set_desktop(sb, 0, 1)
+        sb.open_window("Y", 900, 150, 700, 450)
+        quick_tile(sb, "Y", "bottomRight")
+        sb.open_window("X", 200, 150, 700, 450)
+        quick_tile(sb, "X", "bottomLeft")
+        sb.open_window("Z", *over(g0, "bottomRight", h=300))
+        # Y last active, under Z.
+        sb.probe("workspace.activeWindow = win('Y'); workspace.raiseWindow(win('Z')); return 1")
+        sb.settle(0.3)
+        check(stacking(sb, "XYZ") == ["X", "Y", "Z"] and active_caption(sb) == "Y",
+              "setup: desktop 2 stacking %s, active %s" % (stacking(sb, "XYZ"), active_caption(sb)))
+        _set_desktop(sb, 0, 0)
+        _snapped_pair(sb, g0, zones=("topLeft", "topRight"))
+        _snapped_pair(sb, g1, names="PQR", zones=("bottomLeft", "bottomRight"))
+        where = {c: (sb.window(c)["output"], sb.window(c)["desktops"]) for c in "ABCPQRXYZ"}
+        want = dict([(c, ("Virtual-0", ["Desktop 1"])) for c in "ABC"] + [(c, ("Virtual-1", ["Desktop 1"])) for c in "PQR"]
+                    + [(c, ("Virtual-0", ["Desktop 2"])) for c in "XYZ"])
+        check(where == want, "setup: windows at %s" % where)
+        before = {c: rect(sb.window(c)["geo"]) for c in "PQRXYZ"}
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g0, "topLeft"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+              "clicking A left B under C: %s" % stacking(sb, "ABC"))
+        check(stacking(sb, "XYZ") == ["X", "Y", "Z"] and stacking(sb, "PQR") == ["Q", "P", "R"],
+              "the group raise on desktop 1 moved others: desktop 2 %s (expected X, Y, Z), Virtual-1 %s"
+              " (expected Q, P, R)" % (stacking(sb, "XYZ"), stacking(sb, "PQR")))
+        check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
+        # Virtual-0 (the pointer's screen) switches to desktop 2.
+        order = stacking(sb, "ABCPQRXYZ")
+        since = len(sb.log_text())
+        _set_desktop(sb, 0, 1)
+        time.sleep(0.4)
+        check(active_caption(sb) == "Y", "setup: switching to desktop 2 activated %s, expected Y (its last active)"
+              % active_caption(sb))
+        check(stacking(sb, "ABCPQRXYZ") == order and not group_raises(sb, since),
+              "the desktop switch restacked: %s, expected %s; group raise lines %s"
+              % (stacking(sb, "ABCPQRXYZ"), order, group_raises(sb, since)))
+        check({c: rect(sb.window(c)["geo"]) for c in "PQRXYZ"} == before,
+              "windows moved: %s, expected %s" % ({c: rect(sb.window(c)["geo"]) for c in "PQRXYZ"}, before))
+
+
+def s_group_other_screen_untouched(sb_factory):
+    """Snap groups on two screens sharing one desktop: a click on A
+    (top-left on Virtual-0) brings B up over C there and leaves the windows
+    snapped on Virtual-1 (P bottom-left, Q bottom-right under a floating R)
+    where they are, though their zones would join A's top layer."""
+    with sb_factory(outputs=2, script_config=GROUPS_ON) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        _snapped_pair(sb, g1, names="PQR", zones=("bottomLeft", "bottomRight"))
+        _snapped_pair(sb, g0, zones=("topLeft", "topRight"))
+        check(all(sb.window(c)["output"] == "Virtual-1" for c in "PQR"), "setup: P, Q, R not on Virtual-1")
+        before = {c: rect(sb.window(c)["geo"]) for c in "PQR"}
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g0, "topLeft"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+              "clicking A left B under C: %s" % stacking(sb, "ABC"))
+        check(stacking(sb, "PQR") == ["Q", "P", "R"] and {c: rect(sb.window(c)["geo"]) for c in "PQR"} == before,
+              "the group raise on Virtual-0 moved Virtual-1's windows: %s, expected Q, P, R" % stacking(sb, "PQR"))
+        check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
+
+
+def s_group_keep_above_stays(sb_factory):
+    """Snap groups: a keep-above floating K over B stays above it when a
+    click on A brings B up over the floating C."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _snapped_pair(sb, g)
+        x, y, w, h = over(g, "right")
+        sb.open_window("K", x + 150, y + 100, 400, 300)
+        sb.probe("win('K').keepAbove = true; return 1")
+        sb.settle(0.2)
+        check(stacking(sb, "ABCK") == ["B", "A", "C", "K"], "setup: stacking %s" % stacking(sb, "ABCK"))
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g, "left"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+              "clicking A left B under C: %s" % stacking(sb, "ABCK"))
+        check(stacking(sb, "ABCK") == ["C", "B", "A", "K"], "the keep-above K did not stay on top: %s"
+              % stacking(sb, "ABCK"))
+        check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
+
+
+def s_group_off_by_default(sb_factory):
+    """Snap groups are off by default: with the setting unset, a click on A
+    raises A alone and C stays over B."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _snapped_pair(sb, g)
+        click(sb, *zone_centre(g, "left"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        time.sleep(0.5)
+        check(stacking(sb, "ABC") == ["B", "C", "A"], "with the setting unset: stacking %s, expected B, C, A"
+              % stacking(sb, "ABC"))
+        check(not group_raises(sb), "group raise lines with the setting unset: %s" % group_raises(sb))
+
+
+def s_group_no_raise_on_side_effects(sb_factory):
+    """Snap groups bring nothing up as a side effect. B left under a
+    floating C, A right on top: closing a floating E over A (the focus
+    falls back to A, unraised), Meta+Right on a floating F, a popup drop of
+    a floating G onto the right half, and (in a second sandbox, Snap Assist
+    on) a Snap Assist finish each leave B under C."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        quick_tile(sb, "B", "left")
+        sb.open_window("C", *over(g, "left"))
+        sb.open_window("A", 900, 150, 700, 450)
+        # A snapped (KWin's slot, as Meta+Right) on top, with C between it and B.
+        quick_tile(sb, "A", "right")
+        time.sleep(0.4)
+        check(stacking(sb, "ABC") == ["B", "C", "A"] and not group_raises(sb),
+              "snapping A brought a group up: stacking %s, group raise lines %s" % (stacking(sb, "ABC"), group_raises(sb)))
+        sb.open_window("E", *over(g, "right"))
+        check(stacking(sb, "ABCE") == ["B", "C", "A", "E"] and active_caption(sb) == "E",
+              "setup: stacking %s, active %s" % (stacking(sb, "ABCE"), active_caption(sb)))
+        # Closing E: KWin hands the focus to A (requestFocus, no raise).
+        sb.probe("win('E').closeWindow(); return 1")
+        check(wait_for(lambda: sb.window("E") is None), "setup: E did not close")
+        time.sleep(0.4)
+        check(active_caption(sb) == "A", "setup: closing E handed the focus to %s, expected A" % active_caption(sb))
+        check(stacking(sb, "ABC") == ["B", "C", "A"] and not group_raises(sb),
+              "closing E brought a group up: stacking %s, group raise lines %s" % (stacking(sb, "ABC"), group_raises(sb)))
+        # Meta+Right on a floating F: a fresh snap, no restack.
+        sb.open_window("F", 1100, 300, 600, 400)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("F")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile F right (%s)"
+              % sb.window("F")["geo"])
+        time.sleep(0.4)
+        check(stacking(sb, "ABCF") == ["B", "C", "A", "F"] and not group_raises(sb),
+              "Meta+Right on F brought a group up: stacking %s, group raise lines %s"
+              % (stacking(sb, "ABCF"), group_raises(sb)))
+        # A popup drop of a floating G onto the right half.
+        sb.open_window("G", 1000, 300, 600, 400)
+        snap_via_popup(sb, "G", titlebar(sb, "G"), (g[0] + g[2] / 2, 40), "right", "group-drop")
+        check(near(rect(sb.window("G")["geo"]), zone_rect(g, "right")) and sb.window("G")["tile"] is not None,
+              "setup: the popup drop did not tile G right (%s)" % sb.window("G")["geo"])
+        time.sleep(0.4)
+        check(stacking(sb, "ABCFG") == ["B", "C", "A", "F", "G"] and not group_raises(sb),
+              "the popup drop of G brought a group up: stacking %s, group raise lines %s"
+              % (stacking(sb, "ABCFG"), group_raises(sb)))
+    # A Snap Assist finish: B bottom-right under a floating C, A snapped
+    # top-left opens the assist on top-right and bottom-left; D and E are
+    # placed there, the assist is done and activates E.
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 900, 500, 700, 450)
+        quick_tile(sb, "B", "bottomRight")
+        sb.open_window("C", *over(g, "bottomRight", h=300))
+        sb.set_script_config(snapAssist="true")
+        sb.reconfigure()
+        sb.open_window("D", 300, 200, 500, 350)
+        sb.open_window("E", 400, 300, 500, 350)
+        sb.open_window("A", 200, 150, 700, 450)
+        quick_tile(sb, "A", "topLeft")
+        aw = assist_on(sb, ["topRight", "bottomLeft"])
+        check(aw is not None, "setup: assist windows %s, expected topRight and bottomLeft" % sorted(assist_windows(sb)))
+        pick_offered(sb, aw["topRight"], "D")
+        check(wait_for(lambda: near(rect(sb.window("D")["geo"]), zone_rect(g, "topRight"))),
+              "setup: D not placed top-right (%s)" % sb.window("D")["geo"])
+        aw = assist_on(sb, ["bottomLeft"])
+        check(aw is not None, "setup: assist windows %s, expected bottomLeft" % sorted(assist_windows(sb)))
+        since = len(sb.log_text())
+        pick_offered(sb, aw["bottomLeft"], "E")
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open with every zone filled")
+        time.sleep(0.4)
+        check(any(line == "end done" for line in assist_lines(sb, since)),
+              "setup: the assist did not end done: %s" % assist_lines(sb, since))
+        check(stacking(sb, "BC") == ["B", "C"] and not group_raises(sb),
+              "the Snap Assist finish brought a group up: stacking %s, group raise lines %s"
+              % (stacking(sb, "ABCDE"), group_raises(sb)))
+        check(active_caption(sb) == "E", "setup: the assist finish activated %s, expected E" % active_caption(sb))
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -3774,6 +4093,14 @@ SCENARIOS = [
     s_assist_snapped_minimized_in_settle,
     s_assist_setting_off_mid_assist,
     s_assist_setting_off_in_settle,
+    s_group_raise_on_click,
+    s_group_ffm_hover_no_raise,
+    s_group_covered_layer,
+    s_group_other_desktop_untouched,
+    s_group_other_screen_untouched,
+    s_group_keep_above_stays,
+    s_group_off_by_default,
+    s_group_no_raise_on_side_effects,
 ]
 
 
