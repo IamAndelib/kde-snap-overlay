@@ -107,6 +107,12 @@ Verified in `Plasma/6.8` (`workspace.cpp` `Workspace::addWaylandWindow`, `script
 - KWin places a new window, raises it, activates it if it should, and only then emits `windowAdded`. Every script's handler runs inside that one emit, in the order the scripts were loaded, before any input event.
 - Scripts load in the order `KPackage::PackageLoader::listPackages` returns them, which no script controls: in the test bed Window Geometry Restore (`windowgeometryrestore`) loaded before KDE Snap Overlay. A script that tiles the window in its handler may therefore run before or after ours.
 
+## Unloading a script
+
+Measured in `tests/kwin` (`s_unload_survives`, KWin 6.8.2).
+- Unloading a script (unticking it in System Settings, `org.kde.kwin.Scripting.unloadScript`) destroys its QML objects but leaves every signal connection it made on KWin's objects: the old handlers fire on later window events and throw (`ReferenceError`/`TypeError`, caught by the engine and logged) until KWin restarts (a new login). Harmless, the same in 2.0.0.
+- KWin queries from a script's destruction path (`Component.onDestruction` calling `Workspace.clientArea` or reading tile geometry) crashed KWin in Window Geometry Restore's tests; this script has no destruction handler, and unloading it with a window maximized from a tile, Snap Assist open (its Escape shortcut held) or mid-drag leaves KWin running; loaded again, it works.
+
 ## Script settings and reconfigure
 
 Verified in `Plasma/6.8`.

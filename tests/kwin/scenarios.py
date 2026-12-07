@@ -20,7 +20,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sandbox import (HERE, KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
+from sandbox import (HERE, PKG_ID, KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
                      KEY_UP, QML, RGBA_BYTE_ORDER, Sandbox, missing_requirements)
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
@@ -4311,6 +4311,86 @@ def s_group_keep_above_stays(sb_factory):
         check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
 
 
+def _unload_and_reload(sb, state):
+    """Unload the script (as unticking it in System Settings does) in
+    `state`, check KWin lives on, then load it again."""
+    kwin = sb.procs[1]
+    sb.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", PKG_ID)
+    time.sleep(1.0)
+    check(kwin.poll() is None, "KWin died unloading the script with %s (exit %s)" % (state, kwin.poll()))
+    loaded = lambda: sb.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.isScriptLoaded",
+                              PKG_ID).strip() == "true"
+    check(not loaded(), "the script is still loaded after unloading it with %s" % state)
+    sb.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.start")
+    check(wait_for(loaded, 5.0), "the script did not load again after %s" % state)
+    time.sleep(1.0)
+    check(kwin.poll() is None, "KWin died loading the script again after %s" % state)
+
+
+def s_unload_survives(sb_factory):
+    """Unloading the script (unticked in System Settings, a reinstall)
+    and loading it again never takes KWin down, in each state that holds
+    something: a window maximized from a tile (its record), Snap Assist
+    open (its windows and its Escape shortcut), mid-drag with the popup
+    shown, snap groups hooked up. Afterwards Escape reaches the app again
+    and the reloaded script works: a snap opens Snap Assist. (KWin's
+    crash with Window Geometry Restore came from KWin queries made while
+    unloading; this script makes none: it has no destruction handler.)"""
+    with sb_factory(outputs=1, script_config=dict(ASSIST_ON, **GROUPS_ON)) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400)
+        sb.open_window("K", 300, 250, 700, 450, keys=True)
+
+        def snap_k_left():
+            sb.probe("workspace.activeWindow = win('K'); return 1")
+            sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+            return assist_on(sb, ["right"]) is not None
+
+        def float_k():
+            sb.probe("var w = win('K'); if (w.tile) w.tile.unmanage(w); w.setMaximize(false, false); return 1")
+            sb.place("K", 300, 250, 700, 450)
+            time.sleep(0.4)
+
+        # The unloaded script's hooks on windows stay connected (KWin
+        # undoes none of them) and throw, caught and logged, when they fire
+        # (the same in 2.0.0, see kwin-notes): warnings count until then.
+        warnings_before = []
+
+        # 1. Maximized from a tile (and snap groups hooked up on K).
+        check(snap_k_left(), "setup: Meta+Left on K opened no assist")
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(near(rect(sb.window("K")["geo"]), g), "setup: K not maximized")
+        warnings_before = script_warnings(sb)
+        _unload_and_reload(sb, "a window maximized from a tile")
+        float_k()
+
+        # 2. Snap Assist open, holding Escape.
+        check(snap_k_left(), "setup: Meta+Left on K opened no assist (after a reload)")
+        _unload_and_reload(sb, "Snap Assist open")
+        check(wait_for(lambda: not assist_windows(sb)), "Snap Assist's windows stayed after the unload: %s"
+              % assist_windows(sb))
+        before = sb.escapes("K")
+        sb.probe("workspace.activeWindow = win('K'); return 1")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: sb.escapes("K") == before + 1), "Escape did not reach K after unloading with Snap Assist open")
+        float_k()
+
+        # 3. Mid-drag, the popup shown.
+        w = sb.window("K")
+        x, y = w["geo"]["x"] + w["geo"]["w"] // 2, w["geo"]["y"] + 12
+        sb.drag([(x, y), (g[0] + g[2] // 2, g[1] + 6)], release=False, hold_ms=500)
+        _unload_and_reload(sb, "a drag under way")
+        sb.release()
+        time.sleep(0.6)
+        float_k()
+
+        # The reloaded script works.
+        check(snap_k_left(), "after the unloads, Meta+Left on K opened no assist")
+        check(not warnings_before, "warnings in kwin.log before the unloads: %s" % warnings_before[:5])
+
+
 def s_group_off_by_default(sb_factory):
     """Snap groups are off by default: with the setting unset, a click on A
     raises A alone and C stays over B."""
@@ -4513,6 +4593,7 @@ SCENARIOS = [
     s_group_other_desktop_untouched,
     s_group_other_screen_untouched,
     s_group_keep_above_stays,
+    s_unload_survives,
     s_group_off_by_default,
     s_group_no_raise_on_side_effects,
     s_group_precision_cycles,
