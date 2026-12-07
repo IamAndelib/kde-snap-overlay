@@ -68,6 +68,7 @@ PlasmaCore.Dialog {
             cancelSnap()
             endAssist("setting")
             lastQuickZones = ({})
+            maximizedFromZones = ({})
         } else if (!assistWasOn) {
             rememberQuickZones()
         } else {
@@ -315,6 +316,10 @@ PlasmaCore.Dialog {
     // Assist is on (a window not listed has none): a tile change outside a
     // drag is a snap only when it changes the zone.
     property var lastQuickZones: ({})
+    // The quick zone each window was maximized from, by internalId, while
+    // it is maximized and until the app confirms the restore (Snap Assist
+    // on only): going back into it without a drag is a restore, not a snap.
+    property var maximizedFromZones: ({})
 
     // ---- Snap groups state ----
     // While snapGroups is on, each quick-tiled window's stackingOrderChanged
@@ -591,6 +596,12 @@ PlasmaCore.Dialog {
             connectSignal(window, "requestedTileChanged", function() {
                 syncGroupHook(window)
                 onTileRequested(window)
+            })
+            connectSignal(window, "maximizedAboutToChange", function(mode) {
+                onMaximizeRequested(window, mode)
+            })
+            connectSignal(window, "maximizedChanged", function() {
+                onMaximizeConfirmed(window)
             })
             // Snap Assist: a window it placed reaching its tile.
             connectSignal(window, "frameGeometryChanged", function() {
@@ -977,6 +988,7 @@ PlasmaCore.Dialog {
         }
         try {
             delete lastQuickZones[windowKey(window)]
+            delete maximizedFromZones[windowKey(window)]
             dropGroupHook(windowKey(window))
         } catch (e) {
             // Nothing remembered for it.
@@ -1027,6 +1039,7 @@ PlasmaCore.Dialog {
         if (debugLog) {
             console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
                 "lastQuickZones=" + Object.keys(lastQuickZones).length,
+                "maximizedFromZones=" + Object.keys(maximizedFromZones).length,
                 "groupHooks=" + Object.keys(groupHooks).length, "assistWindows=" + assistWindows.length,
                 "assistBadges=" + assistBadges.length,
                 "assistPlaced=" + assistPlaced.length, "assistExcluded=" + assistExcluded.length,
@@ -1174,6 +1187,10 @@ PlasmaCore.Dialog {
         }
         var previous = lastQuickZones[windowKey(window)] || ""
         var zone = rememberQuickZone(window)
+        var maximizedFrom = maximizedFromZones[windowKey(window)] || ""
+        if (zone !== "") {
+            delete maximizedFromZones[windowKey(window)]
+        }
         if (assistOwnTileChange) {
             return
         }
@@ -1184,8 +1201,35 @@ PlasmaCore.Dialog {
             // it, a script tiled it): the zones are worked out again.
             refreshAssist()
         }
-        if (!dragging && Logic.isKeyboardSnap(previous, zone)) {
+        if (!dragging && Logic.isKeyboardSnap(previous, zone, maximizedFrom)) {
             onSnap(window, "kwin", [])
+        } else if (!dragging && zone !== "" && zone === maximizedFrom && debugLog) {
+            console.info("[kde-snap-overlay] back in the zone it was maximized from, not a snap")
+        }
+    }
+
+    // A maximize (any mode) of a window in a quick tile: KWin announces it
+    // while the window still has its tile, then drops the tile
+    // (XdgToplevelWindow::maximize, docs/kwin-notes.md). Its zone is kept,
+    // so another script putting it back there on restore is no snap. A
+    // change between maximize modes (no tile by then) keeps the zone.
+    function onMaximizeRequested(window, mode) {
+        if (!snapAssist || mode === 0) {
+            return
+        }
+        var zone = quickZoneOf(window)
+        if (zone !== "") {
+            maximizedFromZones[windowKey(window)] = zone
+        }
+    }
+
+    // The app confirmed a maximize change. Restored: the zone is forgotten,
+    // so a later Meta+arrow back there is a snap again. A script putting it
+    // back on restore does so before this (Qt.callLater from
+    // maximizedAboutToChange(0)), the app's confirmation taking a round trip.
+    function onMaximizeConfirmed(window) {
+        if (!window.maximizeMode) {
+            delete maximizedFromZones[windowKey(window)]
         }
     }
 
