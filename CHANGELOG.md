@@ -2,6 +2,32 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
+## [Unreleased]
+
+## [2.0.0] - 2026-12-07
+
+The biggest release yet: Snap Assist fills the rest of your layout after a snap, snapped windows come up together, seven layout cards in the order you choose, and a settings page for all of it.
+
+**Highlights**
+- **Snap Assist** (opt in). Snap a window, and the empty zones of its layout light up with cards of your other windows. Click a card, or drag it onto a zone, to fill it. It can also offer windows from other desktops, other monitors and minimized ones, with an accent pill on each card saying where it comes from (*Minimized*, the monitor's make and model, the desktop's name). Many windows? The cards shrink, and the zone scrolls with Plasma's scroll bar.
+- **Snap groups** (opt in). Bring up one snapped window (a click, its taskbar entry, Alt+Tab) and the windows snapped beside it come up too, over whatever floated on top of them.
+- **Seven layout cards, in your order.** Columns, rows and quadrants, plus four layouts of one half and two quarters. Pick up to seven in any order; on a narrow screen they wrap into balanced rows.
+- **A settings page.** Every option in System Settings → Window Management → KWin Scripts → Configure, in two columns, with a sensible range on every value.
+- **A matching edge highlight.** KWin's own edge-tiling highlight now looks like the zone overlay. `install.sh` sets it up; removing the script brings KWin's back.
+
+**Changes**
+- Settings apply right away after `qdbus6 org.kde.KWin /KWin reconfigure` (before, only at login).
+- Values set by hand in `kwinrc` are kept within their sensible ranges, so a typo can't break the popup.
+- The *Fill opacity* setting (`highlightOpacity`) is gone: the zone overlay is always a 50 % accent fill, matching the edge highlight.
+
+**Under the hood**
+- With Snap Assist and snap groups off, the script does none of their work.
+- 237 unit tests and 107 scenarios in a real, headless KWin (multi-monitor, per-output desktops, focus follows mouse, KWin's effects), plus seeded stress, endurance and performance runs. They found and fixed a compositor crash before any release.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland.
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
+
 ## [1.9.0] - 2026-11-14
 
 The popup only wakes up near itself, plus a quality pass over the whole project, now tested on Plasma 6.8.

@@ -1,0 +1,113 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+    <group name="">
+        <entry name="layoutSlot1" type="Int">
+            <label>1st card</label>
+            <default>0</default>
+            <min>0</min>
+            <max>6</max>
+        </entry>
+        <entry name="layoutSlot2" type="Int">
+            <label>2nd card</label>
+            <default>1</default>
+            <min>0</min>
+            <max>7</max>
+        </entry>
+        <entry name="layoutSlot3" type="Int">
+            <label>3rd card</label>
+            <default>2</default>
+            <min>0</min>
+            <max>7</max>
+        </entry>
+        <entry name="layoutSlot4" type="Int">
+            <label>4th card</label>
+            <default>7</default>
+            <min>0</min>
+            <max>7</max>
+        </entry>
+        <entry name="layoutSlot5" type="Int">
+            <label>5th card</label>
+            <default>7</default>
+            <min>0</min>
+            <max>7</max>
+        </entry>
+        <entry name="layoutSlot6" type="Int">
+            <label>6th card</label>
+            <default>7</default>
+            <min>0</min>
+            <max>7</max>
+        </entry>
+        <entry name="layoutSlot7" type="Int">
+            <label>7th card</label>
+            <default>7</default>
+            <min>0</min>
+            <max>7</max>
+        </entry>
+        <entry name="activationDistance" type="Int">
+            <label>Reveal band height</label>
+            <default>150</default>
+            <min>100</min>
+            <max>400</max>
+        </entry>
+        <entry name="activationMargin" type="Int">
+            <label>Band reach beside the popup</label>
+            <default>60</default>
+            <min>0</min>
+            <max>500</max>
+        </entry>
+        <entry name="showDistance" type="Int">
+            <label>Full reveal within</label>
+            <default>75</default>
+            <min>10</min>
+            <max>390</max>
+        </entry>
+        <entry name="topGap" type="Int">
+            <label>Gap above the popup</label>
+            <default>25</default>
+            <min>0</min>
+            <max>316</max>
+        </entry>
+        <entry name="peekHeight" type="Int">
+            <label>Peek height</label>
+            <default>15</default>
+            <min>10</min>
+            <max>78</max>
+        </entry>
+        <entry name="highlightDelay" type="Int">
+            <label>Delay before the overlay</label>
+            <default>150</default>
+            <min>0</min>
+            <max>500</max>
+        </entry>
+        <entry name="overlayFadeIn" type="Int">
+            <label>Fade-in</label>
+            <default>200</default>
+            <min>0</min>
+            <max>1000</max>
+        </entry>
+        <entry name="snapAssist" type="Bool">
+            <label>Snap Assist: suggest windows for the empty zones after a snap</label>
+            <default>false</default>
+        </entry>
+        <entry name="snapAssistScope" type="Int">
+            <label>Snap Assist: which windows are offered</label>
+            <default>0</default>
+            <min>0</min>
+            <max>3</max>
+        </entry>
+        <entry name="snapAssistMinimized" type="Bool">
+            <label>Snap Assist: include minimized windows</label>
+            <default>false</default>
+        </entry>
+        <entry name="snapGroups" type="Bool">
+            <label>Bring up snapped windows together</label>
+            <default>false</default>
+        </entry>
+        <entry name="debugLog" type="Bool">
+            <label>Log diagnostics to the journal</label>
+            <default>false</default>
+        </entry>
+    </group>
+</kcfg>

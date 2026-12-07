@@ -39,43 +39,96 @@ PlasmaCore.Dialog {
     }
 
     // ---- Configuration ----
-    readonly property int activationDistance: Logic.clampNumber(KWin.readConfig("activationDistance", 150), 150, 100, 400)
+    // Bumped when KWin reconfigures (Options.configChanged, below). Every
+    // setting reads through readSetting, which depends on it, so each
+    // binding re-evaluates and a change made in the KWin Scripts dialog
+    // applies without reloading the script (that dialog never tells KWin:
+    // docs/kwin-notes.md).
+    property int configRevision: 0
+    function readSetting(key, fallback) {
+        configRevision
+        return KWin.readConfig(key, fallback)
+    }
+    // A selection names a card by its index among the shown cards, which a
+    // reconfigure can change (cards turned on or off): drop it. (The drag
+    // screen changing, which can re-wrap the cards, clears it in
+    // retarget().) The next poll tick selects afresh. Only the selection:
+    // the reveal stage stays, or a fully shown popup held up by its second
+    // row below the band would slide to the peek and then retract.
+    function onSettingsChanged() {
+        var assistWasOn = snapAssist
+        configRevision++
+        clearSelection()
+        // Snap Assist turned off: close an open assist, forget a snap and
+        // the windows' zones (kept only while it is on, onTileRequested).
+        // Turned on: every window's zone at once, so the first tile change
+        // is judged against it. Still on: an open assist offers what the
+        // scope and minimized settings cover now.
+        if (!snapAssist) {
+            cancelSnap()
+            endAssist("setting")
+            lastQuickZones = ({})
+        } else if (!assistWasOn) {
+            rememberQuickZones()
+        } else {
+            refreshAssist()
+        }
+        // Snap groups turned off: every hookup goes. On: the quick-tiled
+        // windows are hooked (syncGroupHook adds none twice).
+        if (!snapGroups) {
+            Object.keys(groupHooks).forEach(dropGroupHook)
+            groupRaised = []
+        } else {
+            var order = Workspace.stackingOrder
+            for (var i = 0; i < order.length; i++) {
+                if (order[i] && order[i].normalWindow && !isAssistWindow(order[i])) {
+                    syncGroupHook(order[i])
+                }
+            }
+        }
+    }
+    readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
     // topGap is the popup's resting offset below the top edge. Clamped so
     // the whole card row (cardInsetTop + pad + cardH below the popup's top)
     // always lands inside the band.
-    readonly property int topGap: Logic.clampNumber(KWin.readConfig("topGap", 25), 25, 0,
+    readonly property int topGap: Logic.clampNumber(readSetting("topGap", 25), 25, 0,
         Math.max(activationDistance - (cardInsetTop + pad + cardH), 0))
     // Cursor distance from the screen top below which the popup fully drops
     // (two-stage KZones-style reveal: peek sliver beyond this, full panel
     // within it). Defaults to KZones' trigger distance
     // (zoneSelectorTriggerDistance 1 -> 1*50+25 = 75px).
-    readonly property int showDistance: Logic.clampNumber(KWin.readConfig("showDistance", 75), 75,
+    readonly property int showDistance: Logic.clampNumber(readSetting("showDistance", 75), 75,
         topGap + 10, Math.max(activationDistance - 10, topGap + 10))
     // How far (px) the trigger band reaches beyond the popup on each side
     // (Logic.bandSpan), so the popup only wakes near itself and drags toward
     // the top corners (KWin's quarter-tiling) leave it alone, unless the
     // margin is so large that the band spans the screen.
-    readonly property int activationMargin: Logic.clampNumber(KWin.readConfig("activationMargin", 60), 60, 0, 500)
+    readonly property int activationMargin: Logic.clampNumber(readSetting("activationMargin", 60), 60, 0, 500)
 
     // ---- Overlay behavior (FancyZones' animation model) ----
     // Dwell time (ms) the cursor must rest on one zone before the fullscreen
     // overlay engages. The popup cards highlight instantly; only the big
     // screen overlay waits, so sweeping across the cards never pops it.
     // 0 = engage instantly (FancyZones' own behavior).
-    readonly property int highlightDelay: Logic.clampNumber(KWin.readConfig("highlightDelay", 150), 150, 0, 500)
+    readonly property int highlightDelay: Logic.clampNumber(readSetting("highlightDelay", 150), 150, 0, 500)
     // Fade-in duration (ms) of the overlay — FancyZones' FadeInDurationMillis
     // 200, a linear alpha ramp. This is the ONLY animation in the overlay:
     // upstream redraws zone switches instantly and hides instantly, and so
     // do we. 0 = instant.
-    readonly property int overlayFadeIn: Logic.clampNumber(KWin.readConfig("overlayFadeIn", 200), 200, 0, 1000)
-    // Alpha of the overlay's accent fill — FancyZones' highlightOpacity
-    // (default 50). The border stays near-opaque; colors remain the live
-    // Kirigami tokens.
-    readonly property real highlightOpacity: Logic.clampNumber(KWin.readConfig("highlightOpacity", 50), 50, 5, 100) / 100
+    readonly property int overlayFadeIn: Logic.clampNumber(readSetting("overlayFadeIn", 200), 200, 0, 1000)
     // Journal diagnostics (grid source per drag/screen, overlay engage/
     // switch/map, skipped snaps), off by default. Read with:
     //   journalctl --user -b | grep kde-snap-overlay
-    readonly property bool debugLog: KWin.readConfig("debugLog", false)
+    readonly property bool debugLog: readSetting("debugLog", false)
+    // Snap Assist: after a snap, offer the other windows on this screen
+    // for the remaining empty zones. Opt in, off by default.
+    readonly property bool snapAssist: readSetting("snapAssist", false)
+    readonly property int snapAssistScope: Logic.clampNumber(readSetting("snapAssistScope", 0), 0, 0, 3)
+    readonly property bool snapAssistMinimized: readSetting("snapAssistMinimized", false)
+    // Snap groups: a snapped window brought up brings up the windows
+    // snapped beside it on that screen, raised behind it. Opt in, off by
+    // default.
+    readonly property bool snapGroups: readSetting("snapGroups", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
     readonly property int cardW: 130
@@ -83,8 +136,16 @@ PlasmaCore.Dialog {
     readonly property int gap: 10
     readonly property int pad: 14
     readonly property int popupH: cardH + 2 * pad
+    // The layout cards to show (the settings' seven card positions, left to
+    // right; the first three when every position is None) and their grid on
+    // the drag screen: one row, or balanced rows when the screen is too narrow
+    // (beside the cards: the padding, the theme frame and 10 px each side).
+    readonly property var layouts: Logic.slotLayouts(Logic.SLOT_KEYS.map(
+        function (key, i) { return readSetting(key, Logic.SLOT_DEFAULTS[i]) }))
+    readonly property var grid: Logic.cardGrid(layouts.length, screenArea.width, cardW, gap,
+        2 * pad + frameWidth + 20)
     // Visible sliver while the popup peeks (KZones showed 15px of panel).
-    readonly property int peekHeight: Logic.clampNumber(KWin.readConfig("peekHeight", 15), 15, 10, popupH - 20)
+    readonly property int peekHeight: Logic.clampNumber(readSetting("peekHeight", 15), 15, 10, popupH - 20)
     // Extra room above the edge for the retracted dialog: the theme shadow
     // (Breeze: about 10px below the frame) is painted outside the window.
     readonly property int shadowClearance: 40
@@ -157,8 +218,12 @@ PlasmaCore.Dialog {
         }
     }
 
-    // Hovered zone id (member of one of the three layouts), "" when none.
+    // Hovered zone id, "" when none, and the card it is on (index into
+    // layouts, -1 when none): the same zone can be on several cards and
+    // only the hovered card lights. The overlay, the dwell and the drop use
+    // only the zone.
     property string highlightedZone: ""
+    property int highlightedLayout: -1
     // Dwell-gated zone: the fullscreen overlay is engaged while it is set
     // (it then shows highlightedZone, so zone switches stay instant). Set
     // once the cursor has rested highlightDelay on one zone; cleared as soon
@@ -172,6 +237,8 @@ PlasmaCore.Dialog {
     property var pendingWindow: null
     // Screen the popup was on at that drop: the snap goes there.
     property var pendingScreen: null
+    // Zone ids of the card that drop was on: the zones Snap Assist offers.
+    property var pendingCardZones: []
     // Set while a drop is being finished if KWin itself handled it (a
     // cancel restoring a tile or maximize, or KWin's own edge tiling), so
     // the popup never snaps on top of that.
@@ -190,6 +257,74 @@ PlasmaCore.Dialog {
     // quick-tiled. Found at drag start; kept after the drop so the cards do
     // not jump back to the default grid during the fly-out.
     property var quickTiles: null
+
+    // ---- Snap Assist state ----
+    // Open while assistActive (its windows exist only then). The snapped
+    // window, its monitor, that monitor's desktop and KWin's quick tiles
+    // there (Logic.quickTilesOf); the empty zones in reading order, each
+    // {id, rect, lit} with rect its quick tile's absoluteGeometry and lit
+    // the part lit (Logic.insetZoneRect); the windows offered (in card
+    // order, Logic.assistOrder) with each one's badges (Logic.assistBadges,
+    // one list per window, same order), and those placed so far, in order.
+    property bool assistActive: false
+    property var assistScreen: null
+    property var assistDesktop: null
+    property var assistSnapped: null
+    property var assistTiles: null
+    property var assistEmpty: []
+    property var assistWindows: []
+    property var assistBadges: []
+    property var assistPlaced: []
+    // What the open assist was worked out from (recomputed after every
+    // placement): the snapped window's zone, the snap source ("card" or
+    // "kwin") with the dropped card's zones, and windows no longer offered
+    // (refused by Tile.manage; a closed one is marked deleted).
+    property string assistSnappedZone: ""
+    property string assistSource: ""
+    property var assistCardZones: []
+    property var assistExcluded: []
+    // Set while the assist itself places a window (bringHere, Tile.manage,
+    // sendBack): the tile changes that causes are neither a snap nor the
+    // snapped window leaving its tile, and its own minimized, desktop and
+    // monitor changes are nothing to work the assist out again for.
+    property bool assistOwnTileChange: false
+    // A window just placed, and its zone, until KWin has applied the tile
+    // (on Wayland the geometry follows the client's ack): the zone stays
+    // lit until then, so under focus follows mouse the pointer is never
+    // left over the window behind it in between.
+    property var assistArriving: null
+    property string assistArrivingZone: ""
+    // When it was placed (Date.now()): its wait is over 300 ms later even
+    // if assistArriveTimer, which fires on the animation tick, has not run.
+    property real assistArriveStart: 0
+    // Under a hover focus policy: the top of the active window's layer when
+    // the focus last moved, or when the assist opened (a dialog of that
+    // window included); null once the active window is seen covered
+    // (onWindowActivated, onActiveRestacked).
+    property var assistFocusTop: null
+    // The latest snap, waiting out assistTimer before the assist opens.
+    property var snapWindow: null
+    property string snapSource: ""
+    property var snapCardZones: []
+    // The window KWin's own edge tiling snapped at the drop being finished.
+    property var kwinSnapWindow: null
+    // The dragged window's tile when the drag started (KWin untiles it only
+    // on the first step): a drop back into it is a cancel, not a snap.
+    property var dragStartTile: null
+    // Each quick-tiled window's quick zone, by internalId, while Snap
+    // Assist is on (a window not listed has none): a tile change outside a
+    // drag is a snap only when it changes the zone.
+    property var lastQuickZones: ({})
+
+    // ---- Snap groups state ----
+    // While snapGroups is on, each quick-tiled window's stackingOrderChanged
+    // hookup, by windowKey: {window, handler, lastIndex}, lastIndex being its
+    // Window.stackingOrder when last seen (syncGroupHook). Empty while off.
+    property var groupHooks: ({})
+    // Hooked windows raised since the last group pass, waiting for it.
+    property var groupRaised: []
+    // Set while groupPass raises a group: those raises are its own.
+    property bool groupRaising: false
 
     // Current quick-tile grid splits (relative to the screen), read live
     // from KWin's own tiles. relativeGeometry notifies, so a split that
@@ -295,6 +430,12 @@ PlasmaCore.Dialog {
         connectSignal(Workspace, "windowAdded", connectWindow)
         connectSignal(Workspace, "windowRemoved", onWindowRemoved)
         connectSignal(Workspace, "currentDesktopChanged", onDesktopChanged)
+        // Snap Assist ends on a focus change to a window it did not place
+        // and on any monitor change.
+        connectSignal(Workspace, "windowActivated", onWindowActivated)
+        connectSignal(Workspace, "screensChanged", function() {
+            endAssist("screens")
+        })
         var order = Workspace.stackingOrder
         for (var i = 0; i < order.length; i++) {
             connectWindow(order[i])
@@ -391,7 +532,22 @@ PlasmaCore.Dialog {
 
     function connectWindow(window) {
         try {
-            if (!window || !window.normalWindow) {
+            // Snap groups: a window KWin maps without activating it goes
+            // under the active window, which lifts that one's index just
+            // before KWin announces the new window (Workspace::
+            // addWaylandWindow, docs/kwin-notes.md). No raise: what that
+            // burst noted is dropped, before the deferred pass.
+            if (groupRaised.length > 0) {
+                groupRaised = []
+            }
+            if (assistActive && window) {
+                keepOnAssistDesktop(window)
+            }
+            // Snap Assist's own windows (internal, Window::pid -1, and titled
+            // so) are never dragged, tiled or offered: none of the hooks
+            // below would ever act for them, and an assist adds one per lit
+            // zone plus the drag copy.
+            if (!window || !window.normalWindow || isAssistWindow(window)) {
                 return
             }
             // KWin tiles only resizable windows (Tile::manage) and skips the
@@ -419,13 +575,107 @@ PlasmaCore.Dialog {
             var handledByKWin = function() {
                 if (dragging && dragWindow === window && !window.move) {
                     dropHandled = true
+                    // KWin's own edge tiling put it in a quick tile: a snap
+                    // for Snap Assist (onDrop tells it from a cancel).
+                    kwinSnapWindow = quickZoneOf(window) !== "" ? window : null
                 }
             }
             connectSignal(window, "requestedTileChanged", handledByKWin)
             connectSignal(window, "maximizedAboutToChange", handledByKWin)
+            // Snap Assist: keyboard snaps and the snapped window leaving
+            // its tile. While it is on, the window's zone is remembered
+            // from the start.
+            if (snapAssist) {
+                rememberQuickZone(window)
+            }
+            connectSignal(window, "requestedTileChanged", function() {
+                syncGroupHook(window)
+                onTileRequested(window)
+            })
+            // Snap Assist: a window it placed reaching its tile.
+            connectSignal(window, "frameGeometryChanged", function() {
+                if (window === assistArriving) {
+                    onAssistArrival(false)
+                }
+            })
+            // Snap Assist: any window being minimized or leaving the desktop
+            // or monitor while it is open (an offered one leaves the cards,
+            // KWin's Tile.manage would still tile a minimized one, hidden;
+            // a placed one or one holding a zone empties it): worked out
+            // again. Not for the assist's own moves while it places a window.
+            // The snapped window minimized (KWin keeps it in its tile, hidden)
+            // or moved off the assist's desktop (not on all of them) ends the
+            // assist, nothing activated.
+            var assistChanged = function() {
+                if (assistActive && !assistOwnTileChange && window === assistSnapped) {
+                    if (window.minimized) {
+                        endAssist("snapped minimized")
+                    } else if (assistDesktop && !isOnDesktop(window, assistDesktop)) {
+                        endAssist("snapped desktop")
+                    }
+                    return
+                }
+                if (assistActive && !assistOwnTileChange) {
+                    refreshAssist()
+                }
+            }
+            connectSignal(window, "minimizedChanged", assistChanged)
+            connectSignal(window, "desktopsChanged", assistChanged)
+            connectSignal(window, "outputChanged", assistChanged)
+            // Snap groups: a quick-tiled window is watched while the
+            // setting is on, from now on and as it tiles or floats (the
+            // requestedTileChanged handler above). Last, after its other
+            // hookups.
+            syncGroupHook(window)
+            // A window opening during the assist without taking the focus
+            // (that would end it) is offered if the scope covers it.
+            if (assistActive) {
+                refreshAssist()
+            }
         } catch (e) {
             // This window simply gets no popup.
         }
+    }
+
+    // One of Snap Assist's own windows: an internal window (KWin's
+    // InternalWindow keeps Window::pid's -1; a client's is its process)
+    // titled with the assist's prefix.
+    function isAssistWindow(window) {
+        return window.pid === -1 && String(window.caption).indexOf(Logic.ASSIST_TITLE_PREFIX) === 0
+    }
+
+    // Snap Assist's own windows (the lit zones, the drag copy) go on the
+    // assist's desktop only, as KWin adds each one (Workspace.windowAdded,
+    // emitted at its first frame, before KWin composites it). KWin puts every
+    // internal window on all desktops (InternalWindow's constructor), and
+    // Overview draws each window on a desktop in that desktop's thumbnail, so
+    // the assist showed on every desktop there. They take no focus either way
+    // (InternalWindow::wantsInput is false: FocusChain::update leaves them
+    // out). The copy follows a dragged card onto another monitor, whose
+    // desktop (per-output desktops) may be another: KWin draws a window only
+    // on a desktop its output shows (WindowItem::computeVisibility), so it
+    // goes on that one meanwhile. See docs/kwin-notes.md.
+    function keepOnAssistDesktop(window) {
+        if (!assistDesktop || !isAssistWindow(window)) {
+            return
+        }
+        // The drag copy is keep-above. A drag starting raises it over the
+        // zone windows, and KWin's Slide Back slides the windows a raised
+        // window overlaps away and back (the cards' zone jumped), but it
+        // skips keep-above windows (SlideBackEffect::isWindowUsable). An
+        // internal window stays in the overlay layer either way, so the
+        // raise is still needed (docs/kwin-notes.md).
+        if (window.caption === Logic.ASSIST_TITLE_PREFIX + "drag") {
+            window.keepAbove = true
+        }
+        var follow = function() {
+            if (assistActive) {
+                var screen = window.output
+                window.desktops = [screen && screen !== assistScreen ? desktopFor(screen) : assistDesktop]
+            }
+        }
+        follow()
+        connectSignal(window, "outputChanged", follow)
     }
 
     function onDragStarted(window) {
@@ -436,6 +686,11 @@ PlasmaCore.Dialog {
         hideTimer.stop()
         // A snap still pending from an earlier drop is stale now.
         clearPending()
+        // So is a Snap Assist open or waiting to open.
+        cancelSnap()
+        endAssist("drag")
+        kwinSnapWindow = null
+        dragStartTile = window.tile
         dragWindow = window
         dropHandled = false
         dragStartPos = Qt.point(window.x, window.y)
@@ -480,20 +735,43 @@ PlasmaCore.Dialog {
         if (dragging && (!output || output === dragScreen)) {
             retarget()
         }
+        // Snap Assist ends on a desktop switch on its monitor.
+        if (assistActive && (!output || output === assistScreen)) {
+            endAssist("desktop")
+        } else if (assistActive && output && snapAssistScope >= 2) {
+            // Another output's switch changes which windows these scopes
+            // cover there (each screen's current desktop): offer them anew.
+            refreshAssist()
+        }
+        // A snap waiting there gives way too: just before announcing the
+        // switch, KWin moves each window shown there into its tile of the
+        // new desktop (none, for a window on all desktops tiled on another),
+        // which looks like a keyboard snap.
+        if (snapWindow && (!output || output === snapWindow.output)) {
+            cancelSnap()
+        }
     }
 
-    // KZones' isHovering pattern: cursor inside an item's global rect.
-    function pointInRect(pos, rect) {
-        return pos.x >= rect.x && pos.x <= rect.x + rect.width &&
-            pos.y >= rect.y && pos.y <= rect.y + rect.height
+    // KZones' isHovering pattern: cursor inside an item's global rect
+    // (edges included). Plain numbers, so the 16 ms poll builds no rect.
+    function pointInRect(pos, x, y, width, height) {
+        return pos.x >= x && pos.x <= x + width &&
+            pos.y >= y && pos.y <= y + height
     }
 
     // Drop every zone selection: card highlight, dwell and overlay.
-    function clearZoneState() {
+    function clearSelection() {
         highlightedZone = ""
+        highlightedLayout = -1
         dwellCandidate = ""
         dwellTimer.stop()
         overlayZone = ""
+    }
+
+    // The selection and the full reveal: for a new target (retarget), a
+    // popup leaving the band and the end of the drag.
+    function clearZoneState() {
+        clearSelection()
         fullZone = false
     }
 
@@ -520,9 +798,22 @@ PlasmaCore.Dialog {
         // in.
         var band = Logic.bandSpan(screenArea.x, screenArea.width,
             Math.max(width, zoneSelector.implicitWidth + frameWidth), activationMargin)
-        var inBand =
+        var nearTop =
             pos.y >= screenArea.y && pos.y <= screenArea.y + activationDistance &&
             pos.x >= band.left && pos.x <= band.right
+        // A fully shown popup counts as band too (enlarged by the 6px leave
+        // margin): with many cards on a narrow screen a second row lies
+        // below activationDistance, and the popup must not retract under
+        // the cursor that is reaching for it. Only once it is fully shown
+        // (fullZone from the previous tick, read before it is reassigned
+        // below): a peeking popup, or one on its way out, is no target and
+        // must not be caught mid-slide. Never above the work area: a top
+        // panel's strip is not band, whatever the popup's rect covers.
+        var g = zoneSelector.mapToGlobal(0, 0)
+        var hovering = pointInRect(pos, g.x, g.y, zoneSelector.width, zoneSelector.height)
+        var overPopup = fullZone && pos.y >= screenArea.y &&
+            pointInRect(pos, g.x - 6, g.y - 6, zoneSelector.width + 12, zoneSelector.height + 12)
+        var inBand = overPopup || nearTop
         if (inBand) {
             // Back inside the band: reveal the selector again. The dialog
             // stays mapped for the whole drag (mapped at the grab, hidden
@@ -536,36 +827,48 @@ PlasmaCore.Dialog {
             // Two-stage KZones-style reveal: peek sliver in the outer band,
             // full drop within showDistance of the top. Hovering the selector
             // (panel + chrome) keeps it fully shown (the popup never slides
-            // out from under the cursor).
-            var g = zoneSelector.mapToGlobal(Qt.point(0, 0))
-            var hovering = pointInRect(pos, Qt.rect(g.x, g.y, zoneSelector.width, zoneSelector.height))
-            fullZone = hovering || (pos.y - screenArea.y) < showDistance
-            // Card-row origin exactly as the Selector lays it out: its
-            // insets are pad plus the shadow compensation on top/left.
+            // out from under the cursor), and so does its leave margin where
+            // only the popup holds it up (outside nearTop: below the band or
+            // beside it): sliding to the peek there would take the popup
+            // away and retract it on the next tick. Inside nearTop the margin
+            // peeks as always: a one-row popup with the default settings
+            // lies wholly inside nearTop, so its reveal is unchanged.
+            fullZone = hovering || (overPopup && !nearTop) || (pos.y - screenArea.y) < showDistance
+            // Card-grid origin exactly as the Selector lays it out: its
+            // insets are pad plus the shadow compensation on top/left, and
+            // each card sits at Logic.cardOrigin (hit test and drawing).
             var ox = g.x + compensateLeft
             var oy = g.y + compensateTop
             // Selection is popup-area-only: only the cards highlight; the
             // panel padding and the rest of the screen stay inert, and
             // leaving the panel (it retracts to the peek sliver) clears the
             // zone, so a drop off the cards never snaps.
-            var hit = fullZone
-                ? Logic.hitTestZones(pos.x, pos.y, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
-                : ""
-            // Leave-margin hysteresis: a zone change — to another zone or
-            // to "" — only commits once the cursor sits 6px clear of the
-            // current zone's rect. The mini zone targets inside the cards
-            // are small (a quadrant is ~65x35px) and a resting hand
-            // trembles 1-2px; without the margin, edge jitter on a single
-            // poll tick would flip the zone state, tear down the overlay
-            // and re-arm the dwell. Entering from "" stays instant;
-            // decisive moves commit within one tick. The margin is well
-            // inside the panel padding, so it never holds a zone off-panel.
-            if (hit !== highlightedZone && highlightedZone !== "") {
-                var r = Logic.zoneRectInPopup(highlightedZone, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
+            var found = fullZone
+                ? Logic.hitTestZones(layouts, grid.cols, pos.x, pos.y, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
+                : null
+            var hit = found ? found.zone : ""
+            var hitLayout = found ? found.layout : -1
+            // Leave-margin hysteresis: a change — to another zone, the same
+            // zone on another card, or to "" — only commits once the cursor
+            // sits 6px clear of the current card zone's rect. The mini zone
+            // targets inside the cards are small (a quadrant is ~65x35px)
+            // and a resting hand trembles 1-2px; without the margin, edge
+            // jitter on a single poll tick would flip the zone state, tear
+            // down the overlay and re-arm the dwell. Entering from "" stays
+            // instant; decisive moves commit within one tick. The margin is
+            // well inside the panel padding and the gap between cards, so it
+            // never holds a zone off-panel or over another card.
+            if ((hit !== highlightedZone || hitLayout !== highlightedLayout) && highlightedZone !== "") {
+                var r = Logic.zoneRectInPopup(layouts, highlightedLayout, highlightedZone, grid.cols,
+                    ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
                 var margin = 6
-                if (pointInRect(pos, Qt.rect(r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin))) {
+                if (pointInRect(pos, r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin)) {
                     hit = highlightedZone
+                    hitLayout = highlightedLayout
                 }
+            }
+            if (hitLayout !== highlightedLayout) {
+                highlightedLayout = hitLayout
             }
             if (hit !== highlightedZone) {
                 highlightedZone = hit
@@ -621,6 +924,8 @@ PlasmaCore.Dialog {
         // started the move, then released or cancelled in place).
         var unmoved = Math.abs(window.x - dragStartPos.x) < 1 && Math.abs(window.y - dragStartPos.y) < 1
         var chosen = dropHandled || unmoved ? "" : highlightedZone
+        // The card the zone was chosen on (cleared with the drag below).
+        var chosenCard = chosen !== "" ? layouts[highlightedLayout] : null
         if (chosen === "" && highlightedZone !== "" && debugLog) {
             console.info("[kde-snap-overlay] drop cancelled, unmoved or handled by KWin, not snapping")
         }
@@ -629,10 +934,24 @@ PlasmaCore.Dialog {
             pendingZone = chosen
             pendingWindow = window
             pendingScreen = dragScreen
+            pendingCardZones = chosenCard ? chosenCard.zones.map(function (z) { return z.id }) : []
             // Delay so KWin has committed the drop before we snap the window.
             // restart(), not start(): start() is a no-op on a running timer,
             // which would fire a quick second drop early.
             commitTimer.restart()
+        }
+        // KWin's own edge tiling snapped the window: Snap Assist. A cancel
+        // restoring the window's tile also requests a quick tile, the one
+        // the drag started in (Window::finishInteractiveMoveResize); its
+        // position cannot tell, as it follows the client's ack of the size
+        // change. The tile is requested synchronously: a drop into the tile
+        // the drag started from is no snap (nor is a re-snap there).
+        var kwinSnapped = kwinSnapWindow
+        var startTile = dragStartTile
+        kwinSnapWindow = null
+        dragStartTile = null
+        if (kwinSnapped === window && window.tile !== startTile && quickZoneOf(window) !== "") {
+            onSnap(window, "kwin", [])
         }
     }
 
@@ -642,10 +961,13 @@ PlasmaCore.Dialog {
         pendingZone = ""
         pendingWindow = null
         pendingScreen = null
+        pendingCardZones = []
     }
 
     // A window going away: reset a drag it was the subject of (if its move
-    // never finished), and forget a snap still pending for it.
+    // never finished), and forget a snap still pending for it. Snap Assist:
+    // the snapped window closing ends it, an offered one leaves the cards,
+    // any other one may leave a zone empty again.
     function onWindowRemoved(window) {
         if (window === pendingWindow) {
             clearPending()
@@ -653,12 +975,70 @@ PlasmaCore.Dialog {
         if (dragging && window === dragWindow) {
             resetDrag(false)
         }
+        try {
+            delete lastQuickZones[windowKey(window)]
+            dropGroupHook(windowKey(window))
+        } catch (e) {
+            // Nothing remembered for it.
+        }
+        if (window === snapWindow) {
+            cancelSnap()
+        }
+        if (assistActive) {
+            if (window === assistSnapped) {
+                endAssist("snapped")
+            } else {
+                // Its card goes now, whatever else it was (a placed window
+                // that left its zone is offered too), even while a
+                // placement's arrival wait holds the refresh: no card may
+                // outlive its window (a Repeater building a card for a
+                // destroyed window crashes KWin, docs/kwin-notes.md). Still
+                // in Workspace.stackingOrder until its close animation ends,
+                // it is never offered again: KWin has marked it deleted.
+                var card = assistWindows.indexOf(window)
+                if (card >= 0) {
+                    assistBadges = assistBadges.filter(function (b, i) { return i !== card })
+                    assistWindows = assistWindows.filter(function (w) { return w !== window })
+                }
+                var placed = assistPlaced.indexOf(window) >= 0
+                if (placed) {
+                    assistPlaced = assistPlaced.filter(function (w) { return w !== window })
+                }
+                if (window === assistArriving) {
+                    onAssistArrival(true)
+                } else if (card >= 0 || placed || (window.normalWindow && !isAssistWindow(window))) {
+                    // A zone it held is empty again, and a window it covered
+                    // shows (KWin's tiles dropped it already). Not the
+                    // assist's own windows: a zone window goes while a
+                    // refresh assigns the zones.
+                    refreshAssist()
+                }
+            }
+        }
+        logSizes("removed")
+    }
+
+    // debugLog: how much the script remembers per window (lastQuickZones,
+    // kept for each quick-tiled window while Snap Assist is on) and for the
+    // open assist, next to how many windows KWin has: none may outgrow that
+    // (the test bed's endurance run, tests/kwin/stress.py --endurance,
+    // reads it). Logged when a window goes away and when an assist ends.
+    function logSizes(reason) {
+        if (debugLog) {
+            console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
+                "lastQuickZones=" + Object.keys(lastQuickZones).length,
+                "groupHooks=" + Object.keys(groupHooks).length, "assistWindows=" + assistWindows.length,
+                "assistBadges=" + assistBadges.length,
+                "assistPlaced=" + assistPlaced.length, "assistExcluded=" + assistExcluded.length,
+                "assistEmpty=" + assistEmpty.length)
+        }
     }
 
     function onCommit() {
         var zone = pendingZone
         var window = pendingWindow
         var screen = pendingScreen
+        var cardZones = pendingCardZones
         clearPending()
         // A new drag started meanwhile: the intent is stale.
         if (dragging || !window) {
@@ -687,6 +1067,12 @@ PlasmaCore.Dialog {
         // grabbed far off-centre can have its centre on another monitor.
         moveToScreen(window, screen)
         Workspace[slot]()
+        // Snap Assist, for the zones of the card dropped on, once the slot
+        // has quick-tiled the window. (The slot's tile change already counted
+        // as a keyboard snap; this, the latest, replaces it.)
+        if (quickZoneOf(window) !== "") {
+            onSnap(window, "card", cardZones)
+        }
     }
 
     // Send a window whose centre is not on `screen` there (if that screen is
@@ -707,6 +1093,718 @@ PlasmaCore.Dialog {
         Workspace.sendClientToScreen(window, screen)
     }
 
+    // ---- Snap Assist ----
+    // After a snap into a KWin quick tile, the empty zones of that monitor
+    // are offered to the other windows there (docs/superpowers/specs/
+    // 2026-12-06-snap-assist-3a-design.md). The decisions are Logic's; this
+    // part follows the snaps and KWin's tiles. Placing uses Tile.manage,
+    // which neither activates nor raises; nothing is activated until the
+    // assist ends by filling up, then the last window placed.
+
+    // The key lastQuickZones remembers a window by.
+    function windowKey(window) {
+        return String(window.internalId)
+    }
+
+    // Remember a window's quick zone now; one with none needs no entry
+    // (onTileRequested reads a missing one as ""), which also keeps a
+    // closing window out, KWin's tiles having dropped it already.
+    function rememberQuickZone(window) {
+        var zone = quickZoneOf(window)
+        if (zone !== "") {
+            lastQuickZones[windowKey(window)] = zone
+        } else {
+            delete lastQuickZones[windowKey(window)]
+        }
+        return zone
+    }
+
+    // Snap Assist turned on: the zone of every window, as remembering them
+    // all along would have it. A zone is told by its tile's edges
+    // (Logic.quickZoneFor), so a split moved since changes none.
+    function rememberQuickZones() {
+        lastQuickZones = ({})
+        var order = Workspace.stackingOrder
+        for (var i = 0; i < order.length; i++) {
+            if (order[i] && order[i].normalWindow) {
+                rememberQuickZone(order[i])
+            }
+        }
+    }
+
+    // The quick zone a window's requested tile is ("" for none, or a custom
+    // Meta+T tile).
+    function quickZoneOf(window) {
+        try {
+            var tile = window ? window.tile : null
+            if (!Logic.quickTilesOf(tile)) {
+                return ""
+            }
+            var g = tile.relativeGeometry
+            return g ? Logic.quickZoneFor(g.x, g.y, g.width, g.height) : ""
+        } catch (e) {
+            return ""
+        }
+    }
+
+    // Whether a window is shown on a desktop.
+    function isOnDesktop(window, desktop) {
+        if (window.onAllDesktops) {
+            return true
+        }
+        var desktops = window.desktops
+        for (var i = 0; desktops && i < desktops.length; i++) {
+            if (desktops[i] === desktop || (desktop && desktops[i] && desktops[i].id === desktop.id)) {
+                return true
+            }
+        }
+        return false
+    }
+
+    // A window's requested tile changed (Window::requestTile, synchronous).
+    // Outside a drag, a change of its quick zone is a snap (Meta+arrow, or
+    // a repeat sending it on to the next monitor); keeping the zone is a
+    // move (Meta+Shift+arrow, KWin re-homing windows). The assist's own
+    // placements are neither a snap nor the snapped window leaving. With
+    // the setting off none of this applies (turning it off ends the assist
+    // and forgets a snap and the zones): it returns at once.
+    function onTileRequested(window) {
+        if (!snapAssist) {
+            return
+        }
+        var previous = lastQuickZones[windowKey(window)] || ""
+        var zone = rememberQuickZone(window)
+        if (assistOwnTileChange) {
+            return
+        }
+        if (assistActive && window === assistSnapped && window.tile !== assistTiles[assistSnappedZone]) {
+            endAssist("snapped")
+        } else if (assistActive) {
+            // Another window entering or leaving a tile (its app maximized
+            // it, a script tiled it): the zones are worked out again.
+            refreshAssist()
+        }
+        if (!dragging && Logic.isKeyboardSnap(previous, zone)) {
+            onSnap(window, "kwin", [])
+        }
+    }
+
+    // A snap into a quick tile ("card": dropped on the popup, with the
+    // card's zone ids; "kwin": KWin's edge tiling or the keyboard). The
+    // new assist opens once KWin has applied the tile (assistTimer), for
+    // the latest snap only; an open assist gives way then (openAssist), so
+    // a snap cancelled meanwhile (KWin re-tiling on a desktop switch, see
+    // onDesktopChanged) leaves it alone.
+    function onSnap(window, source, cardZones) {
+        if (!snapAssist || !window) {
+            return
+        }
+        snapWindow = window
+        snapSource = source
+        snapCardZones = cardZones || []
+        assistTimer.restart()
+    }
+
+    // Forget a snap waiting for assistTimer.
+    function cancelSnap() {
+        assistTimer.stop()
+        snapWindow = null
+        snapSource = ""
+        snapCardZones = []
+    }
+
+    // The empty zones ({id, rect: the tile's, lit: what the assist lights},
+    // reading order), the windows to offer for them (Logic.assistOrder) and
+    // each one's badges (where it comes from, Logic.assistBadges), from
+    // KWin's quick tiles now. Only the visible top layer occupies its zone
+    // (Logic.topLayer): the snapped window, then each quick-tiled window on
+    // the desktop and not minimized that no window above it overlaps. A
+    // covered window is offered like any other.
+    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop) {
+        // The tiled windows, each with the zone of its own tile, else the
+        // first tile listing it (defensive: KWin lists a window in one tile
+        // per desktop at most, Tile::manage, see docs/kwin-notes.md).
+        var held = []
+        var heldZones = []
+        for (var i = 0; i < Logic.ZONE_IDS.length; i++) {
+            var id = Logic.ZONE_IDS[i]
+            var listed = tiles[id] ? tiles[id].windows : null
+            for (var k = 0; listed && k < listed.length; k++) {
+                var w = listed[k]
+                if (!w || w === snapped || held.indexOf(w) >= 0 || w.minimized || !isOnDesktop(w, desktop)) {
+                    continue
+                }
+                var zone = id
+                for (var t = 0; t < Logic.ZONE_IDS.length; t++) {
+                    if (tiles[Logic.ZONE_IDS[t]] && tiles[Logic.ZONE_IDS[t]] === w.tile) {
+                        zone = Logic.ZONE_IDS[t]
+                    }
+                }
+                held.push(w)
+                heldZones.push(zone)
+            }
+        }
+        // In stacking order from the top; any not in the stack below them.
+        var order = Workspace.stackingOrder
+        var tiled = []
+        for (var s = order.length - 1; s >= 0; s--) {
+            var at = held.indexOf(order[s])
+            if (at >= 0) {
+                tiled.push({ window: held[at], zone: heldZones[at] })
+                held[at] = null
+            }
+        }
+        for (var r = 0; r < held.length; r++) {
+            if (held[r]) {
+                tiled.push({ window: held[r], zone: heldZones[r] })
+            }
+        }
+        var layer = Logic.topLayer(snappedZone, tiled)
+        var occupiedZones = layer.zones
+        var occupiedWindows = [snapped].concat(layer.windows)
+        var empty = []
+        var zones = Logic.assistZones(source, snappedZone, cardZones, occupiedZones)
+        for (var j = 0; j < zones.length; j++) {
+            var g = tiles[zones[j]] ? tiles[zones[j]].absoluteGeometry : null
+            if (g && g.width > 0 && g.height > 0) {
+                var rect = { x: g.x, y: g.y, width: g.width, height: g.height }
+                // What is lit (and takes a drop): the tile inset by
+                // ASSIST_ZONE_GAP inside the quick-tile root, the work area.
+                var root = tiles[zones[j]].parent ? tiles[zones[j]].parent.absoluteGeometry : null
+                var area = root ? { x: root.x, y: root.y, width: root.width, height: root.height } : rect
+                empty.push({ id: zones[j], rect: rect, lit: Logic.insetZoneRect(rect, area, Logic.ASSIST_ZONE_GAP) })
+            }
+        }
+        var offered = []
+        var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows,
+            scope: snapAssistScope, includeMinimized: snapAssistMinimized, desktopOf: desktopFor,
+            screens: Workspace.screens }
+        for (var n = order.length - 1; n >= 0; n--) {
+            if (assistExcluded.indexOf(order[n]) < 0 && Logic.isAssistCandidate(order[n], ctx)) {
+                offered.push(order[n])
+            }
+        }
+        var windows = Logic.assistOrder(offered, ctx)
+        var badges = windows.map(function (w) { return Logic.assistBadges(w, ctx) })
+        return { empty: empty, windows: windows, badges: badges }
+    }
+
+    // debugLog: the cards an offer shows, in order, each [caption, badges].
+    function logOffer(offer) {
+        if (debugLog) {
+            console.info("[kde-snap-overlay] assist offer", JSON.stringify(offer.windows.map(function (w, i) {
+                return [w.caption, offer.badges[i]]
+            })))
+        }
+    }
+
+    // assistTimer ran out: open the assist for the latest snap, if the
+    // setting is on, no drag runs, the window is still in that quick tile,
+    // and there is an empty zone and a window to offer.
+    function openAssist() {
+        var window = snapWindow
+        var source = snapSource
+        var cardZones = snapCardZones
+        cancelSnap()
+        if (!snapAssist || dragging || !window) {
+            return
+        }
+        try {
+            var zone = quickZoneOf(window)
+            var tiles = zone !== "" ? Logic.quickTilesOf(window.tile) : null
+            // The monitor the tile tree covers (its root is that monitor's
+            // work area): on Wayland a window sent on to a monitor of another
+            // size changes `output` only once the client has acked, which a
+            // slow app may not have done by now (docs/kwin-notes.md).
+            var root = tiles ? window.tile.parent.absoluteGeometry : null
+            var screen = (root && screenAt(Qt.point(root.x + root.width / 2, root.y + root.height / 2)))
+                || window.output
+            var desktop = desktopFor(screen)
+            if (!tiles || tiles[zone] !== window.tile || window.minimized
+                || (desktop && !isOnDesktop(window, desktop))) {
+                if (debugLog) {
+                    console.info("[kde-snap-overlay] assist skipped, the window left its quick tile, was minimized or left the desktop")
+                }
+                return
+            }
+            endAssist("snap")
+            assistExcluded = []
+            var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop)
+            if (offer.empty.length === 0 || offer.windows.length === 0) {
+                if (debugLog) {
+                    console.info("[kde-snap-overlay] assist skipped,", offer.empty.length, "empty zones,",
+                        offer.windows.length, "windows to offer")
+                }
+                return
+            }
+            assistScreen = screen
+            assistDesktop = desktop
+            assistSnapped = window
+            assistTiles = tiles
+            assistSnappedZone = zone
+            assistSource = source
+            assistCardZones = cardZones
+            assistPlaced = []
+            assistEmpty = offer.empty
+            assistBadges = offer.badges
+            assistWindows = offer.windows
+            assistFocusTop = Workspace.activeWindow ? layerTop(Workspace.activeWindow) : null
+            assistActive = true
+            if (debugLog) {
+                console.info("[kde-snap-overlay] assist open", source, zone,
+                    "zones=" + offer.empty.map(function (z) { return z.id }).join(","),
+                    "windows=" + offer.windows.length, "screen=" + (screen ? screen.name : "?"))
+            }
+            logOffer(offer)
+        } catch (e) {
+            // Tile tree not reachable: no assist.
+        }
+    }
+
+    // Work the open assist out again from KWin's tiles. It ends once no
+    // empty zone or no window to offer is left: by completion if it placed
+    // a window (which then gets the focus), quietly otherwise. Not while a
+    // placed window is still on its way to its tile: it already counts as
+    // in its zone, which would go dark before it arrives; onAssistArrival
+    // works it out then.
+    function refreshAssist() {
+        if (!assistActive || assistArriving) {
+            return
+        }
+        var offer = null
+        try {
+            offer = assistOffer(assistTiles, assistSnapped, assistSnappedZone, assistSource,
+                assistCardZones, assistScreen, assistDesktop)
+        } catch (e) {
+            // Tile tree gone (its output removed): nothing to offer.
+            offer = { empty: [], windows: [], badges: [] }
+        }
+        if (offer.empty.length === 0 || offer.windows.length === 0) {
+            endAssist(assistPlaced.length > 0 ? "done" : "empty")
+            return
+        }
+        // Only what changed is assigned. An equal list assigned again still
+        // notifies: SnapAssist drops a card drag (its copy blinks out until
+        // the next move) and every zone window and card re-evaluates what
+        // reads it. The cards themselves stay either way: a Repeater keeps
+        // its delegates for an equal model (QQuickRepeater::setModel).
+        if (!Logic.sameList(assistEmpty, offer.empty, Logic.sameZone)) {
+            assistEmpty = offer.empty
+        }
+        if (!Logic.sameList(assistBadges, offer.badges, Logic.sameList)) {
+            assistBadges = offer.badges
+        }
+        if (!Logic.sameList(assistWindows, offer.windows)) {
+            assistWindows = offer.windows
+        }
+        logOffer(offer)
+    }
+
+    // Tile an offered window into an empty zone with KWin's own tiling
+    // (Tile.manage), then raise it; no activation. One from elsewhere is
+    // brought here first (bringHere). A window KWin refuses (no longer
+    // resizable, kept elsewhere or minimized by a window rule) goes back
+    // where it was (sendBack) and is no longer offered. Either way the
+    // assist is worked out again, after a placement once the window fills
+    // its tile (no pick meanwhile). Returns whether it took.
+    function placeInZone(window, zoneId) {
+        // The previous placement's wait ends 300 ms after it: a QML Timer
+        // fires on the animation tick, some 8 ms past its interval
+        // (docs/kwin-notes.md), and a pick after the 300 ms is taken.
+        if (assistArriving && Date.now() - assistArriveStart >= assistArriveTimer.interval) {
+            onAssistArrival(true)
+        }
+        if (!assistActive || assistArriving || assistWindows.indexOf(window) < 0
+            || !assistEmpty.some(function (z) { return z.id === zoneId })) {
+            return false
+        }
+        var tile = assistTiles[zoneId]
+        var placed = false
+        // Filled by bringHere before each write, so a throw halfway is
+        // undone too.
+        var saved = { minimized: false, desktops: null, output: null }
+        assistOwnTileChange = true
+        try {
+            bringHere(window, saved)
+            // A tile can still list a window that has left its desktop
+            // (setDesktops has no tile code), and Tile::manage returns at
+            // once for a window its tile lists, tiling nothing: drop that
+            // stale listing first (docs/kwin-notes.md).
+            if (tile && window.tile !== tile && tile.windows.indexOf(window) >= 0) {
+                tile.unmanage(window)
+            }
+            // Never tiled hidden: a window rule can keep it minimized.
+            placed = !!(tile && !window.minimized && tile.manage(window))
+            // Tile::manage lists a window a rule keeps maximized and returns
+            // true, but Window::requestTile keeps the maximize mode and tiles
+            // nothing (docs/kwin-notes.md): refused, without the listing.
+            // `window.tile` is the requested tile, set at once; maximizeMode
+            // follows the client's ack, so a window KWin itself maximized
+            // still reads maximized here though it is being tiled.
+            if (placed && window.tile !== tile) {
+                tile.unmanage(window)
+                placed = false
+            }
+        } catch (e) {
+            placed = false
+        }
+        try {
+            if (!placed) {
+                sendBack(window, saved)
+            }
+        } catch (e) {
+            // Gone meanwhile: nothing to put back.
+        } finally {
+            assistOwnTileChange = false
+        }
+        if (placed) {
+            assistPlaced = assistPlaced.concat([window])
+            if (Workspace.raiseWindow) {
+                Workspace.raiseWindow(window)
+            }
+        } else {
+            assistExcluded = assistExcluded.concat([window])
+        }
+        if (debugLog) {
+            console.info("[kde-snap-overlay] assist place", zoneId, placed ? "tiled" : "refused by KWin")
+        }
+        if (placed && !fillsTile(window, tile)) {
+            // Moved on once KWin has applied the tile (onAssistArrival).
+            assistArriving = window
+            assistArrivingZone = zoneId
+            assistArriveStart = Date.now()
+            assistArriveTimer.restart()
+            return placed
+        }
+        refreshAssist()
+        return placed
+    }
+
+    // Bring a window offered from elsewhere to the assist's monitor and
+    // desktop before it is tiled, with KWin's own calls, none of which
+    // activates or raises it (docs/kwin-notes.md): un-minimized, given this
+    // desktop (one on all desktops already is), then sent to this monitor.
+    // Desktops go first, so the desktop swap that ends KWin's
+    // sendToOutput leaves them alone. Never a geometry write. Records in
+    // `saved`, before each write, what sendBack restores: the minimized
+    // state and the desktops it had (a copy: a list read from a property
+    // can follow it), and the monitor it left (null if not sent). Stops
+    // early if a window rule keeps it minimized. Run inside the
+    // own-placement guard (placeInZone); returns `saved`.
+    function bringHere(window, saved) {
+        saved.minimized = !!window.minimized
+        var desktops = []
+        for (var i = 0; window.desktops && i < window.desktops.length; i++) {
+            desktops.push(window.desktops[i])
+        }
+        saved.desktops = desktops
+        if (window.minimized) {
+            window.minimized = false
+            if (window.minimized) {
+                return saved
+            }
+        }
+        if (!isOnDesktop(window, assistDesktop)) {
+            window.desktops = [assistDesktop]
+        }
+        if (window.output !== assistScreen && Workspace.sendClientToScreen
+            && Workspace.screens.indexOf(assistScreen) >= 0) {
+            saved.output = window.output
+            Workspace.sendClientToScreen(window, assistScreen)
+        }
+        return saved
+    }
+
+    // Put a window KWin would not tile back where bringHere found it: its
+    // monitor first, then its desktops (overwriting the desktop swap KWin
+    // makes when it sends a window to another monitor; no change if they
+    // are the same), then minimized again. Nothing is activated
+    // (minimizing a window that is not the active one leaves the focus).
+    function sendBack(window, saved) {
+        try {
+            if (saved.output && Workspace.screens.indexOf(saved.output) >= 0) {
+                Workspace.sendClientToScreen(window, saved.output)
+            }
+        } catch (e) {
+            // The desktops and minimized state are still put back.
+        }
+        if (saved.desktops) {
+            window.desktops = saved.desktops
+        }
+        if (saved.minimized && !window.minimized) {
+            window.minimized = true
+        }
+    }
+
+    // Whether a window fills its tile (inside it, short of the tile's
+    // padding by at most a pixel).
+    function fillsTile(window, tile) {
+        try {
+            var g = window.frameGeometry
+            var t = tile.absoluteGeometry
+            var inset = 2 * (tile.padding || 0) + 1
+            return g.x >= t.x - 1 && g.y >= t.y - 1
+                && g.x + g.width <= t.x + t.width + 1 && g.y + g.height <= t.y + t.height + 1
+                && g.width >= t.width - inset && g.height >= t.height - inset
+        } catch (e) {
+            return true
+        }
+    }
+
+    // The window just placed changed geometry (or `force`: it closed, or
+    // assistArriveTimer ran out, e.g. a window that cannot fill its tile):
+    // once it fills its tile the assist moves on.
+    function onAssistArrival(force) {
+        var window = assistArriving
+        if (!window || (!force && !fillsTile(window, assistTiles[assistArrivingZone]))) {
+            return
+        }
+        assistArriving = null
+        assistArrivingZone = ""
+        assistArriveTimer.stop()
+        refreshAssist()
+    }
+
+    // Close the assist (assistActive false frees its windows and their
+    // thumbnails). Only "done", the zones filled, activates: the last
+    // window placed that is still shown there (activating a minimized one
+    // would unminimize it, one on another desktop switch to it). State is
+    // cleared first, so that activation is no focus change to react to.
+    function endAssist(reason) {
+        if (!assistActive) {
+            return
+        }
+        var desktop = assistDesktop
+        // Shown there: in one of its zones (a window sent to another monitor
+        // leaves them: KWin's sendToOutput re-tiles it there), on its
+        // desktop, not minimized. Not judged by output, which on Wayland
+        // follows a window brought from another monitor only once the
+        // client has acked its new size.
+        var tiles = assistTiles
+        var shown = reason === "done" ? assistPlaced.filter(function (w) {
+            return !w.minimized && isOnDesktop(w, desktop) && Logic.ZONE_IDS.some(function (id) {
+                return tiles && tiles[id] && tiles[id] === w.tile
+            })
+        }) : []
+        var last = shown.length > 0 ? shown[shown.length - 1] : null
+        assistActive = false
+        assistScreen = null
+        assistDesktop = null
+        assistSnapped = null
+        assistTiles = null
+        assistEmpty = []
+        assistWindows = []
+        assistBadges = []
+        assistPlaced = []
+        assistSnappedZone = ""
+        assistSource = ""
+        assistCardZones = []
+        assistExcluded = []
+        assistArriving = null
+        assistArrivingZone = ""
+        assistArriveTimer.stop()
+        assistFocusTop = null
+        if (debugLog) {
+            console.info("[kde-snap-overlay] assist end", reason)
+        }
+        logSizes("end")
+        if (last) {
+            Workspace.activeWindow = last
+        }
+    }
+
+    // The active window changed. Only a window the assist placed may take
+    // the focus without ending it (e.g. one placed under the pointer, with
+    // focus follows mouse). Nor does KWin handing the focus back to the
+    // snapped window because a placed one that had it is closing: it
+    // hands the focus on (activateNextWindow) after marking the window
+    // deleted and before windowRemoved, whose refresh then lights its zone
+    // (docs/kwin-notes.md). Under a hover focus policy only a raise ends
+    // it, as a click raises a window and the pointer resting on it does
+    // not: a window on top of its layer as it gets the focus whose layer's
+    // top changed since the focus last moved (raised on the press), or the
+    // active window raised later (on the release, the default;
+    // onActiveRestacked).
+    function onWindowActivated(window) {
+        if (!assistActive) {
+            return
+        }
+        if (!hoverFocus()) {
+            if (!focusKeepsAssist(window)) {
+                endAssist("focus")
+            }
+        } else if (window) {
+            // An exempt window taking the focus still sets the top: after the
+            // close hand-off the snapped window may be on top, unraised.
+            var top = layerTop(window)
+            if (!focusKeepsAssist(window) && onTop(window, top) && top !== assistFocusTop) {
+                endAssist("focus")
+            } else {
+                assistFocusTop = top
+            }
+        }
+    }
+
+    // A window the assist placed, or the snapped window handed the focus
+    // by a placed one closing (onWindowActivated).
+    function focusKeepsAssist(window) {
+        return assistPlaced.indexOf(window) >= 0
+            || (window === assistSnapped && assistPlaced.some(function (w) { return w.deleted }))
+    }
+
+    // Whether KWin's focus policy is a hover one (anything but click to
+    // focus): the window under the pointer gets the focus without a raise
+    // (Window::pointerEnterEvent → requestDelayFocus → requestFocus); only a
+    // click (or autoraise) raises it (docs/kwin-notes.md).
+    function hoverFocus() {
+        return Options.focusPolicy !== Options.ClickToFocus
+    }
+
+    // The top-most window of `window`'s layer in KWin's stacking order
+    // (closing windows aside).
+    function layerTop(window) {
+        var order = Workspace.stackingOrder
+        for (var i = order.length - 1; i >= 0; i--) {
+            var w = order[i]
+            if (w === window || (w && w.layer === window.layer && !w.deleted)) {
+                return w
+            }
+        }
+        return null
+    }
+
+    // Whether `window` is on top of its layer: `top` (layerTop) is the
+    // window or one of its dialogs, which KWin keeps above it.
+    function onTop(window, top) {
+        return top === window || (top !== null && top.transientFor === window)
+    }
+
+    // Under a hover focus policy, the active window's place in the stacking
+    // order changed (connected only then, while an assist is open): raised
+    // to the top of its layer since the focus moved to it, or since it was
+    // seen covered (a placement raises the placed window over it), by a
+    // click (the release after the press that focused it, or clickRaise for
+    // a window focused by the pointer) or autoraise, it ends the assist.
+    // Covered, the next window to get the focus on top was raised too (on
+    // the press, or by autoraise before the focus delay ran out).
+    function onActiveRestacked() {
+        var window = Workspace.activeWindow
+        if (!assistActive || !window || focusKeepsAssist(window)) {
+            return
+        }
+        var top = layerTop(window)
+        if (!onTop(window, top)) {
+            assistFocusTop = null
+        } else if (top !== assistFocusTop) {
+            endAssist("focus")
+        }
+    }
+
+    // ---- Snap groups ----
+    // A quick-tiled window brought up (a click, its taskbar entry, Alt+Tab)
+    // that is then on top of its screen's windows brings up the windows of
+    // its visible top layer right behind it: raised, never activated
+    // (docs/superpowers/specs/2026-12-07-snap-groups-design.md). Brought up
+    // means its Window.stackingOrder index rose, which a window closing,
+    // minimized or moved away above it, a new window and a hover focus
+    // never do. Scripts have no workspace-wide stacking signal, so each
+    // quick-tiled window is watched, only while the setting is on.
+
+    // Hook a window's stackingOrderChanged, or unhook it, to match the
+    // setting and whether it is quick-tiled now.
+    function syncGroupHook(window) {
+        var key = windowKey(window)
+        var entry = groupHooks[key]
+        var wanted = snapGroups && !window.deleted && quickZoneOf(window) !== ""
+        if (wanted && !entry) {
+            entry = { window: window, handler: null, lastIndex: window.stackingOrder }
+            entry.handler = function() { onGroupRestack(entry) }
+            if (connectSignal(window, "stackingOrderChanged", entry.handler)) {
+                groupHooks[key] = entry
+            }
+        } else if (!wanted && entry) {
+            dropGroupHook(key)
+        }
+    }
+
+    function dropGroupHook(key) {
+        var entry = groupHooks[key]
+        if (!entry) {
+            return
+        }
+        delete groupHooks[key]
+        try {
+            entry.window.stackingOrderChanged.disconnect(entry.handler)
+        } catch (e) {
+            // Gone already.
+        }
+    }
+
+    // A hooked window's index changed. KWin reindexes every window as a
+    // raise returns, so a burst of these comes at once: one deferred pass.
+    // Our own raises, and raises while the feature is suspended (Snap
+    // Assist open or placing, a drag), are noted but not counted.
+    function onGroupRestack(entry) {
+        var index = entry.window.stackingOrder
+        var raised = index > entry.lastIndex
+        entry.lastIndex = index
+        if (raised && !groupRaising && !assistActive && !assistOwnTileChange && !dragging
+            && groupRaised.indexOf(entry.window) < 0) {
+            groupRaised = groupRaised.concat([entry.window])
+            Qt.callLater(groupPass)
+        }
+    }
+
+    // Each window raised since the last pass that is still quick-tiled and
+    // now the top of its group stack (Logic.groupStack: its screen and
+    // desktop) brings up its top layer (Logic.groupToRaise), lowest first,
+    // then itself again, unless that layer already sits right below it
+    // (Logic.isGroupInPlace), which is what our own raises leave.
+    function groupPass() {
+        var raised = groupRaised
+        groupRaised = []
+        if (!snapGroups || groupRaising || assistActive || assistOwnTileChange || dragging
+            || !Workspace.raiseWindow) {
+            return
+        }
+        for (var i = 0; i < raised.length; i++) {
+            var trigger = raised[i]
+            // Closed or no longer quick-tiled since (its hookup went).
+            var zone = groupHooks[windowKey(trigger)] && !trigger.deleted ? quickZoneOf(trigger) : ""
+            if (zone === "") {
+                continue
+            }
+            var stack = Logic.groupStack(Workspace.stackingOrder,
+                { output: trigger.output, desktop: desktopFor(trigger.output), isOwn: isAssistWindow })
+            if (stack[0] !== trigger) {
+                continue
+            }
+            var tiled = []
+            for (var k = 1; k < stack.length; k++) {
+                var at = quickZoneOf(stack[k])
+                if (at !== "") {
+                    tiled.push({ window: stack[k], zone: at })
+                }
+            }
+            var members = Logic.groupToRaise(zone, tiled)
+            if (Logic.isGroupInPlace(stack, trigger, members)) {
+                continue
+            }
+            groupRaising = true
+            try {
+                for (var m = 0; m < members.length; m++) {
+                    Workspace.raiseWindow(members[m])
+                }
+                Workspace.raiseWindow(trigger)
+            } finally {
+                groupRaising = false
+            }
+            if (debugLog) {
+                console.info("[kde-snap-overlay] group raise " + trigger.caption + " + " + members.length)
+            }
+        }
+    }
+
     // Dialog's default property only accepts Items, so all UI and non-Item
     // children (Timers) live inside a plain Item (the KZones pattern), whose
     // implicit size the Dialog sizes itself from.
@@ -714,10 +1812,44 @@ PlasmaCore.Dialog {
         implicitWidth: zoneSelector.implicitWidth
         implicitHeight: zoneSelector.implicitHeight
 
-        // KZones-style selector (forked from KZones' Selector.qml): the row
-        // of three layout cards. The panel skin is this Dialog's own theme
-        // background, and the reveal (resting offset / peek sliver /
-        // retracted) is the Dialog's y Behavior above.
+        // KWin emits Options.configChanged on every reconfigure (its
+        // reconfigure D-Bus call, a changed kwinrc). Lives in this Item:
+        // the Dialog's default property takes only its one content Item.
+        Connections {
+            target: Options
+            function onConfigChanged() { popup.onSettingsChanged() }
+        }
+
+        // Snap Assist: a split moved while it is open (a tiled window
+        // resized, KWin's tryReset) moves the empty zones; their lit rects
+        // follow at the next refresh. The left tile's edge is the vertical
+        // split, the top tile's the horizontal one; connected only while an
+        // assist is open, and once per batch of changes (an interactive
+        // resize moves the split at every step).
+        Connections {
+            target: popup.assistActive && popup.assistTiles ? popup.assistTiles.left : null
+            ignoreUnknownSignals: true
+            function onAbsoluteGeometryChanged() { Qt.callLater(popup.refreshAssist) }
+        }
+        Connections {
+            target: popup.assistActive && popup.assistTiles ? popup.assistTiles.top : null
+            ignoreUnknownSignals: true
+            function onAbsoluteGeometryChanged() { Qt.callLater(popup.refreshAssist) }
+        }
+
+        // Snap Assist under a hover focus policy: the active window raised
+        // (a click on it, autoraise) ends the assist. Connected only while
+        // one is open under such a policy, to the active window alone.
+        Connections {
+            target: popup.assistActive && popup.hoverFocus() ? Workspace.activeWindow : null
+            ignoreUnknownSignals: true
+            function onStackingOrderChanged() { popup.onActiveRestacked() }
+        }
+
+        // KZones-style selector (forked from KZones' Selector.qml): the
+        // chosen layout cards in their grid. The panel skin is this
+        // Dialog's own theme background, and the reveal (resting offset /
+        // peek sliver / retracted) is the Dialog's y Behavior above.
         Components.Selector {
             id: zoneSelector
 
@@ -727,7 +1859,9 @@ PlasmaCore.Dialog {
             cardH: popup.cardH
             extraTop: popup.compensateTop
             extraLeft: popup.compensateLeft
-            layouts: Logic.LAYOUTS
+            layouts: popup.layouts
+            cols: popup.grid.cols
+            highlightedLayout: popup.highlightedLayout
             highlightedZone: popup.highlightedZone
             hSplit: popup.hSplit
             vSplit: popup.vSplit
@@ -820,9 +1954,27 @@ PlasmaCore.Dialog {
 
                 Components.ColorHelper {
                     id: overlayHelper
-                    // FancyZones' highlightOpacity (default 50) on the fill.
-                    fillAlpha: popup.highlightOpacity
+                    // One fixed look, shared with the edge-tiling highlight.
+                    fillAlpha: Logic.OVERLAY_FILL_ALPHA
+                    borderAlpha: Logic.OVERLAY_BORDER_ALPHA
                 }
+            }
+        }
+
+        // Snap Assist's windows (the lit empty zones, the cards, the drag
+        // copy), created only while an assist is open: closing it destroys
+        // them and their thumbnails. SnapAssist emits a pick or a dismissal
+        // after its own handlers have returned, so ending the assist here
+        // never destroys an item mid-handler.
+        Loader {
+            active: popup.assistActive
+
+            sourceComponent: Components.SnapAssist {
+                zones: popup.assistEmpty
+                windows: popup.assistWindows
+                badges: popup.assistBadges
+                onPicked: function (window, zoneId) { popup.placeInZone(window, zoneId) }
+                onDismissed: popup.endAssist("click")
             }
         }
 
@@ -837,6 +1989,22 @@ PlasmaCore.Dialog {
             id: commitTimer
             interval: 80
             onTriggered: onCommit()
+        }
+
+        // Snap Assist's settle wait: opens the assist once KWin has applied
+        // the latest snap's tile.
+        Timer {
+            id: assistTimer
+            interval: 150
+            onTriggered: openAssist()
+        }
+
+        // Snap Assist: the longest wait for KWin to apply a placement
+        // before the assist moves on regardless.
+        Timer {
+            id: assistArriveTimer
+            interval: 300
+            onTriggered: onAssistArrival(true)
         }
 
         // Dwell timer for the fullscreen overlay (FancyZones-style rest):

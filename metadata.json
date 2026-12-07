@@ -3,7 +3,7 @@
     "KPlugin": {
         "Id": "kde-snap-overlay",
         "Name": "KDE Snap Overlay",
-        "Description": "Shows Plasma's built-in tiling layouts in a popup when a window is dragged to the top edge. Uses KWin's native tiling.",
+        "Description": "Snap layouts at the top edge, with KWin's own tiling",
         "Icon": "preferences-system-windows",
         "License": "GPL-3.0-or-later",
         "Authors": [
@@ -12,8 +12,9 @@
                 "Email": "andelibtarefsrizon@gmail.com"
             }
         ],
-        "Version": "1.9.0"
+        "Version": "2.0.0"
     },
+    "X-KDE-ConfigModule": "kwin/effects/configs/kcm_kwin4_genericscripted",
     "X-Plasma-API": "declarativescript",
     "X-Plasma-MainScript": "ui/main.qml"
 }

@@ -9,25 +9,30 @@ Usage: see tests/kwin/README.md (python3 -I tests/kwin/scenarios.py --help).
 
 import argparse
 import json
+import os
 import re
+import signal
+import subprocess
 import sys
 import time
 import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sandbox import KEY_ESC, Sandbox, missing_requirements  # noqa: E402
+from sandbox import (HERE, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
+                     KEY_UP, QML, RGBA_BYTE_ORDER, Sandbox, missing_requirements)
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
-CARD_W, CARD_H, GAP = 130, 70, 10
+CARD_W, CARD_H, GAP, PAD = 130, 70, 10, 14
 ROW_W = 3 * CARD_W + 2 * GAP
 TOP_GAP, PEEK = 25, 15
 # The trigger band reaches MARGIN (activationMargin) beyond the popup on each
 # side; the popup is POPUP_W wide (cards, padding and the Breeze dialog frame).
 MARGIN = 60
-POPUP_W = ROW_W + 2 * 14 + 8
-# Each zone's card (main.js LAYOUTS) and its fractions of the card / screen
-# as (x0, x1, y0, y1), given the grid splits h and v (main.js zoneRectFrac).
+POPUP_W = ROW_W + 2 * PAD + 8
+# Each zone's card among the default three (main.js LAYOUTS) and its
+# fractions of the card / screen as (x0, x1, y0, y1), given the grid splits h
+# and v (main.js zoneRectFrac).
 LAYOUT_OF = {"left": 0, "right": 0, "top": 1, "bottom": 1,
              "topLeft": 2, "topRight": 2, "bottomLeft": 2, "bottomRight": 2}
 
@@ -39,6 +44,9 @@ def zone_frac(zone, h=0.5, v=0.5):
 
 
 SHOTS = None
+# All seven cards in catalogue order: slots 4-7 get the four optional cards,
+# catalogue indexes 3-6 (slots 1-3 keep their defaults: columns, rows, quadrants).
+ALL_CARDS = {"layoutSlot%d" % n: str(n - 1) for n in range(4, 8)}
 
 
 class Fail(AssertionError):
@@ -70,25 +78,68 @@ def screen_of(sb, name):
     raise Fail("no screen " + name)
 
 
+# Our two caption-less internal windows are told apart by height, which holds
+# for any card count: the popup is one or two card rows (106 or 186 px), while
+# the zone overlay covers a whole work area (>= 540 px even at 200 % scale).
+# Width cannot tell them apart: seven cards make a popup ~1006 px wide. The
+# test panel (open_panel) is a third caption-less window: a short strip as
+# wide as its screen, which the popup never is (the cards wrap first).
+POPUP_MAX_H = 300
+
+
+def internal_windows(sb):
+    """Visible caption-less windows that are not a panel strip."""
+    st = sb.state()
+    widths = {s["name"]: s["geo"]["w"] for s in st["screens"]}
+    return [w for w in st["windows"]
+            if w["caption"] == "" and w["visible"] and
+            not (w["geo"]["h"] < POPUP_MAX_H and w["geo"]["w"] >= widths.get(w["output"], 0))]
+
+
 def popup(sb):
-    """Our selector dialog: the small caption-less internal window."""
-    c = [w for w in sb.state()["windows"]
-         if w["caption"] == "" and w["geo"]["w"] < 800 and w["visible"]]
+    """Our selector dialog: the short caption-less internal window."""
+    c = [w for w in internal_windows(sb) if w["geo"]["h"] < POPUP_MAX_H]
     return c[0] if c else None
 
 
 def overlay(sb):
-    c = [w for w in sb.state()["windows"]
-         if w["caption"] == "" and w["geo"]["w"] >= 800 and w["visible"]]
+    """The zone overlay: the tall caption-less internal window."""
+    c = [w for w in internal_windows(sb) if w["geo"]["h"] >= POPUP_MAX_H]
     return c[0] if c else None
 
 
-def zone_point(p, zone, h=0.5, v=0.5):
-    """Centre of a zone's mini-target in the popup (card row centred in the
-    dialog frame; good to a few px, and every zone is >= 39x21 px)."""
+def card_origin(index, count, cols):
+    """A card's offset in the card grid (main.js cardOrigin): rows of `cols`,
+    a shorter last row centred."""
+    row = index // cols
+    in_row = min(cols, count - row * cols)
+    return ((index % cols) * (CARD_W + GAP) + (cols - in_row) * (CARD_W + GAP) / 2, row * (CARD_H + GAP))
+
+
+def zone_point(p, zone, layout_index=None, cards=3, h=0.5, v=0.5):
+    """Centre of a zone's mini-target on card `layout_index` (default: the
+    zone's card among the default three) of the popup `p`, which must show
+    exactly `cards` cards (pass `cards=` for any other count: the default
+    is three). The columns and rows are read off the popup's measured size
+    (cards, padding and the Breeze frame, as POPUP_W), and the card grid is
+    centred in the dialog frame; good to a few px, and every zone is >= 39x21
+    px. A popup that cannot be `cards` balanced cards wide (a wrong or
+    forgotten `cards=`) fails loudly instead of hovering the wrong place."""
     px, py, pw, ph = rect(p["geo"])
-    x0 = px + (pw - ROW_W) / 2 + LAYOUT_OF[zone] * (CARD_W + GAP)
-    y0 = py + (ph - CARD_H) / 2
+    if layout_index is None:
+        layout_index = LAYOUT_OF[zone]
+    frame_w = POPUP_W - ROW_W  # padding plus Breeze frame, the same on both axes
+    cols = round((pw - frame_w + GAP) / (CARD_W + GAP))
+    rows = round((ph - frame_w + GAP) / (CARD_H + GAP))
+    grid_w = cols * CARD_W + (cols - 1) * GAP
+    grid_h = rows * CARD_H + (rows - 1) * GAP
+    check(cols >= 1 and rows >= 1 and abs(pw - (grid_w + frame_w)) <= 4 and abs(ph - (grid_h + frame_w)) <= 4
+          and cols * rows >= cards and cols == -(-cards // rows),
+          "zone_point: the popup %sx%s is not a balanced grid of %d cards (%dx%d measured); "
+          "pass cards= for a popup of another card count" % (pw, ph, cards, cols, rows))
+    ox, oy = card_origin(layout_index, cards, cols)
+    x0 = px + (pw - grid_w) / 2 + ox
+    y0 = py + (ph - grid_h) / 2 + oy
     fx0, fx1, fy0, fy1 = zone_frac(zone, h, v)
     return (x0 + CARD_W * (fx0 + fx1) / 2, y0 + CARD_H * (fy0 + fy1) / 2)
 
@@ -157,13 +208,15 @@ def titlebar(sb, caption, dx=None):
     return (g[0] + (g[2] / 2 if dx is None else dx), g[1] + 14)
 
 
-def snap_via_popup(sb, caption, grab, band_point, zone, name, meta=False, h=0.5, v=0.5):
+def snap_via_popup(sb, caption, grab, band_point, zone, name, meta=False, h=0.5, v=0.5,
+                   layout_index=None, cards=3):
     """Drag `caption` from `grab` into the band at `band_point`, hover `zone`
-    on the popup, drop. Returns (popup, overlay, window-after)."""
+    on the popup (on card `layout_index` of `cards` cards, see zone_point),
+    drop. Returns (popup, overlay, window-after)."""
     sb.drag([grab, (band_point[0], band_point[1] + 150), band_point], release=False, meta=meta)
     p = popup(sb)
     check(p is not None, "popup not shown at " + str(band_point))
-    sb.hover(*zone_point(p, zone, h, v), ms=450)
+    sb.hover(*zone_point(p, zone, layout_index=layout_index, cards=cards, h=h, v=v), ms=450)
     p = popup(sb)
     o = overlay(sb)
     shot(sb, name)
@@ -397,6 +450,211 @@ def s_band_hugs_popup(sb_factory):
             check(peeking == reveals, "cursor %s the popup: popup %s, expected %s"
                   % (label, "peeks" if peeking else "hidden", "peeking" if reveals else "hidden"))
         sb.release()
+
+
+def s_half_quarters_card(sb_factory):
+    """The optional "left half + right quarters" card (4th card): dropping on
+    its topRight lands in that monitor's top-right quick tile, on its left in
+    the left half; on one and on two monitors."""
+    for outputs in (1, 2):
+        with sb_factory(outputs=outputs, script_config={"layoutSlot4": "3"}) as sb:
+            scr = "Virtual-%d" % (outputs - 1)
+            g = screen_of(sb, scr)
+            for zone in ("topRight", "left"):
+                caption = "W" + zone
+                sb.open_window(caption, g[0] + 300, 300, 800, 500)
+                p, o, w = snap_via_popup(sb, caption, titlebar(sb, caption), (g[0] + g[2] / 2, g[1] + 40),
+                                         zone, "half-quarters-%d-%s" % (outputs, zone), layout_index=3, cards=4)
+                check(p is not None and abs(p["geo"]["w"] - (4 * CARD_W + 3 * GAP + 2 * PAD + 8)) <= 4,
+                      "setup: the popup does not show four cards: %s" % (p and p["geo"]))
+                check(near(rect(w["geo"]), zone_rect(g, zone)),
+                      "%d monitor(s): drop on %s: window at %s, expected %s" % (outputs, zone, w["geo"], zone_rect(g, zone)))
+
+
+def s_seven_cards_band(sb_factory):
+    """All seven cards on 1920 px: a ~1006 px wide popup whose trigger band
+    still hugs it: 30 px beside it reveals, 100 px beside it does not."""
+    cfg = ALL_CARDS
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.open_window("W", g[0] + 300, 400, 800, 500)
+        sb.drag([titlebar(sb, "W"), (mid, 300), (mid, 120)], release=False, hold_ms=300)
+        p = popup(sb)
+        check(p is not None, "setup: popup not mapped at the band's centre: %s" % (p,))
+        px, pw = p["geo"]["x"], p["geo"]["w"]
+        check(abs(pw - 1006) <= 4, "setup: popup is %s px wide, seven cards should make ~1006" % pw)
+        for label, x, reveals in (("30 px left of", px - 30, True), ("100 px left of", px - 100, False),
+                                  ("30 px right of", px + pw + 30, True), ("100 px right of", px + pw + 100, False)):
+            sb.hover(x, g[1] + 120, ms=400)
+            p = popup(sb)
+            peeking = p is not None and p["geo"]["y"] + p["geo"]["h"] > g[1]
+            shot(sb, "seven-" + label.replace(" ", "-"))
+            check(peeking == reveals, "cursor %s the seven-card popup: popup %s, expected %s"
+                  % (label, "peeks" if peeking else "hidden", "peeking" if reveals else "hidden"))
+        sb.release()
+
+
+def s_rows_on_narrow_screen(sb_factory):
+    """Seven cards on a 960 px (200 % scale) output wrap to two rows. The
+    popup stays within the output; just below its card panel, inside the
+    6 px leave margin and below the 150 px trigger band, it stays fully
+    shown; and a card on the second row, below the band, is still
+    reachable: the popup stays up and the drop tiles bottom-left."""
+    cfg = ALL_CARDS
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        sb.layout(**{"Virtual-0": {"scale": 2}})
+        g = screen_of(sb, "Virtual-0")
+        check(g[2] == 960, "setup: scale not applied: %s" % (g,))
+        sb.open_window("W", g[0] + 100, 150, 600, 300)
+        mid = g[0] + g[2] / 2
+        sb.drag([titlebar(sb, "W"), (mid, 190), (mid, g[1] + 40)], release=False, hold_ms=300)
+        p = popup(sb)
+        check(p is not None, "setup: popup not shown")
+        check(abs(p["geo"]["h"] - (2 * CARD_H + GAP + 2 * PAD + 8)) <= 4,
+              "setup: the popup is %s px high, two rows expected" % p["geo"]["h"])
+        px, py, pw, ph = rect(p["geo"])
+        check(px >= g[0] and px + pw <= g[0] + g[2] and py >= g[1] and py + ph <= g[1] + g[3],
+              "the popup %s is not within the output %s" % (p["geo"], g))
+        # The frame's last pixel row: Breeze's 4 px bottom frame puts it
+        # 3 px below the card panel (outside it, inside its leave margin).
+        below = (mid, py + ph - 1)
+        check(below[1] - g[1] > 150, "setup: below the popup is not below the band (y=%s)" % (below[1] - g[1]))
+        sb.hover(*below, ms=450)
+        p = popup(sb)
+        check(p is not None and p["geo"]["y"] == g[1] + TOP_GAP,
+              "3 px below the card panel (inside the leave margin) the popup slid away: %s"
+              % (p and p["geo"]))
+        pt = zone_point(p, "bottomLeft", layout_index=5, cards=7)
+        check(pt[1] - g[1] > 150, "setup: card 5 is not below the 150 px band (y=%s)" % (pt[1] - g[1]))
+        sb.hover(*pt, ms=450)
+        p = popup(sb)
+        shot(sb, "rows-card5")
+        check(p is not None and p["geo"]["y"] == g[1] + TOP_GAP,
+              "the popup retracted on the second row: %s" % (p and p["geo"]))
+        sb.release()
+        time.sleep(0.3)
+        w = sb.window("W")
+        check(near(rect(w["geo"]), zone_rect(g, "bottomLeft")),
+              "window at %s, expected %s" % (w["geo"], zone_rect(g, "bottomLeft")))
+
+
+def s_settings_apply_on_reconfigure(sb_factory):
+    """A change to the script's settings applies when KWin reconfigures (what
+    the KWin Scripts dialog's Apply leads to after a reconfigure): with
+    activationMargin 60 the band reaches 30 px beside the popup; after the
+    key is set to 0 and KWin reconfigures it no longer does."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.open_window("W", g[0] + 300, 400, 800, 500)
+        left = None
+        for margin in (None, 0):
+            if margin is not None:
+                sb.set_script_config(activationMargin=margin)
+                sb.reconfigure()   # returns once KWin has emitted configChanged
+            grab = titlebar(sb, "W")
+            sb.drag([grab, (mid, 300), (mid, 120)], release=False, hold_ms=300)
+            p = popup(sb)
+            check(p is not None, "setup: popup not mapped at the band's centre")
+            if left is None:
+                left = p["geo"]["x"] - 30
+            sb.hover(left, g[1] + 120, ms=400)
+            p = popup(sb)
+            peeking = p is not None and p["geo"]["y"] + p["geo"]["h"] > g[1]
+            shot(sb, "settings-margin-%s" % margin)
+            sb.release()
+            if margin is None:
+                check(peeking, "precondition: 30 px beside the popup the default band must reveal it")
+            else:
+                check(not peeking, "after activationMargin=0 and a reconfigure the popup peeks 30 px "
+                      "beside it, expected hidden (settings read only once)")
+            sb.settle(0.5)
+
+
+def s_settings_extremes(sb_factory):
+    """Every setting at the ends of its range still gives a working script:
+    all minimums, all maximums, and an odd mix (a 100 px band with full
+    reveal at 390 px, the tallest peek and the largest gap above the popup).
+    Each time, with Snap Assist and snapped windows together on: the popup
+    reveals, a drop on its left zone tiles W to the left half, the assist
+    lights the right half with V offered, a click on V tiles it there, and
+    the log has no script error. Card 1 stays columns; positions 2-7 are all
+    columns (shown once) at the minimum and all None at the maximum, so the
+    popup shows one card either way (card order has its own scenarios)."""
+    slots = lambda v: {"layoutSlot%d" % n: str(v) for n in range(2, 8)}
+    configs = {
+        "min": {"activationDistance": "100", "activationMargin": "0", "showDistance": "10", "topGap": "0",
+                "peekHeight": "10", "highlightDelay": "0", "overlayFadeIn": "0", "snapAssistScope": "0", **slots(0)},
+        "max": {"activationDistance": "400", "activationMargin": "500", "showDistance": "390", "topGap": "316",
+                "peekHeight": "78", "highlightDelay": "500", "overlayFadeIn": "1000", "snapAssistScope": "3",
+                "snapAssistMinimized": "true", **slots(7)},
+        "mix": {"activationDistance": "100", "activationMargin": "0", "showDistance": "390", "topGap": "316",
+                "peekHeight": "78", "highlightDelay": "0", "overlayFadeIn": "1000", "snapAssistScope": "2", **slots(7)},
+    }
+    for name, cfg in configs.items():
+        cfg = {"layoutSlot1": "0", "snapAssist": "true", "snapGroups": "true", **cfg}
+        with sb_factory(outputs=1, script_config=cfg) as sb:
+            g = screen_of(sb, "Virtual-0")
+            mid = g[0] + g[2] / 2
+            sb.open_window("V", g[0] + 900, 500, 600, 400)
+            sb.open_window("W", g[0] + 300, 400, 800, 500)
+            # 5 px from the top: inside even the smallest full-reveal
+            # distance (10 px with topGap 0), so the popup is fully shown
+            # before the card is aimed at, as a user would reach for it.
+            p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, g[1] + 5), "left", "extremes-" + name,
+                                     layout_index=0, cards=1)
+            check(p is not None, "%s: the popup did not reveal" % name)
+            check(near(rect(w["geo"]), zone_rect(g, "left")),
+                  "%s: drop on the left zone put W at %s, expected the left half %s" % (name, w["geo"], zone_rect(g, "left")))
+            aw = assist_on(sb, ["right"])
+            check(aw is not None, "%s: no assist lighting the right half after the snap (got %s)" % (name, assist_windows(sb)))
+            click(sb, *assist_card_centre(aw["right"], 1, 0))
+            check(wait_for(lambda: near(rect(sb.window("V")["geo"]), zone_rect(g, "right")), 3) is not None,
+                  "%s: a click on V's card left V at %s, expected the right half" % (name, sb.window("V")["geo"]))
+            check(kwin_alive(sb), "%s: KWin died" % name)
+            errs = [l for l in sb.log_text().splitlines() if "kde-snap-overlay" in l and
+                    ("TypeError" in l or "ReferenceError" in l or "Error:" in l)]
+            check(not errs, "%s: script errors: %s" % (name, errs[:3]))
+
+
+def s_card_order(sb_factory):
+    """The card order follows the slot settings: with slot 1 set to
+    quadrants and slot 2 to columns (the rest None, 7) and a reconfigure, the
+    popup shows two cards, and dropping on the LEFT card's top-left zone
+    snaps to the top-left quarter, so quadrants comes first."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.set_script_config(layoutSlot1=2, layoutSlot2=0, layoutSlot3=7)
+        sb.reconfigure()   # returns once KWin has emitted configChanged
+        sb.open_window("W", g[0] + 300, 400, 800, 500)
+        p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, g[1] + 40), "topLeft", "card-order",
+                                 layout_index=0, cards=2)
+        check(p is not None and abs(p["geo"]["w"] - (2 * CARD_W + GAP + 2 * PAD + 8)) <= 4,
+              "the popup does not show two cards after the reconfigure: %s" % (p and p["geo"]))
+        check(near(rect(w["geo"]), zone_rect(g, "topLeft")),
+              "drop on the left card's top-left: window at %s, expected the top-left quarter %s "
+              "(the left card is not quadrants)" % (w["geo"], zone_rect(g, "topLeft")))
+
+
+def s_none_closes_up(sb_factory):
+    """A None between two cards leaves no gap: slots columns, None, quadrants
+    (the rest None) show two cards, the popup is two cards wide, and dropping
+    on the RIGHT card's top-left zone snaps to the top-left quarter, so
+    quadrants sits second, right next to columns."""
+    cfg = {"layoutSlot1": "0", "layoutSlot2": "7", "layoutSlot3": "2"}
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.open_window("W", g[0] + 300, 400, 800, 500)
+        p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, g[1] + 40), "topLeft", "none-closes-up",
+                                 layout_index=1, cards=2)
+        check(p is not None and abs(p["geo"]["w"] - (2 * CARD_W + GAP + 2 * PAD + 8)) <= 4,
+              "the popup does not show two cards, closed up: %s" % (p and p["geo"]))
+        check(near(rect(w["geo"]), zone_rect(g, "topLeft")),
+              "drop on the right card's top-left: window at %s, expected the top-left quarter %s "
+              "(the right card is not quadrants)" % (w["geo"], zone_rect(g, "topLeft")))
 
 
 def s_no_shadow_line(sb_factory):
@@ -702,6 +960,3127 @@ def s_meta_drag_cross(sb_factory):
               "W at %s, expected %s" % (w["geo"], zone_rect(g1, "bottomLeft")))
 
 
+# ---- the edge-tiling highlight (contents/outline/outline.qml) ----------------------
+
+def rgba_at(cap, x, y):
+    """The (r, g, b, a) KWin captured at (x, y) of a Sandbox.capture()
+    (premultiplied: the empty desktop is (0, 0, 0, 0))."""
+    raw, _, _, stride, fmt = cap
+    o = int(y) * stride + int(x) * 4
+    r, g, b, a = raw[o:o + 4]
+    return (r, g, b, a) if fmt in RGBA_BYTE_ORDER else (b, g, r, a)
+
+
+def same_colour(a, b, tol=4):
+    return all(abs(p - q) <= tol for p, q in zip(a, b))
+
+
+def zone_fill(sb, caption, screen_geo):
+    """The zone overlay's fill on that screen as KWin draws it, the colour
+    our edge-tiling highlight must show (same Kirigami highlight colour,
+    same alpha): drag `caption` into the band, hover the right half's zone,
+    read a pixel deep in it, then Escape so nothing snaps."""
+    x, y, w, h = screen_geo
+    sb.drag([titlebar(sb, caption), (x + w / 2, y + 190), (x + w / 2, y + 40)], release=False)
+    p = popup(sb)
+    check(p is not None, "setup: popup not shown for the reference fill")
+    sb.hover(*zone_point(p, "right"), ms=450)
+    check(overlay(sb) is not None, "setup: zone overlay not engaged for the reference fill")
+    # Lower right, clear of the dragged window (top centre) and the border.
+    fill = rgba_at(sb.capture(), x + w * 0.85, y + h * 0.75)
+    sb.pointer.key(True, KEY_ESC)
+    sb.pointer.key(False, KEY_ESC)
+    time.sleep(0.2)
+    sb.release()
+    check(fill[3] > 0, "setup: the zone overlay drew nothing at the reference point")
+    check(sb.window(caption)["tile"] is None, "setup: Escape did not cancel the reference drag")
+    return fill
+
+
+def edge_highlight(sb, caption, edge_point, via):
+    """Drag `caption` by its titlebar through `via` to `edge_point` (where
+    KWin quick-tiles), hold without releasing, and return the capture."""
+    sb.drag([titlebar(sb, caption), via, edge_point], release=False, hold_ms=600)
+    check(sb.window(caption)["move"], "setup: KWin is not moving the window at the edge")
+    return sb.capture()
+
+
+def tinted_span(cap, y, colour):
+    """(first, last) x on row y showing `colour`, or None."""
+    xs = [x for x in range(cap[1]) if same_colour(rgba_at(cap, x, y), colour)]
+    return (xs[0], xs[-1]) if xs else None
+
+
+def _edge_highlight_left(sb_factory, ours, plugins=None):
+    """One monitor, a drag held at the left edge; returns what the
+    highlight drew at a point deep in the left half, the zone overlay's
+    fill, the empty desktop there, the tinted span of that row and where the
+    window landed."""
+    with sb_factory(outputs=1, outline=ours, plugins=plugins) as sb:
+        for plugin in (plugins or {}):
+            effect = plugin[:-len("Enabled")]
+            check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", effect) == "true",
+                  "precondition: KWin did not load the %s effect" % effect)
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 700, 300, 800, 500)
+        # Deep in the left half, above where the dragged window ends up
+        # (its titlebar follows the cursor to y = 540).
+        probe = (g[0] + g[2] * 0.3, g[1] + 300)
+        background = rgba_at(sb.capture(), *probe)
+        check(background[3] == 0, "precondition: %s should show the empty desktop, reads %s"
+              % (probe, background))
+        fill = zone_fill(sb, "W", g)
+        cap = edge_highlight(sb, "W", (g[0], g[1] + 540), (g[0] + 400, g[1] + 540))
+        shot(sb, "edge-highlight-%s" % ("ours" if ours else "default"))
+        sb.release()
+        w = sb.window("W")
+        check(near(rect(w["geo"]), zone_rect(g, "left")),
+              "setup: KWin did not quick-tile W to the left half (W at %s)" % w["geo"])
+        return rgba_at(cap, *probe), fill, background, tinted_span(cap, probe[1], fill), g
+
+
+def s_edge_highlight_ours(sb_factory):
+    """With our outline.qml in the user data dir, KWin's edge-tiling
+    highlight (a drag held at the left edge) is drawn like the zone
+    overlay: the Kirigami highlight colour at 50 %, over the left half."""
+    seen, fill, background, span, g = _edge_highlight_left(sb_factory, ours=True)
+    check(not same_colour(seen, background), "no highlight drawn: %s reads the desktop %s" % (seen, background))
+    check(same_colour(seen, fill), "highlight reads %s, expected the zone overlay's fill %s" % (seen, fill))
+    check(abs(seen[3] - 128) <= 6, "highlight alpha %d, expected ~128 (50 %%)" % seen[3])
+    half = g[0] + g[2] / 2
+    check(span is not None and span[0] <= g[0] + 4 and half - 8 <= span[1] < half,
+          "the tinted row spans %s, expected the left half [%d, %d)" % (span, g[0], half))
+
+
+def s_edge_highlight_dim_inactive(sb_factory):
+    """With KWin's Dim Inactive effect on, the edge highlight still reads
+    exactly as the zone overlay. The effect dims every window that is not
+    the active one unless KWin counts it as a popup; the zone overlay is
+    one, so the highlight window must be one too (without a popup's
+    input grab)."""
+    seen, fill, _, _, _ = _edge_highlight_left(sb_factory, ours=True,
+                                               plugins={"diminactiveEnabled": "true"})
+    check(same_colour(seen, fill), "with Dim Inactive the highlight reads %s, the zone overlay %s"
+          % (seen, fill))
+
+
+def _edge_highlight_pixel(sb_factory, **sandbox):
+    """One monitor, a drag held at the left edge: (what the highlight drew
+    deep in the left half, the empty desktop there). No zone overlay, so it
+    also runs without the script."""
+    with sb_factory(outputs=1, **sandbox) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 700, 300, 800, 500)
+        probe = (g[0] + g[2] * 0.3, g[1] + 300)
+        background = rgba_at(sb.capture(), *probe)
+        cap = edge_highlight(sb, "W", (g[0], g[1] + 540), (g[0] + 400, g[1] + 540))
+        sb.release()
+        check(near(rect(sb.window("W")["geo"]), zone_rect(g, "left")),
+              "setup: KWin did not quick-tile W to the left half (W at %s)" % sb.window("W")["geo"])
+        return rgba_at(cap, *probe), background
+
+
+def s_edge_highlight_script_removed(sb_factory):
+    """Our outline.qml left behind after the script is removed (its package
+    gone) draws KWin's own highlight, dimmed by Dim Inactive as KWin's is:
+    the same pixel as with no file at all."""
+    dim = {"diminactiveEnabled": "true"}
+    left, background = _edge_highlight_pixel(sb_factory, outline=True, script=False, plugins=dim)
+    default, _ = _edge_highlight_pixel(sb_factory, outline=False, script=False, plugins=dim)
+    check(not same_colour(left, background), "no highlight drawn: %s reads the desktop %s" % (left, background))
+    check(same_colour(left, default), "without the script our file draws %s, KWin's default %s" % (left, default))
+
+
+def s_edge_highlight_default(sb_factory):
+    """Without our file KWin still draws its own highlight, and it does not
+    read as our tint: the override is what changes it."""
+    seen, fill, background, span, _ = _edge_highlight_left(sb_factory, ours=False)
+    check(not same_colour(seen, background), "KWin's default highlight not drawn: %s reads the desktop %s"
+          % (seen, background))
+    check(max(abs(p - q) for p, q in zip(seen, fill)) > 24 and span is None,
+          "KWin's default highlight %s reads like our tint %s (tinted row %s)" % (seen, fill, span))
+
+
+def s_edge_highlight_second_monitor(sb_factory):
+    """Side by side, a drag held at the right monitor's outer (right)
+    edge: our tint fills that monitor's right half and nothing else."""
+    with sb_factory(outputs=2, outline=True) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        check(g1[0] == g0[0] + g0[2] and g1[1] == g0[1], "setup: Virtual-1 is not right of Virtual-0")
+        sb.open_window("W", g1[0] + 300, g1[1] + 300, 800, 500)
+        fill = zone_fill(sb, "W", g1)
+        right = g1[0] + g1[2]
+        cap = edge_highlight(sb, "W", (right - 1, g1[1] + 540), (right - 400, g1[1] + 540))
+        empty_left = sb.max_alpha(g0[0], g0[1], g0[0] + g0[2], g0[1] + g0[3])
+        shot(sb, "edge-highlight-second-monitor")
+        sb.release()
+        w = sb.window("W")
+        check(near(rect(w["geo"]), zone_rect(g1, "right")),
+              "setup: KWin did not quick-tile W to Virtual-1's right half (W at %s)" % w["geo"])
+        # Row 300: above the dragged window, whose titlebar follows the cursor to y = 540.
+        span = tinted_span(cap, g1[1] + 300, fill)
+        half = g1[0] + g1[2] / 2
+        check(span is not None and half <= span[0] <= half + 8 and right - 8 <= span[1] < right,
+              "the tinted row spans %s, expected Virtual-1's right half [%d, %d)" % (span, half, right))
+        check(empty_left == 0, "something drawn on Virtual-0 (alpha %d)" % empty_left)
+
+
+# ---- Snap Assist ------------------------------------------------------------------
+
+# Every assist window's title starts with this (contents/ui/components/SnapAssist.qml):
+# "kde-snap-overlay assist <zoneId>" for an empty zone, "... drag" for the drag copy.
+ASSIST_TITLE = "kde-snap-overlay assist "
+# The card grid's sizes, as in main.js (ASSIST_* constants, assistCardGrid).
+ASSIST_PADDING, ASSIST_GAP = 24, 16
+ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W = 320, 160
+ASSIST_CAPTION_H, ASSIST_THUMB_RATIO = 40, 0.625
+# The gap round the lit zones (main.js ASSIST_ZONE_GAP).
+ASSIST_ZONE_GAP = 8
+ASSIST_ON = {"snapAssist": "true"}
+
+
+def lit_rect(area, zone, gap=ASSIST_ZONE_GAP):
+    """Where the assist lights the empty `zone` of `area` (the work area,
+    here the whole screen): main.js insetZoneRect of KWin's quick tile, `gap`
+    in from the area's edges, half of it on the inner sides."""
+    x, y, w, h = zone_rect(area, zone)
+    ax, ay, aw, ah = area
+    lead = gap // 2
+    trail = gap - lead
+    left = x + (gap if x == ax else lead)
+    top = y + (gap if y == ay else lead)
+    right = x + w - (gap if x + w == ax + aw else trail)
+    bottom = y + h - (gap if y + h == ay + ah else trail)
+    return (left, top, right - left, bottom - top)
+
+
+def assist_windows(sb):
+    """The visible assist windows, by the end of their title: a zone id,
+    or "drag" for the copy following a dragged card. The copy stays mapped
+    for the whole assist, empty and 1x1 while no card is dragged; it counts
+    only while it shows a card (larger than that)."""
+    return {w["caption"][len(ASSIST_TITLE):]: w for w in sb.state()["windows"]
+            if w["caption"].startswith(ASSIST_TITLE) and w["visible"]
+            and not (w["caption"] == ASSIST_TITLE + "drag" and w["geo"]["w"] * w["geo"]["h"] <= 1)}
+
+
+# The test windows' fill (window.qml), as a card's live picture shows it.
+WINDOW_FILL = (59, 110, 165)
+
+
+def check_copy_on_top(sb, cursor, what):
+    """During a card drag: the copy is above every zone window in KWin's
+    stacking order, and the pixel under the cursor (the copy's centre, the
+    card's live picture of a test window) is that window's fill, not
+    blended with a zone's accent tint."""
+    order = [w["caption"][len(ASSIST_TITLE):] for w in sb.state()["windows"]
+             if w["caption"].startswith(ASSIST_TITLE)]
+    check(order and order[-1] == "drag", "%s: the copy is not above the zone windows (stacking, bottom first: %s)"
+          % (what, order))
+    seen = rgba_at(sb.capture(), *cursor)
+    check(same_colour(seen[:3], WINDOW_FILL), "%s: the copy's centre %s reads %s, expected the card's picture %s"
+          " (a zone's tint over it?)" % (what, cursor, seen, WINDOW_FILL))
+
+
+def wait_for(cond, timeout=3.0, step=0.1):
+    """Poll `cond` until it returns something truthy (returned) or time runs out (None)."""
+    end = time.time() + timeout
+    while True:
+        value = cond()
+        if value or time.time() >= end:
+            return value or None
+        time.sleep(step)
+
+
+def assist_on(sb, zones, timeout=3.0):
+    """Wait until the visible assist windows are exactly those of `zones`
+    (an assist opening or refreshing maps its windows one by one); returns
+    them, or None if that never happened."""
+    want = set(zones)
+    return wait_for(lambda: (lambda a: a if set(a) == want else None)(assist_windows(sb)), timeout)
+
+
+def assist_left(sb):
+    """Every assist window KWin still knows, shown or not."""
+    return [w["caption"] for w in sb.state()["windows"] if w["caption"].startswith(ASSIST_TITLE)]
+
+
+def assist_opens(sb):
+    """The script's "assist open" debugLog lines so far."""
+    return [line for line in sb.log_text().splitlines() if "[kde-snap-overlay] assist open" in line]
+
+
+def stacking(sb, captions):
+    """`captions` in KWin's stacking order, bottom first."""
+    return [w["caption"] for w in sb.state()["windows"] if w["caption"] in captions]
+
+
+def script_warnings(sb):
+    """kwin.log lines where Qt reports a warning or error in one of the
+    script's own files, plus any thumbnail complaint."""
+    return [line for line in sb.log_text().splitlines()
+            if ("/kde-snap-overlay/contents/" in line and "KSOPROBE" not in line)
+            or "thumbnail" in line.lower() or "QSGTexture" in line]
+
+
+def assist_card_grid(count, width, height):
+    """main.js assistCardGrid: (cols, rows, cardW, cardH, scroll)."""
+    inner_w, inner_h = width - 2 * ASSIST_PADDING, height - 2 * ASSIST_PADDING
+    for card_w in range(ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W - 1, -1):
+        card_h = int(card_w * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H)
+        cols = min(count, (inner_w + ASSIST_GAP) // (card_w + ASSIST_GAP))
+        if cols < 1:
+            continue
+        rows = -(-count // cols)
+        if rows * card_h + (rows - 1) * ASSIST_GAP <= inner_h:
+            return cols, rows, card_w, card_h, False
+    cols = max(1, min(count, (inner_w + ASSIST_GAP) // (ASSIST_CARD_MIN_W + ASSIST_GAP)))
+    return cols, -(-count // cols), ASSIST_CARD_MIN_W, int(ASSIST_CARD_MIN_W * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H), True
+
+
+def assist_card_rect(zone_win, count, index):
+    """(x, y, w, h) of card `index` of `count` in the assist window hosting
+    the cards: the grid is centred in the zone, rows of `cols` filled left
+    to right (no scrolling: the scenarios offer a few windows)."""
+    x, y, w, h = rect(zone_win["geo"])
+    cols, rows, card_w, card_h, scroll = assist_card_grid(count, w, h)
+    check(not scroll, "assist_card_rect: %d cards scroll in %dx%d" % (count, w, h))
+    grid_w = cols * card_w + (cols - 1) * ASSIST_GAP
+    grid_h = rows * card_h + (rows - 1) * ASSIST_GAP
+    col, row = index % cols, index // cols
+    return (x + (w - grid_w) / 2 + col * (card_w + ASSIST_GAP), y + (h - grid_h) / 2 + row * (card_h + ASSIST_GAP),
+            card_w, card_h)
+
+
+def assist_card_centre(zone_win, count, index):
+    """Centre of card `index` of `count` (see assist_card_rect)."""
+    x, y, w, h = assist_card_rect(zone_win, count, index)
+    return (x + w / 2, y + h / 2)
+
+
+def offered(sb, captions, exclude):
+    """The test windows the assist offers, in its card order: most recently
+    used (top of KWin's stacking order) first, without those in `exclude`
+    (the snapped window and those placed so far)."""
+    order = [w["caption"] for w in sb.state()["windows"] if w["caption"] in captions]
+    return [c for c in reversed(order) if c not in exclude]
+
+
+def click(sb, x, y):
+    sb.pointer.move(x, y)
+    time.sleep(0.1)
+    sb.pointer.button(True)
+    time.sleep(0.05)
+    sb.pointer.button(False)
+    time.sleep(0.4)
+
+
+def active_caption(sb):
+    act = [w["caption"] for w in sb.state()["windows"] if w["active"]]
+    return act[0] if act else None
+
+
+def open_assist(sb, captions, snapped, zone, expect, geos=None):
+    """Open each window in `captions` (snapped last, so it is on top; at
+    `geos[caption]` if given, else cascaded), snap `snapped` into `zone`
+    through the popup and wait for the assist on the zones `expect`.
+    Returns (screen geometry, assist windows)."""
+    g = screen_of(sb, "Virtual-0")
+    for i, c in enumerate(captions + [snapped]):
+        sb.open_window(c, *(geos or {}).get(c, (200 + 60 * i, 150 + 50 * i, 700, 450)))
+    snap_via_popup(sb, snapped, titlebar(sb, snapped), (g[0] + g[2] / 2, 40), zone, "assist-" + zone)
+    w = sb.window(snapped)
+    check(near(rect(w["geo"]), zone_rect(g, zone)), "setup: %s not snapped %s (at %s)" % (snapped, zone, w["geo"]))
+    aw = assist_on(sb, expect)
+    check(aw is not None, "assist windows %s, expected %s" % (sorted(assist_windows(sb)), sorted(expect)))
+    for z in expect:
+        check(near(rect(aw[z]["geo"]), lit_rect(g, z)),
+              "assist window %s at %s, expected the lit zone %s" % (z, aw[z]["geo"], lit_rect(g, z)))
+    return g, aw
+
+
+def pick_card(sb, captions, exclude, host, count, index=0):
+    """Click card `index` (of `count`) in the assist window `host`; returns
+    the caption of the window that card offers (see offered)."""
+    order = offered(sb, captions, exclude)
+    check(len(order) >= count, "setup: %d windows to offer, expected %d" % (len(order), count))
+    shot(sb, "assist-pick-%s" % host["caption"].split()[-1])
+    click(sb, *assist_card_centre(host, count, index))
+    return order[index]
+
+
+def s_assist_popup_columns(sb_factory):
+    """Snap Assist after a popup drop on the columns' left zone: the right
+    half lights, a click on the first card tiles that window there in
+    KWin's tile, the assist closes and that window gets the focus."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"])
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        picked = pick_card(sb, ["A", "B", "C"], ["A"], aw["right"], 2)
+        gone = wait_for(lambda: not assist_windows(sb))
+        w = sb.window(picked)
+        check(near(rect(w["geo"]), zone_rect(g, "right")) and w["tile"] is not None
+              and near(rect(w["tile"]), zone_rect(g, "right")),
+              "the first card's window %s is at %s (tile %s), expected KWin's right tile %s"
+              % (picked, w["geo"], w["tile"], zone_rect(g, "right")))
+        check(gone, "assist windows left after the last zone was filled: %s" % sorted(assist_windows(sb)))
+        check(active_caption(sb) == picked, "active window %s, expected the placed %s"
+              % (active_caption(sb), picked))
+
+
+def s_assist_quadrants_moves_on(sb_factory):
+    """Quadrants: three empty zones; each click fills the zone holding the
+    cards and the cards move on to the next; the last click closes the
+    assist and focuses the last window placed (nothing before that)."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        remaining = ["topRight", "bottomLeft", "bottomRight"]
+        placed = ["A"]
+        check(stacking(sb, caps)[-1] == "A", "setup: A is not on top (%s)" % stacking(sb, caps))
+        for n, zone in enumerate(["topRight", "bottomLeft", "bottomRight"]):
+            picked = pick_card(sb, caps, placed, aw[zone], 3 - n)
+            placed.append(picked)
+            remaining.remove(zone)
+            w = sb.window(picked)
+            check(near(rect(w["geo"]), zone_rect(g, zone)),
+                  "click %d: %s at %s, expected %s %s" % (n + 1, picked, w["geo"], zone, zone_rect(g, zone)))
+            if remaining:
+                # Workspace.raiseWindow: the window placed goes on top, with
+                # nothing activated yet.
+                check(stacking(sb, caps)[-1] == picked, "after click %d: %s placed but not raised (stacking %s)"
+                      % (n + 1, picked, stacking(sb, caps)))
+                aw = wait_for(lambda: (lambda a: a if set(a) == set(remaining) else None)(assist_windows(sb)))
+                check(aw is not None, "after click %d: assist windows %s, expected %s"
+                      % (n + 1, sorted(assist_windows(sb)), remaining))
+                check(active_caption(sb) == "A", "after click %d: %s became active before the assist ended"
+                      % (n + 1, active_caption(sb)))
+        check(wait_for(lambda: not assist_windows(sb)), "assist windows left after the last zone was filled")
+        check(active_caption(sb) == picked, "active window %s, expected the last placed %s"
+              % (active_caption(sb), picked))
+
+
+def s_assist_drag_card_to_zone(sb_factory):
+    """A card dragged onto another empty zone (not the one holding the
+    cards) tiles its window there; a small input-transparent copy follows
+    the cursor during the drag."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = offered(sb, caps, ["A"])[0]
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        during = assist_windows(sb)
+        shot(sb, "assist-drag")
+        drag = during.get("drag")
+        check(drag is not None and contains(rect(drag["geo"]), *target),
+              "no drag copy under the cursor %s during the drag (assist windows %s)" % (target, sorted(during)))
+        check_copy_on_top(sb, target, "over the bottom-right zone")
+        sb.release()
+        w = sb.window(picked)
+        check(near(rect(w["geo"]), zone_rect(g, "bottomRight")),
+              "dragged card's window %s at %s, expected bottomRight %s" % (picked, w["geo"],
+                                                                         zone_rect(g, "bottomRight")))
+        aw = wait_for(lambda: (lambda a: a if set(a) == {"topRight", "bottomLeft"} else None)(assist_windows(sb)))
+        check(aw is not None, "after the drop: assist windows %s, expected topRight and bottomLeft"
+              % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active before the assist ended" % active_caption(sb))
+        # The copy and its thumbnail are built at the copy's size (not 1x1,
+        # which leaves the thumbnail without a texture).
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings during the card drag: %s" % warnings)
+
+
+def s_assist_drag_no_trail(sb_factory):
+    """With KWin's animations on and Fading Popups, Blur and Translucency
+    loaded (the owner's desktop), the copy following a dragged card is one
+    window for the whole assist: KWin adds it once when the assist opens
+    (empty and 1x1 there) and removes it once when the assist ends, never
+    during a drag, and a capture taken while the card is still moving shows
+    no fading copy where the copy was a moment earlier. A copy unmapped and
+    mapped again during a drag leaves such a trail (Fading Popups fades each
+    closed copy out over 600 ms). The capture renders the scene afresh, so it
+    proves no stale copy windows, not that the compositor repaints the area
+    the copy left (see docs/kwin-notes.md)."""
+    effects = {"fadingpopupsEnabled": "true", "blurEnabled": "true", "translucencyEnabled": "true"}
+    drag_title = ASSIST_TITLE + "drag"
+    with sb_factory(outputs=1, script_config=ASSIST_ON, plugins=effects, animations=True) as sb:
+        for plugin in effects:
+            effect = plugin[:-len("Enabled")]
+            check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", effect) == "true",
+                  "precondition: KWin did not load the %s effect" % effect)
+        sb.watch_windows(ASSIST_TITLE)
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        x0, y0, w, h = g
+        time.sleep(0.8)  # past the fade-in
+        idle = sb.window(drag_title)
+        check(idle is not None and idle["visible"] and idle["geo"]["w"] == 1 and idle["geo"]["h"] == 1,
+              "with no card dragged the copy should be mapped, empty and 1x1: %s" % idle)
+        drag_events = lambda: [e for e in sb.watched() if e[1] == drag_title]  # noqa: E731
+        check(drag_events() == [("added", drag_title)], "setup: copy events when the assist opened: %s"
+              % drag_events())
+        # Down into the bottom-right zone, left across it and the bottom-left
+        # one in small steps (a real mouse's stream of moves), then up over
+        # the snapped window, outside every lit zone, so the drop places
+        # nothing. The point behind, in the bottom-left zone and clear of
+        # every window, is lit as before the drag again once the card left.
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        row = y0 + h * 0.8
+        path = [start, (start[0], row), (x0 + w * 0.9, row), (x0 + w * 0.3, row)]
+        over_a = (x0 + w * 0.3, y0 + h * 0.3)
+        behind = (x0 + w * 0.45, row)  # passed about 200 ms before the capture
+        check(not any(contains(rect(sb.window(c)["geo"]), *behind) for c in "ABCD"),
+              "setup: a window lies under %s" % (behind,))
+        check(contains(rect(sb.window("A")["geo"]), *over_a), "setup: A is not under %s" % (over_a,))
+        reference = rgba_at(sb.capture(), *behind)
+        sb.drag(path, step_ms=4, steps=100, hold_ms=0, release=False)
+        sb.hover(*over_a, ms=0, steps=10)
+        path.append(over_a)
+        cap = sb.capture()
+        during = assist_windows(sb)
+        shot(sb, "assist-drag-no-trail")
+        sb.release()
+        drag = during.get("drag")
+        check(drag is not None and contains(rect(drag["geo"]), *path[-1]),
+              "setup: no drag copy under the cursor %s (assist windows %s)" % (path[-1], sorted(during)))
+        check(not contains(rect(drag["geo"]), *behind), "setup: the copy still covers %s" % (behind,))
+        seen = rgba_at(cap, *behind)
+        check(same_colour(seen, reference), "where the copy was 200 ms earlier, %s reads %s, before the drag %s"
+              % (behind, seen, reference))
+        check(set(assist_windows(sb)) == set(zones), "setup: assist windows %s after a drop over A"
+              % sorted(assist_windows(sb)))
+        idle = sb.window(drag_title)
+        check(idle is not None and idle["geo"]["w"] == 1 and idle["geo"]["h"] == 1,
+              "after the drag the copy should be empty and 1x1 again: %s" % idle)
+        check(drag_events() == [("added", drag_title)],
+              "the copy was unmapped or mapped again during the drag: %s" % drag_events())
+        # Ending the assist removes it, once.
+        click(sb, x0 + w * 0.05, y0 + h * 0.95)
+        check(wait_for(lambda: not assist_left(sb)), "setup: the assist stayed open: %s" % assist_left(sb))
+        check(drag_events() == [("added", drag_title), ("removed", drag_title)],
+              "copy events over the whole assist: %s, expected one add and one remove" % drag_events())
+
+
+def s_assist_drag_slide_back(sb_factory):
+    """With KWin's Slide Back effect on and animations at a real desktop's
+    speed, a card drag starting leaves the lit zones where they are: the
+    drag copy is keep-above, so raising it above the zone windows is no
+    raise to Slide Back (it skips keep-above windows), which otherwise
+    slides the zone windows the copy overlaps away and back (about 186 px
+    for 150 ms). The copy still draws above the zone windows."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON, plugins={"slidebackEnabled": "true"},
+                    animations=True) as sb:
+        check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", "slideback") == "true",
+              "precondition: KWin did not load the slideback effect")
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        time.sleep(0.8)  # past the fade-in
+        x, y, w, h = rect(aw["topRight"]["geo"])
+        # The cards' zone, clear of the cards and of the copy at the cursor:
+        # its top corners and the middle of its top edge.
+        probes = [(x + 60, y + 24), (x + w - 24, y + 24), (x + w / 2, y + 24)]
+        cap = sb.capture()
+        reference = [rgba_at(cap, *p) for p in probes]
+        fill = reference[0]
+        check(fill[3] > 0 and all(same_colour(c, fill) for c in reference),
+              "setup: the cards' zone is not lit evenly at %s: %s" % (probes, reference))
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        cursor = (start[0] + 30, start[1] + 30)
+        sb.drag([start, cursor], step_ms=8, steps=6, hold_ms=0, release=False)
+        try:
+            # Slide Back's slide lasts about 150 ms from the raise: four
+            # captures 50 ms apart cover it.
+            seen = []
+            for _ in range(4):
+                cap = sb.capture()
+                seen.append([rgba_at(cap, *p) for p in probes])
+                time.sleep(0.05)
+            check(sb.window(ASSIST_TITLE + "drag")["geo"]["w"] > 1, "setup: no card dragged")
+            check_copy_on_top(sb, cursor, "drag start under Slide Back")
+        finally:
+            # Dropped over the snapped window, outside every lit zone: nothing placed.
+            sb.hover(g[0] + g[2] * 0.25, g[1] + g[3] * 0.25, ms=0, steps=10)
+            sb.release()
+        # Lit as before, or more strongly (the card is over the zone): the
+        # same colour once unpremultiplied, at least as opaque.
+        def lit(c):
+            return c[3] >= fill[3] - 4 and same_colour([v * 255 / c[3] for v in c[:3]],
+                                                       [v * 255 / fill[3] for v in fill[:3]])
+        moved = [(i, s) for i, s in enumerate(seen) if not all(lit(c) for c in s)]
+        check(not moved, "the cards' zone moved when the drag started: at %s it read %s (capture, colours), before %s"
+              % (probes, moved, reference))
+        check(set(assist_windows(sb)) == set(zones), "setup: assist windows %s after the drop"
+              % sorted(assist_windows(sb)))
+
+
+def s_assist_zone_gap(sb_factory):
+    """The lit zones keep ASSIST_ZONE_GAP (8 px) between each other and from
+    the screen's edges: a pixel in each gap shows what is underneath (the
+    empty desktop), a pixel just inside each zone is tinted; a card dropped
+    in the gap between two lit zones places nothing (what is lit is what
+    takes a drop)."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        x0, y0, w, h = g
+        for z in zones:
+            zx, zy, zw, zh = rect(aw[z]["geo"])
+            check(zx > x0 and zy > y0 and zx + zw < x0 + w and zy + zh < y0 + h,
+                  "the lit %s at %s touches the screen's edge %s" % (z, aw[z]["geo"], g))
+        cap = sb.capture()
+        shot(sb, "assist-zone-gap")
+        tr, bl, br = (rect(aw[z]["geo"]) for z in zones)
+        # Just inside each lit zone, past its 2 px border, in the cards
+        # panel's padding (no card there).
+        inside = {z: (r[0] + r[2] - 12, r[1] + r[3] - 12) for z, r in zip(zones, (tr, bl, br))}
+        # In the gaps: between top-right and bottom-right, between
+        # bottom-left and bottom-right, and the right and bottom margins.
+        x_mid, y_mid = x0 + w // 2, y0 + h // 2
+        gaps = {"between topRight and bottomRight": (x0 + w * 0.8, y_mid),
+                "between bottomLeft and bottomRight": (x_mid, y0 + h * 0.8),
+                "right margin": (x0 + w - 4, y0 + h * 0.3),
+                "bottom margin": (x0 + w * 0.8, y0 + h - 4)}
+        for name, pt in gaps.items():
+            check(not any(contains(rect(sb.window(c)["geo"]), *pt) for c in caps),
+                  "setup: a window lies under the %s point %s" % (name, pt))
+            check(rgba_at(cap, *pt)[3] == 0, "%s %s is drawn (%s), expected the empty desktop"
+                  % (name, pt, rgba_at(cap, *pt)))
+        for z, pt in inside.items():
+            check(rgba_at(cap, *pt)[3] > 0, "just inside the lit %s, %s reads %s (not tinted)"
+                  % (z, pt, rgba_at(cap, *pt)))
+        # A drop in the gap between bottom-left and bottom-right.
+        before = {c: rect(sb.window(c)["geo"]) for c in caps}
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = gaps["between bottomLeft and bottomRight"]
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.release()
+        after = {c: rect(sb.window(c)["geo"]) for c in caps}
+        check(after == before, "a drop in the gap placed a window: %s -> %s" % (before, after))
+        check(set(assist_windows(sb)) == set(zones), "assist windows %s after a drop in the gap, expected %s"
+              % (sorted(assist_windows(sb)), zones))
+
+
+def s_assist_drag_survives_refresh(sb_factory):
+    """An offered window closing while a card is dragged rebuilds the
+    cards: the drag is dropped (its copy goes, nothing is placed) and the
+    assist stays open for the rest."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        dragged, other = offered(sb, caps, ["A"])[:2]
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        before = rect(sb.window(dragged)["geo"])
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.probe("win(%s).closeWindow(); return 1" % json.dumps(other))
+        closed = wait_for(lambda: sb.window(other) is None)
+        sb.release()
+        check(closed, "setup: %s did not close" % other)
+        aw = assist_windows(sb)
+        check("drag" not in aw, "the drag copy stayed up after the cards were rebuilt")
+        check(set(aw) == {"topRight", "bottomLeft", "bottomRight"},
+              "assist windows %s, expected all three zones still empty" % sorted(aw))
+        check(near(rect(sb.window(dragged)["geo"]), before), "%s moved though its drag was dropped" % dragged)
+
+
+def s_assist_drag_dropped_when_cards_move(sb_factory):
+    """A zone lit again while a card is dragged moves the cards to it (the
+    first empty zone in reading order holds them), though the windows
+    offered stay the same: the drag is dropped (its copy goes, nothing is
+    placed) and the assist stays open."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        placed = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        aw = wait_for(lambda: (lambda a: a if set(a) == {"bottomLeft", "bottomRight"} else None)(assist_windows(sb)))
+        check(aw is not None, "setup: assist windows %s after placing %s in the top-right quarter"
+              % (sorted(assist_windows(sb)), placed))
+        cards = offered(sb, caps, ["A", placed])
+        check(len(cards) == 2, "setup: cards %s" % cards)
+        offers = len(assist_offers(sb))
+        start = assist_card_centre(aw["bottomLeft"], 2, 0)
+        before = rect(sb.window(cards[0])["geo"])
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        sb.drag([start, (start[0], start[1] - 150), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        # The placed window minimized: its quarter is empty again and, first
+        # in reading order, takes the cards; it is not offered (minimized).
+        sb.probe("win(%s).minimized = true; return 1" % json.dumps(placed))
+        moved = wait_for(lambda: len(assist_offers(sb)) > offers
+                         and {"topRight", "bottomLeft", "bottomRight"} <= set(assist_windows(sb)))
+        check(moved, "setup: the top-right quarter was not lit again (assist windows %s)"
+              % sorted(assist_windows(sb)))
+        check(assist_offers(sb)[-1] == assist_offers(sb)[offers - 1],
+              "setup: the cards changed (%s, then %s)" % (assist_offers(sb)[offers - 1], assist_offers(sb)[-1]))
+        gone = wait_for(lambda: "drag" not in assist_windows(sb))
+        sb.release()
+        check(gone, "the drag copy stayed up after the cards moved to the top-right quarter")
+        aw = assist_windows(sb)
+        check(set(aw) == {"topRight", "bottomLeft", "bottomRight"},
+              "assist windows %s, expected all three quarters empty" % sorted(aw))
+        check(near(rect(sb.window(cards[0])["geo"]), before), "%s moved though its drag was dropped" % cards[0])
+
+
+def s_assist_click_empty_zone_ends(sb_factory):
+    """A click on a lit empty zone outside the cards is the assist's: it
+    closes the assist, nothing moves, nothing is activated, even with
+    another window under that point."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        # B reaches under the click point, near the right zone's bottom-right corner.
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"], geos={"B": (1920 - 700, 1080 - 450, 700, 450)})
+        point = (g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(contains(rect(sb.window("B")["geo"]), *point), "setup: B is not under the click point")
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        before = {c: rect(sb.window(c)["geo"]) for c in ("A", "B", "C")}
+        click(sb, *point)
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click on its empty zone")
+        after = {c: rect(sb.window(c)["geo"]) for c in ("A", "B", "C")}
+        check(after == before, "windows moved: %s -> %s" % (before, after))
+        check(active_caption(sb) == "A", "the click reached %s (active), not the assist" % active_caption(sb))
+
+
+def s_assist_off_by_default(sb_factory):
+    """Without the setting (the default) a snap opens no assist."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        snap_via_popup(sb, "A", titlebar(sb, "A"), (g[0] + g[2] / 2, 40), "left", "assist-off")
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "left")), "setup: A not snapped left")
+        time.sleep(0.8)
+        check(not assist_windows(sb), "assist shown with the setting off: %s" % sorted(assist_windows(sb)))
+        check("assist open" not in sb.log_text(), "the assist opened with the setting off")
+
+
+def s_assist_scroll_bar(sb_factory):
+    """With more windows than fit, the zone holding the cards shows Plasma's
+    scroll bar in its right padding, and dragging it scrolls: on a 1280x720
+    screen, A snapped top-left offers eight windows in the top-right
+    quarter, which scrolls at the minimum card size. A drag down the bar
+    keeps the assist open (without the bar the press is on the zone's
+    padding, which dismisses it), and a click where the last row now shows
+    places the window of that row's first card, not the one there before."""
+    caps = ["B", "C", "D", "E", "F", "G", "H", "I"]
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    geos = {c: (40 + 40 * i, 80 + 30 * i, 400, 280) for i, c in enumerate(caps + ["A"])}
+    with sb_factory(outputs=1, width=1280, height=720, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, caps, "A", "topLeft", zones, geos=geos)
+        order = offered(sb, caps, ["A"])
+        x, y, w, h = rect(aw["topRight"]["geo"])
+        cols, rows, card_w, card_h, scroll = assist_card_grid(len(caps), w, h)
+        check(scroll, "setup: %d cards do not scroll in %dx%d" % (len(caps), w, h))
+        grid_w = cols * card_w + (cols - 1) * ASSIST_GAP
+        grid_h = rows * card_h + (rows - 1) * ASSIST_GAP
+        view_h = min(grid_h, h - 2 * ASSIST_PADDING)
+        fx, fy = x + round((w - grid_w) / 2), y + round((h - view_h) / 2)
+        bar_x = fx + grid_w + ASSIST_PADDING / 2
+        last_row = (rows - 1) * cols
+        spot = (fx + card_w / 2, fy + view_h - card_h / 2)
+        before_row = int((view_h - card_h / 2) // (card_h + ASSIST_GAP))
+        check(before_row * cols != last_row, "setup: the last row is already in view")
+        shot(sb, "assist-scroll-before")
+        sb.drag([(bar_x, fy + 4), (bar_x, fy + view_h / 2), (bar_x, fy + view_h + 120)], hold_ms=200)
+        time.sleep(0.3)
+        shot(sb, "assist-scroll-after")
+        check(assist_on(sb, zones) is not None,
+              "a drag down the scroll bar's place ended the assist (no scroll bar there?): %s" % sorted(assist_windows(sb)))
+        click(sb, *spot)
+        want = order[last_row]
+        check(wait_for(lambda: near(rect(sb.window(want)["geo"]), zone_rect(g, "topRight")), 3) is not None,
+              "after scrolling to the end, a click on the last row's first card did not place %s top-right "
+              "(cards offered %s; %s placed instead?)" % (want, order, order[before_row * cols]))
+        check(not script_warnings(sb), "script warnings: %s" % script_warnings(sb)[:3])
+
+
+def s_assist_drag_card_elsewhere(sb_factory):
+    """A card dropped outside every lit zone (over the snapped window)
+    places nothing: the card is back, the assist stays open on the same
+    zones and nothing moved or was activated."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre(sb.window("A"))
+        before = {c: rect(sb.window(c)["geo"]) for c in caps}
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.release()
+        aw = assist_windows(sb)
+        check("drag" not in aw, "the drag copy stayed up after a drop outside the zones")
+        check(set(aw) == set(zones), "assist windows %s after the drop, expected %s still open"
+              % (sorted(aw), zones))
+        after = {c: rect(sb.window(c)["geo"]) for c in caps}
+        check(after == before, "windows moved after a drop outside the zones: %s -> %s" % (before, after))
+        check(active_caption(sb) == "A", "%s became active after the drop" % active_caption(sb))
+
+
+def _escape_cancel(sb_factory, outputs, away):
+    """A, quick-tiled left with Meta+Left (its assist shows another window
+    could be offered), is dragged to `away` (screen 0's geometry in, a
+    point out) and the drag is cancelled with Escape: KWin puts A back in
+    its tile, and no assist may open for that."""
+    with sb_factory(outputs=outputs, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        w = sb.window("A")
+        check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "left")),
+              "setup: Meta+Left did not tile A left (at %s)" % w["geo"])
+        check(assist_on(sb, ["right"]) is not None, "setup: no assist after A's snap (B to offer)")
+        opened = len(assist_opens(sb))
+        point = away(sb, g)
+        sb.drag([titlebar(sb, "A"), (point[0], g[1] + 500), point], release=False)
+        w = sb.window("A")
+        check(w["move"] and w["tile"] is None and not near(rect(w["geo"])[2:], zone_rect(g, "left")[2:]),
+              "setup: KWin did not untile A to its restore size in the drag (%s, tile %s)" % (w["geo"], w["tile"]))
+        check(not assist_windows(sb), "setup: the assist stayed open in the drag")
+        sb.pointer.key(True, KEY_ESC)
+        sb.pointer.key(False, KEY_ESC)
+        time.sleep(0.2)
+        sb.release()
+        w = wait_for(lambda: (lambda x: x if x["tile"] is not None and near(rect(x["geo"]), zone_rect(g, "left"))
+                                else None)(sb.window("A")))
+        check(w is not None, "setup: Escape did not put A back in its left tile (A %s)" % sb.window("A"))
+        time.sleep(0.8)
+        check(not assist_windows(sb) and len(assist_opens(sb)) == opened,
+              "an assist opened after an Escape cancel: %s" % assist_opens(sb)[opened:])
+
+
+def s_assist_escape_cancel_no_assist(sb_factory):
+    """A quick-tiled window dragged away (KWin untiles it to its restore
+    size) and cancelled with Escape: KWin puts it back in its tile, which
+    is no snap, so no assist opens."""
+    _escape_cancel(sb_factory, 1, lambda sb, g: (g[0] + 1300, g[1] + 400))
+
+
+def s_assist_escape_cancel_crossed(sb_factory):
+    """The same Escape cancel after the drag crossed to the other monitor:
+    KWin puts the window back in its tile on the first, no assist opens."""
+    def away(sb, g):
+        g1 = screen_of(sb, "Virtual-1")
+        return (g1[0] + g1[2] / 2, g1[1] + 400)
+    _escape_cancel(sb_factory, 2, away)
+
+
+def s_assist_kwin_edge_snap(sb_factory):
+    """KWin's own edge tiling opens the assist: A dragged to the left
+    screen edge is quick-tiled there by KWin and the right half lights.
+    Maximizing A (Meta+PgUp) then ends the assist."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("A", 700, 300, 800, 500)
+        sb.drag([titlebar(sb, "A"), (g[0] + 400, g[1] + 540), (g[0], g[1] + 540)], hold_ms=600)
+        w = sb.window("A")
+        check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "left")),
+              "setup: KWin did not quick-tile A to the left half (A at %s)" % w["geo"])
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s after KWin's edge snap, expected right"
+              % sorted(assist_windows(sb)))
+        check(near(rect(aw["right"]["geo"]), lit_rect(g, "right")),
+              "assist window right at %s, expected %s" % (aw["right"]["geo"], lit_rect(g, "right")))
+        check(any(" kwin left " in line for line in assist_opens(sb)), "not opened as a KWin snap: %s"
+              % assist_opens(sb))
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP)
+        check(near(rect(sb.window("A")["geo"]), g), "setup: Meta+PgUp did not maximize A (at %s)"
+              % sb.window("A")["geo"])
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after A was maximized")
+
+
+def s_assist_meta_arrow(sb_factory):
+    """Meta+Left on the active window opens the assist on its monitor.
+    Meta+Shift+Right then sends it to the other monitor in the same zone:
+    a move, not a snap, so the assist ends and no new one opens there,
+    though a window there could be offered."""
+    with sb_factory(outputs=2, script_config=ASSIST_ON) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.open_window("D", g1[0] + 300, 200, 700, 450)
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        w = sb.window("A")
+        check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g0, "left")),
+              "setup: Meta+Left did not tile A left (A at %s)" % w["geo"])
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s after Meta+Left, expected right" % sorted(assist_windows(sb)))
+        check(near(rect(aw["right"]["geo"]), lit_rect(g0, "right")),
+              "assist window right at %s, expected %s" % (aw["right"]["geo"], lit_rect(g0, "right")))
+        opened = len(assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_RIGHT)
+        w = sb.window("A")
+        check(w["output"] == "Virtual-1" and w["tile"] is not None and near(rect(w["geo"]), zone_rect(g1, "left")),
+              "setup: Meta+Shift+Right did not send A to Virtual-1's left tile (A %s on %s)" % (w["geo"], w["output"]))
+        check(wait_for(lambda: not assist_windows(sb)), "assist windows %s after A moved to the other monitor: %s"
+              % (sorted(assist_windows(sb)), assist_opens(sb)[opened:]))
+        time.sleep(0.8)
+        check(not assist_windows(sb) and len(assist_opens(sb)) == opened,
+              "a move keeping the zone opened an assist: %s" % assist_opens(sb)[opened:])
+
+
+def s_assist_successive_snaps(sb_factory):
+    """Meta+Left then Meta+Up in quick succession (KWin makes that the
+    top-left quarter): one assist only, for the last snap, on the three
+    other quarters."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        p = sb.pointer
+        # Meta held, Left then Up tapped: ~70 ms, well inside the settle wait.
+        for pressed, key in ((True, KEY_LEFTMETA), (True, KEY_LEFT), (False, KEY_LEFT), (True, KEY_UP),
+                             (False, KEY_UP), (False, KEY_LEFTMETA)):
+            p.key(pressed, key)
+            time.sleep(0.01)
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        aw = assist_on(sb, zones)
+        w = sb.window("A")
+        check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "topLeft")),
+              "setup: Meta+Left, Meta+Up did not tile A top-left (A at %s)" % w["geo"])
+        check(aw is not None, "assist windows %s, expected %s" % (sorted(assist_windows(sb)), zones))
+        for z in zones:
+            check(near(rect(aw[z]["geo"]), lit_rect(g, z)),
+                  "assist window %s at %s, expected %s" % (z, aw[z]["geo"], lit_rect(g, z)))
+        time.sleep(0.5)
+        opens = assist_opens(sb)
+        check(len(opens) == 1 and " kwin topLeft " in opens[0], "expected one assist, for the top-left snap: %s"
+              % opens)
+
+
+def s_assist_other_monitor_windows_not_offered(sb_factory):
+    """Two monitors with windows on both: after a snap on the first, the
+    assist's windows stay on that monitor and its cards offer only that
+    monitor's windows (those on the other are more recently used)."""
+    with sb_factory(outputs=2, script_config=ASSIST_ON) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("D", g1[0] + 200, 150, 700, 450)
+        sb.open_window("E", g1[0] + 260, 200, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        outputs = {c: sb.window(c)["output"] for c in "ABCDE"}
+        check(outputs == {"A": "Virtual-0", "B": "Virtual-0", "C": "Virtual-0", "D": "Virtual-1", "E": "Virtual-1"},
+              "setup: windows on %s" % outputs)
+        snap_via_popup(sb, "A", titlebar(sb, "A"), (g0[0] + g0[2] / 2, 40), "left", "assist-two-monitors")
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g0, "left")), "setup: A not snapped left on Virtual-0")
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
+        zone_windows = [c for c in assist_left(sb) if c != ASSIST_TITLE + "drag"]
+        check(len(zone_windows) == 1, "assist zone windows KWin knows: %s, expected only Virtual-0's right"
+              % zone_windows)
+        check(aw["right"]["output"] == "Virtual-0" and near(rect(aw["right"]["geo"]), lit_rect(g0, "right")),
+              "assist window right on %s at %s, expected Virtual-0's right half %s"
+              % (aw["right"]["output"], aw["right"]["geo"], lit_rect(g0, "right")))
+        check(any("windows=2 screen=Virtual-0" in line for line in assist_opens(sb)),
+              "expected 2 windows offered on Virtual-0: %s" % assist_opens(sb))
+        others = {c: rect(sb.window(c)["geo"]) for c in "DE"}
+        picked = pick_card(sb, ["B", "C"], [], aw["right"], 2)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g0, "right")),
+              "the first card's window %s at %s, expected Virtual-0's right half" % (picked, sb.window(picked)["geo"]))
+        check({c: rect(sb.window(c)["geo"]) for c in "DE"} == others, "a window on Virtual-1 moved")
+
+
+def s_assist_per_output_desktops(sb_factory):
+    """Per-output desktops (Virtual-0 shows desktop 1, Virtual-1 desktop
+    2), the pointer on Virtual-0: a snap on Virtual-1 offers only its
+    windows on desktop 2 (not one there on desktop 1); switching the other
+    monitor's desktop leaves the assist open, its own ends it."""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config=ASSIST_ON) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        check([s["desktop"] for s in sb.screens()] == ["Desktop 1", "Desktop 2"],
+              "setup: desktops per screen %s" % [s["desktop"] for s in sb.screens()])
+        sb.open_window("C", g1[0] + 200, 150, 700, 450)
+        sb.probe("win('C').desktops = [workspace.desktops[0]]; return 1")
+        sb.open_window("B", g1[0] + 260, 200, 700, 450)
+        sb.open_window("E", 200, 150, 700, 450)
+        sb.open_window("A", g1[0] + 300, 250, 700, 450)
+        where = {c: (sb.window(c)["output"], sb.window(c)["desktops"]) for c in "ABCE"}
+        check(where == {"A": ("Virtual-1", ["Desktop 2"]), "B": ("Virtual-1", ["Desktop 2"]),
+                        "C": ("Virtual-1", ["Desktop 1"]), "E": ("Virtual-0", ["Desktop 1"])},
+              "setup: windows at %s" % where)
+        sb.hover(960, 900)
+        st = sb.state()
+        check(st["desktop"] == "Desktop 1", "precondition: KWin's current desktop is %s with the pointer on "
+              "Virtual-0, expected Desktop 1 (not Virtual-1's)" % st["desktop"])
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        w = sb.window("A")
+        check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g1, "left")),
+              "setup: Meta+Left did not tile A left on Virtual-1 (A at %s)" % w["geo"])
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
+        check(near(rect(aw["right"]["geo"]), lit_rect(g1, "right")),
+              "assist window right at %s, expected Virtual-1's right half" % aw["right"]["geo"])
+        check(any("windows=1 screen=Virtual-1" in line for line in assist_opens(sb)),
+              "expected 1 window (B) offered on Virtual-1: %s" % assist_opens(sb))
+        # Virtual-0 switches desktop while the pointer is on Virtual-1 (on
+        # the pointer's monitor, KWin hands the focus to that desktop).
+        sb.hover(g1[0] + 300, 900)
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[0]); return 1")
+        sb.settle(0.5)
+        check(active_caption(sb) == "A", "setup: switching Virtual-0's desktop activated %s" % active_caption(sb))
+        check(set(assist_windows(sb)) == {"right"}, "the assist ended when the other monitor switched desktop")
+        # Its own monitor switches with the pointer on the other: KWin moves
+        # no focus (it does only on the pointer's monitor), A stays active.
+        sb.hover(960, 900)
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[0], workspace.screens[1]); return 1")
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its monitor switched desktop")
+        check(active_caption(sb) == "A", "setup: the switch moved the focus to %s" % active_caption(sb))
+        check(rect(sb.window("C")["geo"]) == (g1[0] + 200, 150, 700, 450) and sb.window("B")["tile"] is None,
+              "something was placed: B %s, C %s" % (sb.window("B")["geo"], sb.window("C")["geo"]))
+
+
+def s_assist_per_output_desktops_pick(sb_factory):
+    """Per-output desktops: the card offered after a snap on Virtual-1
+    (desktop 2) is its window on desktop 2, and a click tiles it there."""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config=ASSIST_ON) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        sb.open_window("B", g1[0] + 260, 200, 700, 450)
+        sb.open_window("C", g1[0] + 200, 150, 700, 450)
+        sb.probe("win('C').desktops = [workspace.desktops[0]]; return 1")
+        sb.open_window("A", g1[0] + 300, 250, 700, 450)
+        snap_via_popup(sb, "A", titlebar(sb, "A"), (g1[0] + g1[2] / 2, 40), "left", "assist-pod")
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g1, "left")), "setup: A not snapped left on Virtual-1")
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
+        click(sb, *assist_card_centre(aw["right"], 1, 0))
+        b = sb.window("B")
+        check(near(rect(b["geo"]), zone_rect(g1, "right")) and b["desktops"] == ["Desktop 2"],
+              "B at %s on %s, expected Virtual-1's right half on Desktop 2" % (b["geo"], b["desktops"]))
+        check(sb.window("C")["tile"] is None, "C (desktop 1) was placed")
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+
+
+def s_assist_other_monitor_retile_keeps(sb_factory):
+    """Per-output desktops: W, on all desktops, is quick-tiled on
+    Virtual-1's desktop 2. While an assist is open on Virtual-0, Virtual-1
+    switches to desktop 2 and KWin puts W back in its tile there. That is
+    no snap, so the assist on Virtual-0 stays open, nothing is placed and A
+    stays active."""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config=ASSIST_ON) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        sb.open_window("W", g1[0] + 300, 250, 700, 450)
+        sb.probe("win('W').onAllDesktops = true; return 1")
+        sb.probe("workspace.activeWindow = win('W'); workspace.slotWindowQuickTileLeft(); return 1")
+        sb.settle(0.5)
+        check(near(rect(sb.window("W")["geo"]), zone_rect(g1, "left")), "setup: W not tiled left on Virtual-1 (%s)"
+              % sb.window("W")["geo"])
+        # Virtual-1 to desktop 1 with the pointer on Virtual-0: KWin untiles W there, moves no focus.
+        sb.hover(960, 900)
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[0], workspace.screens[1]); return 1")
+        sb.settle(0.5)
+        check(sb.window("W")["tile"] is None, "setup: KWin did not untile W on Virtual-1's desktop 1")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g0, "left")), "setup: Meta+Left did not tile A left")
+        check(assist_on(sb, ["right"]) is not None, "setup: assist windows %s on Virtual-0, expected right"
+              % sorted(assist_windows(sb)))
+        opened = len(assist_opens(sb))
+        before = rect(sb.window("B")["geo"])
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        w = wait_for(lambda: (lambda x: x if x["tile"] is not None else None)(sb.window("W")))
+        check(w is not None and near(rect(w["geo"]), zone_rect(g1, "left")),
+              "setup: KWin did not put W back in its tile on desktop 2 (%s)" % sb.window("W"))
+        check(active_caption(sb) == "A", "setup: Virtual-1's switch moved the focus to %s" % active_caption(sb))
+        time.sleep(0.8)
+        ends = [line for line in sb.log_text().splitlines() if "[kde-snap-overlay] assist end" in line]
+        check(set(assist_windows(sb)) == {"right"}, "the assist on Virtual-0 ended when Virtual-1 re-tiled W: %s"
+              % ends)
+        check(len(assist_opens(sb)) == opened, "an assist opened for the re-tile: %s" % assist_opens(sb)[opened:])
+        check(rect(sb.window("B")["geo"]) == before, "B moved")
+
+
+def _tiled_top_right(sb):
+    """One monitor; P quick-tiled top-right while the setting is still
+    off, then Snap Assist turned on; B and C behind the lower right
+    quarter and the left half, A on top."""
+    sb.open_window("B", 1000, 600, 800, 400)
+    sb.open_window("C", 100, 600, 700, 400)
+    sb.open_window("P", 1000, 60, 800, 400)
+    sb.probe("workspace.activeWindow = win('P'); workspace.slotWindowQuickTileTopRight(); return 1")
+    sb.settle(0.3)
+    g = screen_of(sb, "Virtual-0")
+    check(near(rect(sb.window("P")["geo"]), zone_rect(g, "topRight")), "setup: P not tiled top-right (%s)"
+          % sb.window("P")["geo"])
+    sb.set_script_config(snapAssist="true")
+    sb.reconfigure()
+    sb.open_window("A", 300, 250, 500, 350)
+
+
+def _snap_left_beside_p(sb):
+    """Meta+Left on A (active): the right half's free quarter, bottomRight,
+    lights (P holds topRight). Returns the assist windows."""
+    g = screen_of(sb, "Virtual-0")
+    check(active_caption(sb) == "A", "setup: A is not the active window (%s)" % active_caption(sb))
+    sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+    check(near(rect(sb.window("A")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile A left")
+    aw = assist_on(sb, ["bottomRight"])
+    check(aw is not None, "assist windows %s, expected bottomRight" % sorted(assist_windows(sb)))
+    return aw
+
+
+def s_assist_ffm_cross_to_cards(sb_factory):
+    """Focus follows mouse, quadrants: the pointer crossing an empty zone
+    (a window behind it) to the cards keeps the assist open and activates
+    nothing; a card's window placed under the pointer may take the focus
+    without ending the assist; the next zone's card then fills it."""
+    caps = ["B", "C", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1000, 60, 860, 420)
+        sb.open_window("C", 1000, 600, 800, 400)
+        sb.open_window("A", 300, 100, 500, 350)
+        sb.hover(550, 300, ms=600)
+        check(active_caption(sb) == "A", "setup: focus follows mouse did not activate A under the pointer")
+        p = sb.pointer
+        for pressed, key in ((True, KEY_LEFTMETA), (True, KEY_LEFT), (False, KEY_LEFT), (True, KEY_UP),
+                             (False, KEY_UP), (False, KEY_LEFTMETA)):
+            p.key(pressed, key)
+            time.sleep(0.01)
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        aw = assist_on(sb, zones)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "topLeft")), "setup: A not tiled top-left")
+        check(aw is not None, "assist windows %s, expected %s" % (sorted(assist_windows(sb)), zones))
+        card = assist_card_centre(aw["topRight"], 2, 0)
+        check(contains(rect(sb.window("B")["geo"]), *card), "setup: B is not behind the cards")
+        sb.hover(*card, ms=800, steps=12)
+        check(set(assist_windows(sb)) == set(zones), "crossing the empty zone to the cards ended the assist")
+        check(active_caption(sb) == "A", "crossing the empty zone activated %s" % active_caption(sb))
+        first = offered(sb, caps, ["A"])[0]
+        click(sb, *card)
+        check(near(rect(sb.window(first)["geo"]), zone_rect(g, "topRight")),
+              "%s at %s, expected topRight" % (first, sb.window(first)["geo"]))
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "assist windows %s after the first pick (active %s)" % (sorted(assist_windows(sb)), active_caption(sb)))
+        # The pointer moves on inside the window just placed under it.
+        sb.hover(card[0] + 60, card[1] + 60, ms=800)
+        check(active_caption(sb) == first, "setup: focus follows mouse did not hand %s the focus (active %s)"
+              % (first, active_caption(sb)))
+        check(set(assist_windows(sb)) == {"bottomLeft", "bottomRight"},
+              "the placed window taking the focus ended the assist (assist windows %s)" % sorted(assist_windows(sb)))
+        aw = assist_windows(sb)
+        card = assist_card_centre(aw["bottomLeft"], 1, 0)
+        sb.hover(*card, ms=600, steps=12)
+        click(sb, *card)
+        second = [c for c in ("B", "C") if c != first][0]
+        check(near(rect(sb.window(second)["geo"]), zone_rect(g, "bottomLeft")),
+              "%s at %s, expected bottomLeft" % (second, sb.window(second)["geo"]))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open with nothing left to offer")
+        check(active_caption(sb) == second, "active %s, expected the last placed %s" % (active_caption(sb), second))
+
+
+def _ffm_beside_p(sb):
+    """Focus follows mouse, _tiled_top_right: the pointer rests over B (under
+    the bottom-right quarter), A gets the focus and Meta+Left snaps it left;
+    the assist opening under the resting pointer activates nothing."""
+    point = (1440, 810)
+    check(contains(rect(sb.window("B")["geo"]), *point), "setup: B is not under the resting point")
+    sb.hover(*point, ms=600)
+    sb.probe("workspace.activeWindow = win('A'); return 1")
+    sb.settle(0.2)
+    _snap_left_beside_p(sb)
+    time.sleep(0.8)
+    check(set(assist_windows(sb)) == {"bottomRight"} and active_caption(sb) == "A",
+          "the assist mapping under the pointer: assist windows %s, active %s"
+          % (sorted(assist_windows(sb)), active_caption(sb)))
+
+
+def s_assist_ffm_hover_other_windows(sb_factory):
+    """Focus follows mouse: the pointer resting on other windows on its way
+    to the cards gives them the focus and keeps the assist open (KWin
+    focuses the window under the pointer without raising it): P (tiled
+    top-right), then the snapped A, which was on top all along; a card
+    picked then fills the last zone, and the assist completes."""
+    with sb_factory(outputs=1, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        _tiled_top_right(sb)
+        g = screen_of(sb, "Virtual-0")
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
+        sb.hover(1440, 270, ms=800, steps=12)
+        check(active_caption(sb) == "P", "setup: focus follows mouse did not activate P (active %s)"
+              % active_caption(sb))
+        check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on P ended the assist: %s"
+              % assist_lines(sb, since))
+        sb.hover(480, 540, ms=800, steps=12)
+        check(active_caption(sb) == "A", "setup: focus follows mouse did not activate A again (active %s)"
+              % active_caption(sb))
+        check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on the snapped A ended the assist: %s"
+              % assist_lines(sb, since))
+        first = offered(sb, ["B", "C"], [])[0]
+        card = assist_card_centre(assist_windows(sb)["bottomRight"], 2, 0)
+        sb.hover(*card, ms=300, steps=12)
+        click(sb, *card)
+        check(near(rect(sb.window(first)["geo"]), zone_rect(g, "bottomRight")),
+              "%s at %s, expected bottomRight" % (first, sb.window(first)["geo"]))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open with every zone filled")
+        check([line for line in assist_lines(sb, since) if line.startswith("end")] == ["end done"],
+              "the assist ended %s, expected once, done" % assist_lines(sb, since))
+
+
+def s_assist_ffm_hover_dialog(sb_factory):
+    """Focus follows mouse: the snapped A has a non-modal dialog, which KWin
+    keeps above it; the pointer resting on the dialog, on P, then on A again
+    gives each the focus and keeps the assist open (nothing is raised)."""
+    with sb_factory(outputs=1, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        _tiled_top_right(sb)
+        sb.open_window("D", 300, 250, 500, 350, dialog=True)
+        dialog = "D dialog"
+        check(sb.window(dialog) is not None, "setup: D's dialog did not open")
+        sb.probe("workspace.activeWindow = win('D'); return 1")
+        sb.settle(0.2)
+        check(active_caption(sb) == "D", "setup: D does not have the focus (active %s)" % active_caption(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        g = screen_of(sb, "Virtual-0")
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile D left")
+        check(assist_on(sb, ["bottomRight"]) is not None, "setup: assist windows %s, expected bottomRight"
+              % sorted(assist_windows(sb)))
+        order = [w["caption"] for w in sb.state()["windows"] if not w["caption"].startswith(ASSIST_TITLE)]
+        check(order[-1] == dialog and order[-2] == "D", "setup: D's dialog not on top, over D: %s" % order)
+        # Inside D's half, clear of the lit zone's windows (they would take the pointer).
+        sb.probe("win(%s).frameGeometry = {x: 200, y: 300, width: 300, height: 200}; return 1" % json.dumps(dialog))
+        sb.settle(0.3)
+        d = rect(sb.window(dialog)["geo"])
+        check(contains(zone_rect(g, "left"), d[0] + d[2] / 2, d[1] + d[3] / 2),
+              "setup: D's dialog at %s, not over D's half" % (d,))
+        since = len(sb.log_text())
+        for caption, point in ((dialog, (d[0] + d[2] / 2, d[1] + d[3] / 2)), ("P", (1440, 270)),
+                               ("D", (100, 900))):
+            check(contains(rect(sb.window(caption)["geo"]), *point), "setup: %s is not under %s" % (caption, point))
+            sb.hover(*point, ms=800, steps=12)
+            check(active_caption(sb) == caption, "setup: focus follows mouse did not activate %s (active %s)"
+                  % (caption, active_caption(sb)))
+            check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on %s ended the assist: %s"
+                  % (caption, assist_lines(sb, since)))
+
+
+def s_assist_ffm_click_other_window_ends(sb_factory):
+    """Focus follows mouse: the pointer resting on another window outside
+    the empty zones (P, tiled top-right) gives it the focus and keeps the
+    assist open; a click on P then raises it (KWin's clickRaise) and ends
+    the assist, with nothing placed."""
+    with sb_factory(outputs=1, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        _tiled_top_right(sb)
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
+        sb.hover(1440, 270, ms=800, steps=12)
+        check(active_caption(sb) == "P", "setup: focus follows mouse did not activate P (active %s)"
+              % active_caption(sb))
+        check(set(assist_windows(sb)) == {"bottomRight"}, "the pointer resting on P ended the assist: %s"
+              % assist_lines(sb, since))
+        check(stacking(sb, ["A", "P"])[-1] == "A", "setup: P was raised by the focus alone")
+        click(sb, 1440, 270)
+        check(stacking(sb, ["A", "P"])[-1] == "P", "setup: the click on P did not raise it")
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click on P")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
+        check(active_caption(sb) == "P", "P lost the focus (active %s)" % active_caption(sb))
+        check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
+
+
+def s_assist_ffm_click_snapped_after_pick(sb_factory):
+    """Focus follows mouse with a long focus delay, quadrants: a card picked
+    raises its window over the snapped A, which keeps the focus (the pointer
+    leaves the placed window before the delay runs out); a click on A then
+    raises A again (KWin's clickRaise) and ends the assist, though A was on
+    top, with the focus, when the assist opened."""
+    caps = ["B", "C", "A"]
+    windows = {"FocusPolicy": "FocusFollowsMouse", "DelayFocusInterval": "3000"}
+    with sb_factory(outputs=1, script_config=ASSIST_ON, windows_config=windows) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1000, 60, 860, 420)
+        sb.open_window("C", 1000, 600, 800, 400)
+        sb.open_window("A", 300, 100, 500, 350)
+        sb.hover(550, 300, ms=300)
+        check(active_caption(sb) == "A", "setup: A, opened last, does not have the focus")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        sb.shortcut(KEY_LEFTMETA, KEY_UP)
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        aw = assist_on(sb, zones)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "topLeft")), "setup: A not tiled top-left")
+        check(aw is not None, "assist windows %s, expected %s" % (sorted(assist_windows(sb)), zones))
+        first = offered(sb, caps, ["A"])[0]
+        card = assist_card_centre(aw["topRight"], 2, 0)
+        sb.hover(*card, ms=100, steps=3)
+        click(sb, *card)
+        check(near(rect(sb.window(first)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s at %s, expected topRight" % (first, sb.window(first)["geo"]))
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: assist windows %s after the pick" % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A" and stacking(sb, caps)[-1] == first,
+              "setup: expected A focused under the placed %s (active %s, stacking %s)"
+              % (first, active_caption(sb), stacking(sb, caps)))
+        since = len(sb.log_text())
+        sb.hover(480, 270, ms=50, steps=3)
+        click(sb, 480, 270)
+        check(stacking(sb, caps)[-1] == "A", "setup: the click on A did not raise it (stacking %s)"
+              % stacking(sb, caps))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click raised A")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
+        check(active_caption(sb) == "A", "A lost the focus (active %s)" % active_caption(sb))
+
+
+def s_assist_ffm_quick_click_ends(sb_factory):
+    """Focus follows mouse with a long focus delay: a click on another
+    window (P) before the pointer resting there gives it the focus ends the
+    assist (KWin focuses it on the press and raises it on the release, by
+    default), with nothing placed."""
+    windows = {"FocusPolicy": "FocusFollowsMouse", "DelayFocusInterval": "3000"}
+    with sb_factory(outputs=1, windows_config=windows) as sb:
+        _tiled_top_right(sb)
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
+        sb.hover(1440, 270, ms=100, steps=6)
+        check(active_caption(sb) == "A" and set(assist_windows(sb)) == {"bottomRight"},
+              "setup: before the click, active %s, assist windows %s (expected A, the assist open)"
+              % (active_caption(sb), sorted(assist_windows(sb))))
+        click(sb, 1440, 270)
+        check(active_caption(sb) == "P", "the click on P did not activate it (active %s)" % active_caption(sb))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click on P")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
+        check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
+
+
+def s_assist_ffm_autoraise_ends(sb_factory):
+    """Focus follows mouse with KWin's autoraise: the pointer resting on
+    another window (P) raises it (after 150 ms) and then gives it the focus
+    (after 600 ms), which ends the assist as a click would, with nothing
+    placed: a window on top of its layer as it gets the focus, not on top
+    when the focus last moved."""
+    windows = {"FocusPolicy": "FocusFollowsMouse", "AutoRaise": "true", "AutoRaiseInterval": "150",
+               "DelayFocusInterval": "600"}
+    with sb_factory(outputs=1, windows_config=windows) as sb:
+        _tiled_top_right(sb)
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        _ffm_beside_p(sb)
+        since = len(sb.log_text())
+        sb.hover(1440, 270, ms=1200, steps=12)
+        check(active_caption(sb) == "P" and stacking(sb, ["A", "P"])[-1] == "P",
+              "setup: autoraise did not activate and raise P (active %s, stacking %s)"
+              % (active_caption(sb), stacking(sb, ["A", "P"])))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after P was raised")
+        check(assist_lines(sb, since) == ["end focus"], "assist lines %s, expected one end, focus"
+              % assist_lines(sb, since))
+        check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
+
+
+def s_assist_click_other_window_works(sb_factory):
+    """Click to focus: a click on a visible part of another window outside
+    the empty zones (P, tiled top-right) reaches it at once: P is active
+    and the assist is gone, with nothing placed."""
+    with sb_factory(outputs=1) as sb:
+        _tiled_top_right(sb)
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        _snap_left_beside_p(sb)
+        click(sb, 1440, 270)
+        check(active_caption(sb) == "P", "the click on P did not activate it (active %s)" % active_caption(sb))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click on P")
+        check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
+
+
+def s_assist_desktop_switch_ends(sb_factory):
+    """A desktop switch ends the assist, with nothing placed. The snapped
+    window is on all desktops: KWin keeps it active, untiles it on the
+    switch and puts it back in its tile on the way back, which is no snap,
+    so switching back opens no assist."""
+    with sb_factory(outputs=1, desktops=2, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.probe("win('A').onAllDesktops = true; return 1")
+        snap_via_popup(sb, "A", titlebar(sb, "A"), (g[0] + g[2] / 2, 40), "left", "assist-desktop")
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "left")), "setup: A not snapped left")
+        check(assist_on(sb, ["right"]) is not None, "setup: assist windows %s, expected right"
+              % sorted(assist_windows(sb)))
+        before = {c: rect(sb.window(c)["geo"]) for c in "BC"}
+        opened = len(assist_opens(sb))
+        sb.probe("workspace.currentDesktop = workspace.desktops[1]; return 1")
+        check(wait_for(lambda: not assist_left(sb)), "the assist stayed open after a desktop switch")
+        check(active_caption(sb) == "A", "setup: the switch moved the focus to %s" % active_caption(sb))
+        sb.probe("workspace.currentDesktop = workspace.desktops[0]; return 1")
+        a = wait_for(lambda: (lambda w: w if w["tile"] is not None else None)(sb.window("A")))
+        check(a is not None and near(rect(a["geo"]), zone_rect(g, "left")),
+              "setup: KWin did not put A back in its tile on desktop 1 (%s)" % sb.window("A"))
+        time.sleep(0.8)
+        check(not assist_windows(sb) and len(assist_opens(sb)) == opened,
+              "switching back opened an assist: %s" % assist_opens(sb)[opened:])
+        check({c: rect(sb.window(c)["geo"]) for c in "BC"} == before, "a window was placed")
+
+
+def s_assist_dim_inactive(sb_factory):
+    """With KWin's Dim Inactive effect on, the lit empty zone reads exactly
+    as the zone overlay, undimmed. The effect dims every window that is not
+    the active one unless KWin counts it as a popup; the assist's windows
+    must be (Qt.ToolTip, as the edge highlight's), without a popup grab:
+    the card click still lands."""
+    dim = {"diminactiveEnabled": "true"}
+    with sb_factory(outputs=1, script_config=ASSIST_ON, plugins=dim) as sb:
+        check(sb.qdbus("org.kde.KWin", "/Effects", "org.kde.kwin.Effects.isEffectLoaded", "diminactive") == "true",
+              "precondition: KWin did not load the diminactive effect")
+        geos = {"B": (40, 100, 600, 400), "C": (80, 500, 600, 400)}
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"], geos=geos)
+        # Low in the right half: below the cards, clear of every window
+        # and of the border; zone_fill reads the overlay at the same point.
+        probe = (g[0] + g[2] * 0.85, g[1] + g[3] * 0.75)
+        check(contains(rect(aw["right"]["geo"]), *probe), "setup: the probe point is outside the lit zone")
+        check(not any(contains(rect(sb.window(c)["geo"]), *probe) for c in "ABC"),
+              "setup: a window lies under the probe point")
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        time.sleep(0.4)  # past any fade-in
+        seen = rgba_at(sb.capture(), *probe)
+        shot(sb, "assist-dim-inactive")
+        picked = pick_card(sb, ["A", "B", "C"], ["A"], aw["right"], 2)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "right")),
+              "the card click did not place %s (at %s)" % (picked, sb.window(picked)["geo"]))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        # The reference: the zone overlay over the same, now empty, half,
+        # dragging the window left over (A minimized too: it covers that
+        # window's titlebar).
+        sb.probe("win(%s).minimized = true; win('A').minimized = true; return 1" % json.dumps(picked))
+        fill = zone_fill(sb, [c for c in "BC" if c != picked][0], g)
+        check(fill[3] > 0, "setup: no zone overlay fill read (%s)" % (fill,))
+        check(same_colour(seen, fill), "with Dim Inactive the lit zone reads %s, the zone overlay %s" % (seen, fill))
+
+
+def assist_desktops(sb):
+    """Every assist window KWin knows (shown or not, the idle 1x1 copy too),
+    by the end of its title: (the desktops it is on, ['*'] for all, its
+    output)."""
+    return {w["caption"][len(ASSIST_TITLE):]: (w["desktops"], w["output"]) for w in sb.state()["windows"]
+            if w["caption"].startswith(ASSIST_TITLE)}
+
+
+def s_assist_windows_on_assist_desktop_only(sb_factory):
+    """The assist's windows (the lit zones and the drag copy, idle and in
+    the middle of a card drag) are on the assist's desktop only, here
+    desktop 2 of 2, not on all desktops as KWin puts its internal windows.
+    Overview draws every window on a desktop in that desktop's thumbnail, so
+    on all desktops the assist showed on every desktop there."""
+    with sb_factory(outputs=1, desktops=2, script_config=ASSIST_ON) as sb:
+        sb.probe("workspace.currentDesktop = workspace.desktops[1]; return 1")
+        sb.settle(0.3)
+        check(sb.state()["desktop"] == "Desktop 2", "setup: KWin's current desktop is %s" % sb.state()["desktop"])
+        zones = ["topRight", "bottomLeft", "bottomRight"]
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        where = {c: sb.window(c)["desktops"] for c in "ABCD"}
+        check(all(d == ["Desktop 2"] for d in where.values()), "setup: windows on %s" % where)
+        want = {z: (["Desktop 2"], "Virtual-0") for z in zones + ["drag"]}
+        got = assist_desktops(sb)
+        check(got == want, "assist windows on %s, expected each on Desktop 2 only" % got)
+        # In the middle of a card drag: the copy shows the card, still on
+        # desktop 2 only. Dropped over A (no lit zone there), nothing goes.
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        during = assist_windows(sb)
+        mid = assist_desktops(sb)
+        sb.hover(*centre(sb.window("A")), ms=200)
+        sb.release()
+        check("drag" in during and contains(rect(during["drag"]["geo"]), *target),
+              "setup: no drag copy under the cursor %s (assist windows %s)" % (target, sorted(during)))
+        check(mid == want, "mid drag, assist windows on %s, expected each on Desktop 2 only" % mid)
+        check(set(assist_windows(sb)) == set(zones), "setup: assist windows %s after a drop over A"
+              % sorted(assist_windows(sb)))
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings: %s" % warnings)
+
+
+def s_assist_windows_on_assist_desktop_only_per_output(sb_factory):
+    """Per-output desktops (Virtual-0 shows desktop 1, Virtual-1 desktop
+    2), the pointer on Virtual-0, so KWin's current desktop is desktop 1: the
+    windows of an assist opened on Virtual-1 are on desktop 2 only, on
+    Virtual-1, and drawn there (a window on a desktop its output does not
+    show is not drawn). The copy following a card dragged onto Virtual-0
+    goes on desktop 1 meanwhile, so it stays drawn under the cursor."""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config=ASSIST_ON) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        check([s["desktop"] for s in sb.screens()] == ["Desktop 1", "Desktop 2"],
+              "setup: desktops per screen %s" % [s["desktop"] for s in sb.screens()])
+        sb.open_window("B", g1[0] + 260, 200, 700, 450)
+        sb.open_window("E", 200, 150, 700, 450)
+        sb.open_window("A", g1[0] + 300, 250, 700, 450)
+        where = {c: (sb.window(c)["output"], sb.window(c)["desktops"]) for c in "ABE"}
+        check(where == {"A": ("Virtual-1", ["Desktop 2"]), "B": ("Virtual-1", ["Desktop 2"]),
+                        "E": ("Virtual-0", ["Desktop 1"])}, "setup: windows at %s" % where)
+        sb.hover(960, 900)
+        check(sb.state()["desktop"] == "Desktop 1", "precondition: KWin's current desktop is %s with the pointer "
+              "on Virtual-0, expected Desktop 1" % sb.state()["desktop"])
+        check(active_caption(sb) == "A", "setup: A is not the active window")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g1, "left")), "setup: Meta+Left did not tile A left "
+              "on Virtual-1 (A at %s)" % sb.window("A")["geo"])
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s, expected right" % sorted(assist_windows(sb)))
+        want = {z: (["Desktop 2"], "Virtual-1") for z in ["right", "drag"]}
+        got = assist_desktops(sb)
+        check(got == want, "assist windows on %s, expected each on Desktop 2 only, on Virtual-1" % got)
+        # Drawn: low in the lit zone, below the card and clear of B.
+        lit = lit_rect(g1, "right")
+        probe = (lit[0] + 40, lit[1] + lit[3] - 40)
+        check(not any(contains(rect(sb.window(c)["geo"]), *probe) for c in "AB"),
+              "setup: a window lies under the probe point %s" % (probe,))
+        time.sleep(0.3)
+        seen = rgba_at(sb.capture(), *probe)
+        check(seen[3] > 0, "the lit zone is not drawn at %s (reads %s)" % (probe, seen))
+        # Mid drag on Virtual-1: the copy too. Carried on to Virtual-0, the
+        # copy goes on the desktop shown there (desktop 1), so it is still
+        # drawn under the cursor (the card's picture of B), as it was on all
+        # desktops; back on Virtual-1, on desktop 2 again.
+        start = assist_card_centre(aw["right"], 1, 0)
+        target = (g1[0] + g1[2] * 0.75, g1[1] + g1[3] * 0.85)
+        other = (900, 700)
+        check(not contains(rect(sb.window("E")["geo"]), *other), "setup: E lies under %s" % (other,))
+        sb.drag([start, target], release=False, hold_ms=300)
+        during = assist_windows(sb)
+        mid = assist_desktops(sb)
+        sb.hover(g1[0] + 300, 700, ms=200)
+        sb.hover(*other, ms=400)
+        across = assist_desktops(sb)
+        seen_across = rgba_at(sb.capture(), *other)
+        sb.hover(*centre(sb.window("A")), ms=400)
+        back = assist_desktops(sb)
+        sb.release()
+        check("drag" in during, "setup: no drag copy during the card drag (assist windows %s)" % sorted(during))
+        check(mid == want, "mid drag, assist windows on %s, expected each on Desktop 2 only, on Virtual-1" % mid)
+        check(across == {"right": (["Desktop 2"], "Virtual-1"), "drag": (["Desktop 1"], "Virtual-0")},
+              "with the card dragged onto Virtual-0, assist windows on %s, expected the copy on Desktop 1 there"
+              % across)
+        check(same_colour(seen_across[:3], WINDOW_FILL) and seen_across[3] == 255,
+              "the copy is not drawn under the cursor on Virtual-0: %s reads %s, expected the card's picture %s"
+              % (other, seen_across, WINDOW_FILL))
+        check(back == want, "dragged back onto Virtual-1, assist windows on %s, expected each on Desktop 2 only"
+              % back)
+        check(set(assist_windows(sb)) == {"right"} and sb.window("B")["tile"] is None,
+              "setup: the drop over A placed B or ended the assist (assist windows %s)" % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings: %s" % warnings)
+
+
+def s_assist_minimized_offered_window(sb_factory):
+    """An offered window minimized while the assist is open leaves the
+    cards at once: the one card left offers the other window, which a click
+    places; the minimized one stays minimized and untiled (KWin's
+    Tile.manage would tile it hidden, and completing would unminimize it)."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"])
+        first, second = offered(sb, ["A", "B", "C"], ["A"])
+        sb.probe("win(%s).minimized = true; return 1" % json.dumps(first))
+        check(wait_for(lambda: not sb.window(first)["visible"]), "setup: %s did not minimize" % first)
+        time.sleep(0.4)
+        shot(sb, "assist-minimized")
+        # One card now, centred in the zone (two would leave a gap there).
+        click(sb, *assist_card_centre(aw["right"], 1, 0))
+        check(near(rect(sb.window(second)["geo"]), zone_rect(g, "right")),
+              "%s at %s, expected the right half (the minimized %s still offered?)"
+              % (second, sb.window(second)["geo"], first))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        w = sb.window(first)
+        check(not w["visible"] and w["tile"] is None, "the minimized %s: visible %s, tile %s"
+              % (first, w["visible"], w["tile"]))
+        check(active_caption(sb) == second, "active %s, expected the placed %s" % (active_caption(sb), second))
+
+
+def s_assist_ends_when_snapped_minimized(sb_factory):
+    """The snapped window minimized ends the assist (KWin keeps a minimized
+    window in its tile, so it would stay open over a hidden window): its
+    windows go, nothing is placed or activated by the script. The snapped
+    window is not the active one here (a window the assist placed is), so
+    KWin's hand-over of the focus does not end it first, as it does when the
+    active window is minimized: only its minimizing does."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s not placed top-right (at %s)" % (picked, sb.window(picked)["geo"]))
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: assist windows %s after the pick" % sorted(assist_windows(sb)))
+        sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(picked))
+        check(wait_for(lambda: active_caption(sb) == picked), "setup: %s not active" % picked)
+        time.sleep(0.3)
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: activating the placed %s ended the assist: %s" % (picked, sorted(assist_windows(sb))))
+        before = {c: rect(sb.window(c)["geo"]) for c in caps if c != "A"}
+        since = len(sb.log_text())
+        sb.probe("win('A').minimized = true; return 1")
+        check(wait_for(lambda: not sb.window("A")["visible"]), "setup: A did not minimize")
+        gone = wait_for(lambda: not assist_left(sb), timeout=2.0)
+        shot(sb, "assist-snapped-minimized")
+        check(gone, "assist windows %s left after the snapped A was minimized" % assist_left(sb))
+        time.sleep(0.5)
+        lines = assist_lines(sb, since)
+        check([line for line in lines if line.startswith(("place ", "end "))] == ["end snapped minimized"],
+              "expected the assist to end as 'snapped minimized' and nothing placed: %s" % lines)
+        check({c: rect(sb.window(c)["geo"]) for c in before} == before, "windows moved")
+        check(not sb.window("A")["visible"], "A was unminimized")
+        check(active_caption(sb) == picked, "active %s, expected %s unchanged" % (active_caption(sb), picked))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_ends_when_snapped_moves_desktop(sb_factory):
+    """The snapped window sent to another desktop while the assist is open
+    on desktop 1 ends it (the window is hidden there, still in its tile),
+    with nothing placed or activated. A window the assist placed is the
+    active one, so KWin's hand-over of the focus cannot end it first."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, desktops=2, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s not placed top-right (at %s)" % (picked, sb.window(picked)["geo"]))
+        sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(picked))
+        check(wait_for(lambda: active_caption(sb) == picked), "setup: %s not active" % picked)
+        time.sleep(0.3)
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: activating the placed %s ended the assist: %s" % (picked, sorted(assist_windows(sb))))
+        before = {c: rect(sb.window(c)["geo"]) for c in caps if c != "A"}
+        since = len(sb.log_text())
+        sb.probe("win('A').desktops = [workspace.desktops[1]]; return 1")
+        check(wait_for(lambda: "Desktop 2" in sb.window("A")["desktops"]), "setup: A did not move to desktop 2")
+        gone = wait_for(lambda: not assist_left(sb), timeout=2.0)
+        shot(sb, "assist-snapped-desktop")
+        check(gone, "assist windows %s left after the snapped A moved to desktop 2" % assist_left(sb))
+        time.sleep(0.5)
+        lines = assist_lines(sb, since)
+        check([line for line in lines if line.startswith(("place ", "end "))] == ["end snapped desktop"],
+              "expected the assist to end as 'snapped desktop' and nothing placed: %s" % lines)
+        check({c: rect(sb.window(c)["geo"]) for c in before} == before, "windows moved")
+        check(active_caption(sb) == picked, "active %s, expected %s unchanged" % (active_caption(sb), picked))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def _layered(sb, tiled):
+    """One monitor; each (caption, zone) of `tiled` opened and quick-tiled
+    in turn (each on top of the ones before) while the setting is still
+    off, then Snap Assist turned on and D opened on top, active."""
+    g = screen_of(sb, "Virtual-0")
+    for i, (caption, zone) in enumerate(tiled):
+        sb.open_window(caption, 200 + 60 * i, 150 + 50 * i, 700, 450)
+        sb.probe("workspace.activeWindow = win(%s); workspace.slotWindowQuickTile%s(); return 1"
+                 % (json.dumps(caption), zone[0].upper() + zone[1:]))
+        sb.settle(0.3)
+        check(near(rect(sb.window(caption)["geo"]), zone_rect(g, zone)), "setup: %s not tiled %s (%s)"
+              % (caption, zone, sb.window(caption)["geo"]))
+    sb.set_script_config(snapAssist="true")
+    sb.reconfigure()
+    sb.open_window("D", 400, 300, 600, 400)
+    caps = [c for c, _ in tiled] + ["D"]
+    check(stacking(sb, caps) == caps, "setup: stacking %s, expected %s" % (stacking(sb, caps), caps))
+    check(active_caption(sb) == "D", "setup: D is not the active window (%s)" % active_caption(sb))
+    return g
+
+
+def _layered_pick(sb, g, zone, picked):
+    """The assist open on `zone` alone with one card, `picked`: clicking it
+    tiles `picked` there in KWin's tile, ends the assist and activates it."""
+    aw = assist_on(sb, [zone])
+    check(aw is not None, "assist windows %s, expected %s alone" % (sorted(assist_windows(sb)), zone))
+    check(near(rect(aw[zone]["geo"]), lit_rect(g, zone)),
+          "assist window %s at %s, expected %s" % (zone, aw[zone]["geo"], lit_rect(g, zone)))
+    check(assist_opens(sb) and assist_opens(sb)[-1].split("windows=")[-1].split()[0] == "1",
+          "expected one window offered (%s): %s" % (picked, assist_opens(sb)))
+    shot(sb, "assist-layered-%s" % zone)
+    click(sb, *assist_card_centre(aw[zone], 1, 0))
+    w = sb.window(picked)
+    check(w["tile"] is not None and near(rect(w["tile"]), zone_rect(g, zone)) and near(rect(w["geo"]), zone_rect(g, zone)),
+          "%s at %s (tile %s), expected KWin's %s tile %s" % (picked, w["geo"], w["tile"], zone, zone_rect(g, zone)))
+    check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+    check(active_caption(sb) == picked, "active %s, expected the placed %s" % (active_caption(sb), picked))
+
+
+def s_assist_layered_quarter_over_half(sb_factory):
+    """Layered tiling, the owner's case: A left and C right, then D snapped
+    top-left over A (Meta+Left, Meta+Up). Only the visible top layer counts:
+    the bottom-left quarter, where A shows through, lights with A's card
+    (C, on top of its half, is not offered); a click tiles A there, the
+    assist ends and A is active."""
+    with sb_factory(outputs=1) as sb:
+        g = _layered(sb, [("A", "left"), ("C", "right")])
+        p = sb.pointer
+        for pressed, key in ((True, KEY_LEFTMETA), (True, KEY_LEFT), (False, KEY_LEFT), (True, KEY_UP),
+                             (False, KEY_UP), (False, KEY_LEFTMETA)):
+            p.key(pressed, key)
+            time.sleep(0.01)
+        _layered_pick(sb, g, "bottomLeft", "A")
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "topLeft")) and
+              near(rect(sb.window("C")["geo"]), zone_rect(g, "right")),
+              "D at %s and C at %s, expected top-left and right" % (sb.window("D")["geo"], sb.window("C")["geo"]))
+
+
+def s_assist_layered_three_layers(sb_factory):
+    """Three layers: A left, B top-left over A, then D snapped right
+    (Meta+Right). B covers A, so A's half does not count: the bottom-left
+    quarter lights with A's card, B's quarter stays taken."""
+    with sb_factory(outputs=1) as sb:
+        g = _layered(sb, [("A", "left"), ("B", "topLeft")])
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile D right (%s)"
+              % sb.window("D")["geo"])
+        _layered_pick(sb, g, "bottomLeft", "A")
+
+
+def assist_offers(sb):
+    """The script's "assist offer" debugLog lines so far (one each time the
+    assist opens or is worked out again), each the cards in order as
+    [(caption, [badges])]."""
+    marker = "[kde-snap-overlay] assist offer "
+    out = []
+    for line in sb.log_text().splitlines():
+        i = line.find(marker)
+        if i >= 0:
+            out.append([(c, b) for c, b in json.loads(line[i + len(marker):])])
+    return out
+
+
+def offer_is(sb, want, what):
+    """Wait until the latest offer is exactly `want` ([(caption, [badges])],
+    in card order)."""
+    got = wait_for(lambda: (lambda o: o if o and o[-1] == want else None)(assist_offers(sb)))
+    check(got is not None, "%s: cards %s, expected %s" % (what, (assist_offers(sb) or [None])[-1], want))
+
+
+def pick_offered(sb, host, caption):
+    """Click the card offering `caption` in the assist window `host`, by the
+    latest logged card order."""
+    cards = [c for c, _ in assist_offers(sb)[-1]]
+    shot(sb, "assist-pick-%s" % caption)
+    click(sb, *assist_card_centre(host, len(cards), cards.index(caption)))
+
+
+QUARTERS_LEFT = ["topRight", "bottomLeft", "bottomRight"]
+
+
+def _from_elsewhere(sb, g, caption, zone, check_here):
+    """The assist open on QUARTERS_LEFT, its cards C (here) then `caption`
+    (from elsewhere): clicking `caption`'s card tiles it into `zone` here,
+    `check_here(window)` holds, nothing is activated and the cards move on to
+    C alone; clicking C ends the assist and activates C."""
+    aw = assist_on(sb, QUARTERS_LEFT)
+    pick_offered(sb, aw["topRight"], caption)
+    w = wait_for(lambda: (lambda x: x if x["tile"] is not None and near(rect(x["geo"]), zone_rect(g, zone))
+                          else None)(sb.window(caption)))
+    check(w is not None and near(rect(w["tile"]), zone_rect(g, zone)),
+          "%s at %s (tile %s), expected KWin's %s tile %s here" % (caption, sb.window(caption)["geo"],
+                                                                   sb.window(caption)["tile"], zone, zone_rect(g, zone)))
+    check_here(w)
+    rest = [z for z in QUARTERS_LEFT if z != zone]
+    aw = assist_on(sb, rest)
+    check(aw is not None, "after the pick: assist windows %s, expected %s" % (sorted(assist_windows(sb)), rest))
+    check(active_caption(sb) == "A", "%s became active before the assist ended" % active_caption(sb))
+    offer_is(sb, [("C", [])], "after the pick")
+    click(sb, *assist_card_centre(aw[rest[0]], 1, 0))
+    check(near(rect(sb.window("C")["geo"]), zone_rect(g, rest[0])), "C at %s, expected %s"
+          % (sb.window("C")["geo"], rest[0]))
+    check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open with no window left to offer")
+    check(active_caption(sb) == "C", "active %s, expected the last placed C" % active_caption(sb))
+    warnings = script_warnings(sb)
+    check(not warnings, "Qt warnings from the script: %s" % warnings)
+
+
+def s_assist_scope_all_desktops(sb_factory):
+    """"All desktops on this screen": B, on desktop 2, is offered after C
+    (here) with a badge naming its desktop. Its card brings it to desktop 1
+    and tiles it there, activating nothing until the assist ends."""
+    with sb_factory(outputs=1, desktops=2, script_config={**ASSIST_ON, "snapAssistScope": "1"}) as sb:
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.probe("win('B').desktops = [workspace.desktops[1]]; return 1")
+        g, _ = open_assist(sb, ["C"], "A", "topLeft", QUARTERS_LEFT)
+        check(sb.window("B")["desktops"] == ["Desktop 2"], "setup: B on %s" % sb.window("B")["desktops"])
+        offer_is(sb, [("C", []), ("B", ["Desktop 2"])], "on open")
+
+        def here(b):
+            check(b["desktops"] == ["Desktop 1"] and b["visible"], "B on %s, visible %s; expected on Desktop 1, shown"
+                  % (b["desktops"], b["visible"]))
+        _from_elsewhere(sb, g, "B", "topRight", here)
+
+
+def s_assist_scope_every_screen(sb_factory):
+    """"This desktop on every screen", two monitors with per-output
+    desktops (Virtual-0 shows desktop 1, Virtual-1 desktop 2): D, on
+    Virtual-1's desktop 2, is offered after C with its screen's name alone (it
+    is on the desktop its monitor shows). Its card moves it to desktop 1 and
+    this monitor and tiles it there, activating nothing until the end. (On
+    one shared desktop Tile.manage alone would move it across monitors;
+    another desktop needs the move first.)"""
+    with sb_factory(outputs=2, desktops=2, windows_config={"PerOutputVirtualDesktops": "true"},
+                    script_config={**ASSIST_ON, "snapAssistScope": "2"}) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[1], workspace.screens[1]); return 1")
+        sb.settle(0.3)
+        check([s["desktop"] for s in sb.screens()] == ["Desktop 1", "Desktop 2"],
+              "setup: desktops per screen %s" % [s["desktop"] for s in sb.screens()])
+        sb.open_window("D", g1[0] + 200, 150, 700, 450)
+        g, _ = open_assist(sb, ["C"], "A", "topLeft", QUARTERS_LEFT)
+        d = sb.window("D")
+        check((d["output"], d["desktops"]) == ("Virtual-1", ["Desktop 2"]), "setup: D on %s, %s"
+              % (d["output"], d["desktops"]))
+        offer_is(sb, [("C", []), ("D", ["Virtual-1"])], "on open")   # the screen's name: virtual outputs report no make or model
+
+        def here(d):
+            check((d["output"], d["desktops"]) == ("Virtual-0", ["Desktop 1"]),
+                  "D on %s, %s; expected Virtual-0, Desktop 1" % (d["output"], d["desktops"]))
+        _from_elsewhere(sb, g, "D", "topRight", here)
+
+
+def s_assist_include_minimized(sb_factory):
+    """"Include minimized windows": the minimized B is offered after C with
+    "Minimized". Its card un-minimizes and tiles it, activating nothing
+    until the end."""
+    with sb_factory(outputs=1, script_config={**ASSIST_ON, "snapAssistMinimized": "true"}) as sb:
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.probe("win('B').minimized = true; return 1")
+        g, _ = open_assist(sb, ["C"], "A", "topLeft", QUARTERS_LEFT)
+        check(not sb.window("B")["visible"], "setup: B is not minimized")
+        offer_is(sb, [("C", []), ("B", ["Minimized"])], "on open")
+
+        def here(b):
+            check(b["visible"], "B is still minimized")
+        _from_elsewhere(sb, g, "B", "topRight", here)
+
+
+def s_assist_defaults_unchanged(sb_factory):
+    """With the defaults the assist offers exactly what 3a offered: this
+    monitor's windows on its current desktop, most recent first, without
+    badges; not B (desktop 2), M (minimized) or D (other monitor), which
+    stay as they were."""
+    with sb_factory(outputs=2, desktops=2, script_config=ASSIST_ON) as sb:
+        g1 = screen_of(sb, "Virtual-1")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.probe("win('B').desktops = [workspace.desktops[1]]; return 1")
+        sb.open_window("M", 260, 200, 700, 450)
+        sb.probe("win('M').minimized = true; return 1")
+        sb.open_window("D", g1[0] + 200, 150, 700, 450)
+        before = {c: sb.window(c) for c in "BMD"}
+        g, aw = open_assist(sb, ["C", "E"], "A", "left", ["right"])
+        offer_is(sb, [("E", []), ("C", [])], "on open")
+        check(any("windows=2 screen=Virtual-0" in line for line in assist_opens(sb)),
+              "expected 2 windows offered on Virtual-0: %s" % assist_opens(sb))
+        pick_offered(sb, aw["right"], "E")
+        check(near(rect(sb.window("E")["geo"]), zone_rect(g, "right")), "E at %s, expected the right half"
+              % sb.window("E")["geo"])
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        check(active_caption(sb) == "E", "active %s, expected the placed E" % active_caption(sb))
+        for c in "BMD":
+            w = sb.window(c)
+            check((w["output"], w["desktops"], w["visible"], w["geo"], w["tile"]) ==
+                  (before[c]["output"], before[c]["desktops"], before[c]["visible"], before[c]["geo"], None),
+                  "%s changed: %s, was %s" % (c, w, before[c]))
+
+
+def s_assist_stale_tile_listing(sb_factory):
+    """"All desktops on this screen": W, quick-tiled left on desktop 2, then
+    moved to desktop 1 (KWin keeps it listed in desktop 2's left tile:
+    setDesktops has no tile code) and tiled top there. Its card after A's
+    snap right on desktop 2 brings it back and tiles it into the left half
+    there, though Tile.manage returns at once for a window its tile already
+    lists, without tiling it (found by tests/kwin/stress.py, seed 5)."""
+    with sb_factory(outputs=1, desktops=2, script_config={**ASSIST_ON, "snapAssistScope": "1"}) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 200, 150, 700, 450)
+        sb.probe("win('W').desktops = [workspace.desktops[1]]; workspace.currentDesktop = workspace.desktops[1];"
+                 " workspace.activeWindow = win('W'); workspace.slotWindowQuickTileLeft(); return 1")
+        sb.settle(0.3)
+        check(near(rect(sb.window("W")["tile"] or {"x": 0, "y": 0, "w": 0, "h": 0}), zone_rect(g, "left")),
+              "setup: W not tiled left on desktop 2 (%s)" % sb.window("W"))
+        sb.probe("win('W').desktops = [workspace.desktops[0]]; workspace.currentDesktop = workspace.desktops[0];"
+                 " workspace.activeWindow = win('W'); workspace.slotWindowQuickTileTop(); return 1")
+        sb.settle(0.3)
+        w = sb.window("W")
+        check(w["desktops"] == ["Desktop 1"] and near(rect(w["geo"]), zone_rect(g, "top")),
+              "setup: W not tiled top on desktop 1 (%s)" % w)
+        sb.probe("workspace.currentDesktop = workspace.desktops[1]; return 1")
+        sb.settle(0.3)
+        sb.open_window("A", 300, 250, 700, 450)
+        check(sb.window("A")["desktops"] == ["Desktop 2"], "setup: A on %s" % sb.window("A")["desktops"])
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile A right")
+        check(sb.probe("var r = win('A').tile.parent; return r.tiles.some(function (t) {"
+                       " return t.windows.indexOf(win('W')) >= 0 && t !== win('W').tile; })")["result"],
+              "precondition: desktop 2's quick tiles no longer list W")
+        aw = assist_on(sb, ["left"])
+        check(aw is not None, "assist windows %s, expected left" % sorted(assist_windows(sb)))
+        offer_is(sb, [("W", ["Desktop 1"])], "on open")
+        click(sb, *assist_card_centre(aw["left"], 1, 0))
+        w = wait_for(lambda: (lambda x: x if x["tile"] is not None and near(rect(x["geo"]), zone_rect(g, "left"))
+                              else None)(sb.window("W")))
+        w = w or sb.window("W")
+        check(w["desktops"] == ["Desktop 2"] and near(rect(w["tile"] or {"x": 0, "y": 0, "w": 0, "h": 0}),
+                                                      zone_rect(g, "left"))
+              and near(rect(w["geo"]), zone_rect(g, "left")),
+              "W on %s at %s (tile %s), expected desktop 2's left tile %s"
+              % (w["desktops"], w["geo"], w["tile"], zone_rect(g, "left")))
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        check(active_caption(sb) == "W", "active %s, expected the placed W" % active_caption(sb))
+
+
+def s_assist_placed_window_closes(sb_factory):
+    """A window the assist placed closing while it is still open lights its
+    zone again at once: KWin's tiles drop a closing window (Tile::unmanage)
+    before the script hears of it."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        picked = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(near(rect(sb.window(picked)["geo"]), zone_rect(g, "topRight")),
+              "setup: %s not placed top-right (at %s)" % (picked, sb.window(picked)["geo"]))
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: assist windows %s after the pick" % sorted(assist_windows(sb)))
+        sb.probe("win(%s).closeWindow(); return 1" % json.dumps(picked))
+        check(wait_for(lambda: sb.window(picked) is None), "setup: %s did not close" % picked)
+        aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
+        check(aw is not None, "after the placed %s closed: assist windows %s, expected its zone lit again"
+              % (picked, sorted(assist_windows(sb))))
+        check(near(rect(aw["topRight"]["geo"]), lit_rect(g, "topRight")),
+              "the relit zone at %s, expected %s" % (aw["topRight"]["geo"], lit_rect(g, "topRight")))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        # The relit zone was mapped after the copy: a card dragged over it
+        # still shows above it. Dropped over A, so nothing is placed.
+        count = len(offered(sb, caps, ["A"]))
+        start = assist_card_centre(aw["topRight"], count, 0)
+        tr = rect(aw["topRight"]["geo"])
+        over = (tr[0] + tr[2] - 120, tr[1] + tr[3] - 90)
+        sb.drag([start, (start[0], start[1] + 40), over], release=False, hold_ms=300)
+        shot(sb, "assist-drag-relit")
+        check("drag" in assist_windows(sb), "no drag from the first of %d cards at %s (is a card for the closed %s"
+              " still offered?)" % (count, start, picked))
+        check_copy_on_top(sb, over, "over the relit top-right zone")
+        sb.hover(*centre(sb.window("A")), ms=200)
+        sb.release()
+        check(active_caption(sb) == "A", "%s became active after the drag" % active_caption(sb))
+
+
+def s_assist_thumbnails_freed(sb_factory):
+    """After an assist ends (by a click on its empty zone, then by filling
+    up), none of its windows is left and the log shows no thumbnail or
+    other warning from the script."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"])
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_left(sb)), "assist windows left after a dismissal: %s" % assist_left(sb))
+        sb.place("A", 300, 250, 700, 450)
+        snap_via_popup(sb, "A", titlebar(sb, "A"), (g[0] + g[2] / 2, 40), "left", "assist-again")
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "setup: no second assist (%s)" % sorted(assist_windows(sb)))
+        pick_card(sb, ["A", "B", "C"], ["A"], aw["right"], 2)
+        check(wait_for(lambda: not assist_left(sb)), "assist windows left after filling up: %s" % assist_left(sb))
+        warnings = script_warnings(sb)
+        check(not warnings, "warnings in kwin.log: %s" % warnings[:5])
+
+
+
+# ---- Snap Assist under timing pressure ----------------------------------------------
+
+def sleep_until(t):
+    """Sleep until time.perf_counter() reaches `t`, to about a millisecond."""
+    while True:
+        left = t - time.perf_counter()
+        if left <= 0:
+            return
+        time.sleep(left - 0.002 if left > 0.004 else 0.0005)
+
+
+def assist_lines(sb, since):
+    """The script's "assist ..." debugLog lines (open, end, place, skipped;
+    not the offers) logged after offset `since`, without the prefix."""
+    mark = "[kde-snap-overlay] assist "
+    return [line[line.find(mark) + len(mark):].strip() for line in sb.log_text()[since:].splitlines()
+            if mark in line and mark + "offer" not in line]
+
+
+def chain_snaps(sb, keys, gap_ms):
+    """Meta held, tap each arrow of `keys` `gap_ms` apart (press to press);
+    returns when each press was sent (perf_counter seconds)."""
+    p = sb.pointer
+    p.key(True, KEY_LEFTMETA)
+    time.sleep(0.03)
+    sent = []
+    start = time.perf_counter()
+    for i, key in enumerate(keys):
+        sleep_until(start + i * gap_ms / 1000)
+        p.key(True, key)
+        sent.append(time.perf_counter())
+        time.sleep(0.005)
+        p.key(False, key)
+    time.sleep(0.02)
+    p.key(False, KEY_LEFTMETA)
+    return sent
+
+
+def is_subsequence(part, whole):
+    it = iter(whole)
+    return all(any(x == y for y in it) for x in part)
+
+
+CHAIN_GAPS_MS = (20, 80, 140, 160, 200)
+
+
+def s_assist_snap_chain_timing(sb_factory):
+    """Four Meta+arrow snaps of one window (left, right, left, right) 20, 80
+    and 140 ms apart, inside the 150 ms settle wait: only the last opens an
+    assist. 160 ms apart, just past it: the assist left open is the last
+    snap's, and any earlier one that opened closed before the next opened.
+    (Whether one did is a race: QML's Timer fires on the animation tick,
+    measured 162 to 171 ms after a snap; docs/kwin-notes.md.) 200 ms apart,
+    clear of that: each snap opens one, so a settle wait grown too long
+    fails here."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        snaps = ["left", "right", "left", "right"]
+        for gap in CHAIN_GAPS_MS:
+            check(active_caption(sb) == "A", "setup %d ms: A is not the active window" % gap)
+            since = len(sb.log_text())
+            sent = chain_snaps(sb, [KEY_LEFT, KEY_RIGHT, KEY_LEFT, KEY_RIGHT], gap)
+            gaps = [round((b - a) * 1000) for a, b in zip(sent, sent[1:])]
+            aw = assist_on(sb, ["left"])
+            time.sleep(0.5)
+            lines = assist_lines(sb, since)
+            w = sb.window("A")
+            check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "right")),
+                  "setup %d ms: the chain did not leave A right (at %s, gaps %s)" % (gap, w["geo"], gaps))
+            check(aw is not None, "%d ms: assist windows %s after the chain, expected the left zone lit (log %s)"
+                  % (gap, sorted(assist_windows(sb)), lines))
+            events = [line for line in lines if line.startswith(("open ", "end "))]
+            opens = [line.split()[2] for line in events if line.startswith("open ")]
+            ends = [line.split()[1] for line in events if line.startswith("end ")]
+            if gap < 150:
+                check(len(opens) == 1 and events[0].startswith("open kwin right ") and not ends,
+                      "%d ms apart (sent %s): expected one assist, for the last snap (right): %s" % (gap, gaps, events))
+            else:
+                alternate = all(e.startswith("open " if i % 2 == 0 else "end ") for i, e in enumerate(events))
+                check(gap < 200 or opens == snaps,
+                      "%d ms apart (sent %s): expected an assist for each of the four snaps: %s" % (gap, gaps, events))
+                check(events and alternate and events[-1].startswith("open kwin right ")
+                      and is_subsequence(opens, snaps) and ends == ["snapped"] * (len(opens) - 1),
+                      "%d ms apart (sent %s): expected each assist opened for the snap of its time, closed by the"
+                      " next snap, the last one the right snap's: %s" % (gap, gaps, events))
+            # Dismissed with a click on the empty left zone, so the next chain starts with none open.
+            click(sb, g[0] + 40, g[1] + g[3] - 40)
+            check(wait_for(lambda: not assist_left(sb)), "%d ms: the assist stayed after a click on its empty zone"
+                  % gap)
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+# (ms after the previous pick, taken): ignored while that placement's
+# arrival wait runs, which ends 300 ms after it at the latest.
+ARRIVAL_PICKS = ((0, False), (100, False), (290, False), (310, True))
+
+
+def s_assist_pick_during_arrival(sb_factory):
+    """A pick 0, 100 or 290 ms after the previous one is ignored while that
+    placement's arrival wait runs; one 310 ms after is taken, since the
+    wait ends 300 ms after a placement at the latest. The first window
+    placed is a frozen client (SIGSTOP), so it never fills its tile and only
+    that bound can end the wait."""
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    for delay, taken in ARRIVAL_PICKS:
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g, aw = open_assist(sb, ["B", "C"], "A", "topLeft", zones)
+            frozen = sb.clients[0]
+            cards = [c for c, _ in assist_offers(sb)[-1]]
+            check(cards == ["C", "B"], "setup %d ms: cards %s, expected C then B" % (delay, cards))
+            # A point on C's card both with two cards and with C alone (once
+            # B's wait is over): the click lands on C whichever the assist
+            # shows then.
+            r2 = assist_card_rect(aw["topRight"], 2, 0)
+            r1 = assist_card_rect(aw["topRight"], 1, 0)
+            x0, y0 = max(r2[0], r1[0]) + 4, max(r2[1], r1[1]) + 4
+            x1, y1 = min(r2[0] + r2[2], r1[0] + r1[2]) - 4, min(r2[1] + r2[3], r1[1] + r1[3]) - 4
+            check(x0 < x1 and y0 < y1, "setup: C's card at %s with two cards and %s alone do not overlap" % (r2, r1))
+            point = ((x0 + x1) / 2, (y0 + y1) / 2)
+            start = assist_card_centre(aw["topRight"], 2, 1)
+            drop = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+            os.kill(frozen.pid, signal.SIGSTOP)
+            try:
+                since = len(sb.log_text())
+                sb.drag([start, (start[0], start[1] + 200), drop], release=False, hold_ms=300)
+                p = sb.pointer
+                p.button(False)
+                first = time.perf_counter()
+                p.move(*point)
+                sleep_until(first + delay / 1000)
+                # Press and release back to back: a refresh between them
+                # would rebuild the cards under the press.
+                p.button(True)
+                p.button(False)
+                second = time.perf_counter()
+                time.sleep(1.0)
+                lines = assist_lines(sb, since)
+                places = [line for line in lines if line.startswith("place ")]
+                b, c = sb.window("B"), sb.window("C")
+                check(not near(rect(b["geo"]), zone_rect(g, "bottomRight")),
+                      "setup %d ms: the frozen B filled its tile (%s)" % (delay, b["geo"]))
+                check(places[:1] == ["place bottomRight tiled"],
+                      "setup %d ms: B's card dropped on the bottom-right zone placed %s" % (delay, places))
+                ms = round((second - first) * 1000)
+                in_tile = c["tile"] is not None and near(rect(c["tile"]), zone_rect(g, "topRight"))
+                if taken:
+                    check(places == ["place bottomRight tiled", "place topRight tiled"] and in_tile,
+                          "a pick %d ms after the previous one (sent %d ms) was not taken: %s; C at %s (tile %s)"
+                          % (delay, ms, lines, c["geo"], c["tile"]))
+                    # Nothing left to offer: done, and the last window placed gets the focus.
+                    check(wait_for(lambda: not assist_left(sb)) and active_caption(sb) == "C",
+                          "%d ms: expected the assist done and C active: %s, active %s"
+                          % (delay, assist_lines(sb, since), active_caption(sb)))
+                else:
+                    check(len(places) == 1 and not in_tile,
+                          "a pick %d ms after the previous one (sent %d ms), inside its arrival wait, was taken: %s"
+                          % (delay, ms, lines))
+                    aw2 = assist_on(sb, ["topRight", "bottomLeft"])
+                    check(aw2 is not None, "%d ms: assist windows %s after B's arrival wait, expected topRight and"
+                          " bottomLeft" % (delay, sorted(assist_windows(sb))))
+                    offer_is(sb, [("C", [])], "%d ms: after B's arrival wait" % delay)
+                    check(active_caption(sb) == "A", "%d ms: %s became active" % (delay, active_caption(sb)))
+                check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+            finally:
+                os.kill(frozen.pid, signal.SIGCONT)
+
+
+# ms after a placement: the click lands in the frame after its arrival wait
+# ended (assistArriveTimer fires some 307 ms after the drop here) and the
+# cards were rebuilt; both stay 10 ms past the 300 ms bound, so the pick is
+# taken whichever side of the timer it falls.
+REBUILT_CLICKS = (310, 311)
+
+
+def s_assist_click_on_rebuilt_cards(sb_factory):
+    """A click in the frame after the cards were rebuilt places the window
+    of the card under the pointer. With D, C and B offered, B (frozen,
+    SIGSTOP) is dropped on the bottom-right zone; its arrival wait ends by
+    the timer, the cards are rebuilt as D and C, and a click lands on a
+    point that is D's card in both layouts. Each card must be where it
+    belongs from the moment it exists: cards stacked where the grid starts
+    until it lays them out put the last one, C, under the pointer."""
+    caps = ["B", "C", "D"]
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    for delay in REBUILT_CLICKS:
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g, aw = open_assist(sb, caps, "A", "topLeft", zones)
+            cards = [c for c, _ in assist_offers(sb)[-1]]
+            check(sorted(cards) == caps, "setup %d ms: cards %s, expected B, C and D" % (delay, cards))
+            target, other, moved = cards
+            frozen = sb.clients[caps.index(moved)]
+            r3 = assist_card_rect(aw["topRight"], 3, 0)
+            r2 = assist_card_rect(aw["topRight"], 2, 0)
+            x0, y0 = max(r3[0], r2[0]) + 4, max(r3[1], r2[1]) + 4
+            x1, y1 = min(r3[0] + r3[2], r2[0] + r2[2]) - 4, min(r3[1] + r3[3], r2[1] + r2[3]) - 4
+            check(x0 < x1 and y0 < y1, "setup: the first card at %s with three cards and %s with two do not overlap"
+                  % (r3, r2))
+            point = ((x0 + x1) / 2, (y0 + y1) / 2)
+            start = assist_card_centre(aw["topRight"], 3, 2)
+            drop = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+            os.kill(frozen.pid, signal.SIGSTOP)
+            try:
+                since = len(sb.log_text())
+                sb.drag([start, (start[0], start[1] + 200), drop], release=False, hold_ms=300)
+                p = sb.pointer
+                p.button(False)
+                first = time.perf_counter()
+                p.move(*point)
+                sleep_until(first + delay / 1000)
+                p.button(True)
+                p.button(False)
+                ms = round((time.perf_counter() - first) * 1000)
+                time.sleep(1.0)
+                lines = assist_lines(sb, since)
+                places = [line for line in lines if line.startswith("place ")]
+                check(places[:1] == ["place bottomRight tiled"],
+                      "setup %d ms: %s's card dropped on the bottom-right zone placed %s" % (delay, moved, places))
+
+                def in_top_right(cap):
+                    w = sb.window(cap)
+                    return w["tile"] is not None and near(rect(w["tile"]), zone_rect(g, "topRight"))
+
+                check(places == ["place bottomRight tiled", "place topRight tiled"] and in_top_right(target),
+                      "a click on %s's card %d ms after a placement (sent %d ms) did not place %s: %s; %s in the"
+                      " top-right tile: %s" % (target, delay, ms, target, lines, other, in_top_right(other)))
+                offer_is(sb, [(other, [])], "%d ms: after %s was placed" % (delay, target))
+                check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+            finally:
+                os.kill(frozen.pid, signal.SIGCONT)
+
+
+def kwin_alive(sb):
+    """Whether the sandbox's KWin is still running."""
+    return sb.procs[1].poll() is None
+
+
+def s_assist_offered_closes_during_arrival(sb_factory):
+    """An offered window closing while a placement's arrival wait runs
+    leaves the cards at once, and KWin survives the end of the wait. The
+    placed D is a frozen client, so only the 300 ms bound ends the wait,
+    and that end moves the cards to another zone window: a card still
+    built for the closed C then crashed KWin (a Repeater building a
+    delegate for a destroyed window, docs/kwin-notes.md)."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        order = offered(sb, caps, ["A"])
+        check(order == ["D", "C", "B"], "setup: cards %s, expected D, C, B" % order)
+        frozen = sb.clients[caps.index("D")]
+        since = len(sb.log_text())
+        os.kill(frozen.pid, signal.SIGSTOP)
+        try:
+            sb.pointer.move(*assist_card_centre(aw["topRight"], 3, 0))
+            time.sleep(0.1)
+            sb.pointer.button(True)
+            time.sleep(0.03)
+            sb.pointer.button(False)
+            # About 50 ms into D's wait (300 ms at most).
+            time.sleep(0.05)
+            sb.probe("win('C').closeWindow(); return 1")
+            time.sleep(0.8)
+            lines = assist_lines(sb, since)
+            check(lines[:1] == ["place topRight tiled"], "setup: D's card placed %s" % lines)
+            # The wait's end works the offer out again (logged), or KWin
+            # dies on it (KCrash may hold the process a moment).
+            wait_for(lambda: not kwin_alive(sb) or "[kde-snap-overlay] assist offer" in sb.log_text()[since:], 5)
+            time.sleep(0.3)
+            check(kwin_alive(sb), "KWin died (exit %s) when D's arrival wait ended after the offered C closed in it"
+                  % sb.procs[1].poll())
+            check(not near(rect(sb.window("D")["geo"]), zone_rect(g, "topRight")),
+                  "setup: the frozen D filled its tile, so no arrival wait ran")
+            # C closed inside D's wait: its removal is logged before the
+            # offer worked out when the wait ended.
+            log = sb.log_text()[since:]
+            removed = log.find("[kde-snap-overlay] sizes removed")
+            check(0 <= removed < log.find("[kde-snap-overlay] assist offer"),
+                  "setup: C did not close inside D's arrival wait (log %s)" % assist_lines(sb, since))
+        finally:
+            os.kill(frozen.pid, signal.SIGCONT)
+        time.sleep(0.5)
+        check(kwin_alive(sb), "KWin died (exit %s) after D's client was thawed" % sb.procs[1].poll())
+        check(sb.window("C") is None, "setup: C did not close")
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "after D's arrival wait: assist windows %s, expected bottomLeft and bottomRight" % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", [])], "after the offered C closed and D's wait ended")
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_placed_offered_closes_during_arrival(sb_factory):
+    """A placed window that left its zone, and so is offered again, closing
+    while another placement's arrival wait runs leaves the cards at once,
+    and KWin survives the end of the wait. C is placed top-right, then its
+    app maximizes it (KWin untiles it): its zone lights again and C has a
+    card while it is still placed. The frozen D is picked into that zone and
+    C closes inside D's wait: C's card was kept until the wait ended, and
+    the cards moving to another zone window then crashed KWin (a Repeater
+    building a delegate for a destroyed window, docs/kwin-notes.md)."""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        pick_offered(sb, aw["topRight"], "C")
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "setup: C not placed (log %s)" % assist_lines(sb, 0))
+        sb.probe("win('C').setMaximize(true, true); return 1")
+        aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
+        check(aw is not None, "setup: C maximized, its zone not lit again: %s" % sorted(assist_windows(sb)))
+        offer_is(sb, [("C", []), ("D", []), ("B", [])], "setup: C maximized")
+        frozen = sb.clients[caps.index("D")]
+        since = len(sb.log_text())
+        os.kill(frozen.pid, signal.SIGSTOP)
+        try:
+            sb.pointer.move(*assist_card_centre(aw["topRight"], 3, 1))
+            time.sleep(0.1)
+            sb.pointer.button(True)
+            time.sleep(0.03)
+            sb.pointer.button(False)
+            # About 50 ms into D's wait (300 ms at most).
+            time.sleep(0.05)
+            sb.probe("win('C').closeWindow(); return 1")
+            time.sleep(0.8)
+            lines = assist_lines(sb, since)
+            check(lines[:1] == ["place topRight tiled"], "setup: D's card placed %s" % lines)
+            wait_for(lambda: not kwin_alive(sb) or "[kde-snap-overlay] assist offer" in sb.log_text()[since:], 5)
+            time.sleep(0.3)
+            check(kwin_alive(sb), "KWin died (exit %s) when D's arrival wait ended after the placed, offered C "
+                  "closed in it" % sb.procs[1].poll())
+            check(not near(rect(sb.window("D")["geo"]), zone_rect(g, "topRight")),
+                  "setup: the frozen D filled its tile, so no arrival wait ran")
+            log = sb.log_text()[since:]
+            removed = log.find("[kde-snap-overlay] sizes removed")
+            check(0 <= removed < log.find("[kde-snap-overlay] assist offer"),
+                  "setup: C did not close inside D's arrival wait (log %s)" % assist_lines(sb, since))
+        finally:
+            os.kill(frozen.pid, signal.SIGCONT)
+        time.sleep(0.5)
+        check(kwin_alive(sb), "KWin died (exit %s) after D's client was thawed" % sb.procs[1].poll())
+        check(sb.window("C") is None, "setup: C did not close")
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+              "after D's arrival wait: assist windows %s, expected bottomLeft and bottomRight" % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", [])], "after the placed, offered C closed and D's wait ended")
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_next_monitor_slow_client(sb_factory):
+    """A snap that sends a window on to the next monitor opens the assist
+    there even when the app is slower than the 150 ms settle wait. Meta+Right
+    on a window tiled right sends it to the left half of the monitor to the
+    right, a scaled one (another size), so KWin moves its output only once
+    the client acks the new size; frozen 400 ms, it still showed the old
+    monitor when the assist opened, which offered that monitor's windows.
+    The monitor is the one the tile tree covers."""
+    with sb_factory(outputs=2, script_config=ASSIST_ON) as sb:
+        sb.layout(**{"Virtual-1": {"scale": 1.5}})
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        check(g1[2] != g0[2], "setup: Virtual-1 is not another size (%s)" % (g1,))
+        sb.open_window("D", g1[0] + 200, g1[1] + 100, 500, 300)
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        check(sb.window("D")["output"] == "Virtual-1" and sb.window("B")["output"] == "Virtual-0",
+              "setup: D not on Virtual-1 or B not on Virtual-0")
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g0, "right")), "setup: Meta+Right did not tile A right")
+        check(assist_on(sb, ["left"]) is not None, "setup: no assist after the first snap")
+        since = len(sb.log_text())
+        frozen = sb.clients[2]
+        os.kill(frozen.pid, signal.SIGSTOP)
+        try:
+            sb.shortcut(KEY_LEFTMETA, KEY_RIGHT, settle=0)
+            time.sleep(0.4)
+            a = sb.window("A")
+            check(a["output"] == "Virtual-0", "setup: A's output followed before its client acked (%s)" % a["output"])
+        finally:
+            os.kill(frozen.pid, signal.SIGCONT)
+        a = wait_for(lambda: (lambda w: w if w["output"] == "Virtual-1" else None)(sb.window("A")))
+        check(a is not None and near(rect(a["geo"]), zone_rect(g1, "left")),
+              "setup: A did not reach Virtual-1's left half (%s)" % sb.window("A"))
+        opens = [line for line in assist_lines(sb, since) if line.startswith("open ")]
+        check(len(opens) == 1 and "screen=Virtual-1" in opens[0],
+              "the snap to Virtual-1 opened %s, expected one assist there" % opens)
+        aw = assist_on(sb, ["right"])
+        check(aw is not None and near(rect(aw["right"]["geo"]), lit_rect(g1, "right")),
+              "assist windows %s, expected Virtual-1's right half lit at %s"
+              % ({k: v["geo"] for k, v in assist_windows(sb).items()}, lit_rect(g1, "right")))
+        offer_is(sb, [("D", [])], "cards for the snap to Virtual-1")
+        check(assist_desktops(sb).get("right", (None, None))[1] == "Virtual-1",
+              "the lit zone is on %s" % (assist_desktops(sb).get("right"),))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+BTN_RIGHT = 0x111
+
+
+def s_assist_follows_split_resize(sb_factory):
+    """The lit zone follows a split moved while the assist is open. With A
+    on the left half and the right half lit, A is resized wider with
+    Meta+right-drag (KWin moves the shared split, Tile::resizeFromGravity):
+    the lit zone must cover the new right tile, inset as always, and not
+    the 136 px of A it covered before; a card placed then fills that tile.
+    The same for the other split: A on the top half (Meta+Up) made taller
+    from its bottom edge, the bottom half lit."""
+    gap, half = ASSIST_ZONE_GAP, ASSIST_ZONE_GAP // 2
+    # (snap key, lit zone, drag start, drag step, A's tile grown along x?)
+    for key, zone, (x0, y0), (dx, dy), across in ((KEY_LEFT, "right", (850, 540), (250, 0), True),
+                                                   (KEY_UP, "bottom", (960, 480), (0, 250), False)):
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g = screen_of(sb, "Virtual-0")
+            sb.open_window("B", 1000, 300, 700, 450)
+            sb.open_window("C", 1100, 400, 700, 450)
+            sb.open_window("A", 200, 250, 700, 450)
+            sb.shortcut(KEY_LEFTMETA, key)
+            aw = assist_on(sb, [zone])
+            check(aw is not None, "setup: no assist on the %s half: %s" % (zone, sorted(assist_windows(sb))))
+            since = len(sb.log_text())
+            p = sb.pointer
+            p.move(x0, y0)
+            time.sleep(0.1)
+            p.key(True, KEY_LEFTMETA)
+            time.sleep(0.05)
+            p.button(True, BTN_RIGHT)
+            time.sleep(0.1)
+            for i in range(1, 13):
+                p.move(x0 + dx * i / 12, y0 + dy * i / 12)
+                time.sleep(0.02)
+            time.sleep(0.2)
+            p.button(False, BTN_RIGHT)
+            time.sleep(0.05)
+            p.key(False, KEY_LEFTMETA)
+            time.sleep(0.5)
+            a = sb.window("A")
+            check(a["tile"] is not None and (a["tile"]["w"] > 1050 if across else a["tile"]["h"] > 700),
+                  "setup: the resize did not move the %s split (A's tile %s)" % (zone, a["tile"]))
+            check(not [line for line in assist_lines(sb, since) if line.startswith("end ")],
+                  "setup: the resize ended the assist: %s" % assist_lines(sb, since))
+            if across:
+                split = a["tile"]["x"] + a["tile"]["w"]
+                want = (split + half, g[1] + gap, g[0] + g[2] - gap - (split + half), g[3] - 2 * gap)
+                tile = (split, g[1], g[0] + g[2] - split, g[3])
+            else:
+                split = a["tile"]["y"] + a["tile"]["h"]
+                want = (g[0] + gap, split + half, g[2] - 2 * gap, g[1] + g[3] - gap - (split + half))
+                tile = (g[0], split, g[2], g[1] + g[3] - split)
+            aw = wait_for(lambda: (lambda w: w if zone in w and near(rect(w[zone]["geo"]), want) else None)(
+                assist_windows(sb)))
+            check(aw is not None, "after the split moved to %d: the lit %s at %s, expected %s"
+                  % (split, zone, (assist_windows(sb).get(zone) or {}).get("geo"), want))
+            cards = [c for c, _ in assist_offers(sb)[-1]]
+            click(sb, *assist_card_centre(aw[zone], len(cards), 0))
+            placed = sb.window(cards[0])
+            check(placed["tile"] is not None and near(rect(placed["tile"]), tile),
+                  "%s placed in %s, expected the %s tile %s" % (cards[0], placed["tile"], zone, tile))
+            check(active_caption(sb) in ("A", cards[0]), "%s became active" % active_caption(sb))
+            check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+KEEP_B_MAXIMIZED = """[General]
+count=1
+rules=1
+
+[1]
+Description=keep B maximized
+title=B
+titlematch=1
+maximizehoriz=true
+maximizehorizrule=2
+maximizevert=true
+maximizevertrule=2
+"""
+
+
+def s_assist_rule_kept_maximized_refused(sb_factory):
+    """A window a rule keeps maximized is refused like any window KWin will
+    not tile: Tile::manage lists it and returns true, but Window::requestTile
+    keeps the rule's maximize mode and tiles nothing. The assist must not
+    report it placed: it drops the listing, takes the card away and stays
+    open for the rest; a later snap then finds the right half empty. A
+    window KWin maximized (no rule) is still placed: its maximize mode
+    changes only when the client acks, after the placement."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("C", 1100, 400, 600, 400)
+        sb.open_window("B", 1000, 300, 700, 450)
+        (sb.root / "config" / "kwinrulesrc").write_text(KEEP_B_MAXIMIZED)
+        sb.reconfigure()
+        check(wait_for(lambda: sb.window("B")["geo"]["w"] == g[2]), "setup: the rule did not maximize B (%s)"
+              % sb.window("B")["geo"])
+        sb.open_window("A", 200, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "setup: no assist on the right half: %s" % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", []), ("C", [])], "setup")
+        since = len(sb.log_text())
+        pick_offered(sb, aw["right"], "B")
+        time.sleep(0.5)
+        lines = assist_lines(sb, since)
+        b = sb.window("B")
+        listed = sb.probe("var ts = win('A').tile.parent.tiles; var r = []; for (var i = 0; i < ts.length; i++)"
+                          " r = r.concat(ts[i].windows.map(function (w) { return w.caption })); return r")["result"]
+        check(b["geo"]["w"] == g[2] and b["tile"] is None, "setup: B left its maximized state (%s, tile %s)"
+              % (b["geo"], b["tile"]))
+        check(lines == ["place right refused by KWin"], "B kept maximized was reported %s, expected refused" % lines)
+        check("B" not in listed, "the quick tiles still list B: %s" % listed)
+        offer_is(sb, [("C", [])], "after B was refused")
+        check(set(assist_windows(sb)) == {"right"}, "assist windows %s, expected the right half still lit"
+              % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        # A later snap: no stale listing of B occupies the right half.
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_left(sb)), "setup: a click on the empty zone did not end the assist")
+        sb.probe("win('C').setMaximize(true, true); return 1")
+        check(wait_for(lambda: sb.window("C")["geo"]["w"] == g[2]), "setup: C was not maximized (%s)"
+              % sb.window("C")["geo"])
+        sb.probe("workspace.activeWindow = win('A'); return 1")
+        since = len(sb.log_text())
+        sb.shortcut(KEY_LEFTMETA, KEY_UP)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "topLeft")), "setup: Meta+Up did not tile A top-left")
+        aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
+        check(aw is not None, "after Meta+Up: assist windows %s (log %s), expected the three other quarters"
+              % (sorted(assist_windows(sb)), assist_lines(sb, since)))
+        # C, maximized by KWin and no rule, is placed like any window.
+        since = len(sb.log_text())
+        pick_offered(sb, aw["topRight"], "C")
+        check(wait_for(lambda: near(rect(sb.window("C")["geo"]), zone_rect(g, "topRight"))),
+              "C, maximized without a rule, was not tiled top-right (%s, log %s)"
+              % (sb.window("C")["geo"], assist_lines(sb, since)))
+        check(assist_lines(sb, since)[:1] == ["place topRight tiled"],
+              "C, maximized without a rule, was reported %s, expected placed" % assist_lines(sb, since))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_occupier_leaves_relights(sb_factory):
+    """A zone emptied while the assist is open by a window it neither
+    offered nor placed lights again, and a window uncovered meanwhile
+    counts as shown. P tiled top-right holds that quarter (only
+    bottom-right lit): P minimized by its app lights the whole right half;
+    with B under P on the right half, P closing uncovers B, which then
+    fills the half, so nothing is left to light and the assist ends,
+    activating nothing. A placed window maximized by its app empties its
+    zone again too."""
+    with sb_factory(outputs=1) as sb:
+        _tiled_top_right(sb)
+        _snap_left_beside_p(sb)
+        sb.probe("win('P').minimized = true; return 1")
+        check(assist_on(sb, ["right"]) is not None,
+              "after P (top-right, not offered) was minimized: assist windows %s, expected the whole right half lit"
+              % sorted(assist_windows(sb)))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1000, 300, 700, 450)
+        sb.probe("workspace.activeWindow = win('B'); workspace.slotWindowQuickTileRight(); return 1")
+        sb.open_window("P", 1000, 60, 800, 400)
+        sb.probe("workspace.activeWindow = win('P'); workspace.slotWindowQuickTileTopRight(); return 1")
+        sb.settle(0.3)
+        check(near(rect(sb.window("B")["geo"]), zone_rect(g, "right"))
+              and near(rect(sb.window("P")["geo"]), zone_rect(g, "topRight")), "setup: B not right or P not top-right")
+        sb.set_script_config(snapAssist="true")
+        sb.reconfigure()
+        sb.open_window("C", 100, 600, 700, 400)
+        sb.open_window("A", 300, 250, 500, 350)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["bottomRight"]) is not None, "setup: assist windows %s, expected bottomRight (B covered)"
+              % sorted(assist_windows(sb)))
+        offer_is(sb, [("C", []), ("B", [])], "setup: B covered is offered")
+        since = len(sb.log_text())
+        sb.clients[1].terminate()
+        check(wait_for(lambda: sb.window("P") is None), "setup: P did not close")
+        check(wait_for(lambda: not assist_left(sb)),
+              "after P closed, uncovering B on the right half: assist windows %s, expected none (log %s)"
+              % (sorted(assist_windows(sb)), assist_lines(sb, since)))
+        check(assist_lines(sb, since) == ["end empty"], "expected 'assist end empty': %s" % assist_lines(sb, since))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        placed = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+        check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None, "setup: assist windows %s after the pick"
+              % sorted(assist_windows(sb)))
+        sb.probe("win(%s).setMaximize(true, true); return 1" % json.dumps(placed))
+        check(wait_for(lambda: sb.window(placed)["tile"] is None), "setup: the maximized %s kept its tile" % placed)
+        check(assist_on(sb, ["topRight", "bottomLeft", "bottomRight"]) is not None,
+              "after the placed %s was maximized by its app: assist windows %s, expected its zone lit again"
+              % (placed, sorted(assist_windows(sb))))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_placed_focused_closes(sb_factory):
+    """A placed window that took the focus, then closes, lights its zone
+    again and the assist stays open: KWin hands the focus to the snapped
+    window first (activateNextWindow), which is no focus change of the
+    user's. A click into the snapped window while a placed one has the
+    focus still ends it ("focus")."""
+    caps = ["B", "C", "D", "A"]
+    for action in ("close", "click"):
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+            placed = pick_card(sb, caps, ["A"], aw["topRight"], 3)
+            check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None, "setup %s: assist windows %s after the pick"
+                  % (action, sorted(assist_windows(sb))))
+            tr = zone_rect(g, "topRight")
+            click(sb, tr[0] + tr[2] / 2, tr[1] + tr[3] / 2)
+            check(active_caption(sb) == placed, "setup %s: a click did not focus the placed %s (%s)"
+                  % (action, placed, active_caption(sb)))
+            since = len(sb.log_text())
+            check(set(assist_windows(sb)) == {"bottomLeft", "bottomRight"}, "setup %s: the click ended the assist: %s"
+                  % (action, assist_lines(sb, since)))
+            if action == "close":
+                sb.probe("win(%s).closeWindow(); return 1" % json.dumps(placed))
+            else:
+                tl = zone_rect(g, "topLeft")
+                click(sb, tl[0] + tl[2] / 2, tl[1] + tl[3] / 2)
+            time.sleep(0.5)
+            lines = assist_lines(sb, since)
+            if action == "click":
+                check(lines == ["end focus"] and not assist_left(sb),
+                      "a click into the snapped A while %s had the focus: %s, assist windows %s, expected it to end"
+                      % (placed, lines, assist_left(sb)))
+                continue
+            check(active_caption(sb) == "A", "setup %s: KWin handed the focus to %s, not A" % (action, active_caption(sb)))
+            check(not [line for line in lines if line.startswith("end ")],
+                  "the placed %s that had the focus closed: the assist ended (%s)" % (placed, lines))
+            check(assist_on(sb, ["topRight", "bottomLeft", "bottomRight"]) is not None,
+                  "after the focused %s closed: assist windows %s, expected its zone lit again"
+                  % (placed, sorted(assist_windows(sb))))
+            check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_reconfigure_refreshes_offer(sb_factory):
+    """A reconfigure that changes snapAssistScope or snapAssistMinimized
+    while the assist is open changes its cards at once: E on desktop 2 is
+    offered once the scope is widened to any desktop, and the minimized F
+    once minimized windows are allowed."""
+    with sb_factory(outputs=1, desktops=2, script_config=ASSIST_ON) as sb:
+        sb.open_window("F", 1300, 600, 500, 350)
+        sb.open_window("E", 1200, 500, 600, 400)
+        sb.probe("win('E').desktops = [workspace.desktops[1]]; win('F').minimized = true; return 1")
+        sb.open_window("B", 1000, 300, 700, 450)
+        sb.open_window("A", 200, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: no assist on the right half")
+        offer_is(sb, [("B", [])], "setup: the default scope")
+        sb.set_script_config(snapAssistScope="1")
+        sb.reconfigure()
+        offer_is(sb, [("B", []), ("E", ["Desktop 2"])], "after the scope was widened to any desktop")
+        sb.set_script_config(snapAssistMinimized="true")
+        sb.reconfigure()
+        offer_is(sb, [("B", []), ("E", ["Desktop 2"]), ("F", ["Minimized"])], "after minimized windows were allowed")
+        check(set(assist_windows(sb)) == {"right"} and active_caption(sb) == "A",
+              "assist windows %s, active %s" % (sorted(assist_windows(sb)), active_caption(sb)))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_new_window_offered(sb_factory):
+    """A window that opens during the assist without taking the focus
+    (focus stealing prevention at Extreme) is offered, as the scope covers
+    it; the assist stays open and nothing is activated. (With the default
+    focus settings a new window takes the focus, which ends the assist.)"""
+    with sb_factory(outputs=1, script_config=ASSIST_ON, windows_config={"FocusStealingPreventionLevel": "4"}) as sb:
+        sb.open_window("B", 1000, 300, 700, 450)
+        sb.open_window("A", 200, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: no assist on the right half")
+        offer_is(sb, [("B", [])], "setup")
+        since = len(sb.log_text())
+        # Not sb.open_window: it would activate N.
+        p = subprocess.Popen([QML, str(HERE / "window.qml"), "--", "N"], env=sb._env(),
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sb.clients.append(p)
+        check(wait_for(lambda: sb.window("N") is not None, 10), "setup: N did not open")
+        check(active_caption(sb) == "A", "setup: N took the focus (%s)" % active_caption(sb))
+        got = wait_for(lambda: (lambda o: o if o and "N" in [c for c, _ in o[-1]] else None)(assist_offers(sb)))
+        check(got is not None, "N opened during the assist: cards %s, expected N offered too"
+              % (assist_offers(sb) or [None])[-1])
+        check(sorted(c for c, _ in assist_offers(sb)[-1]) == ["B", "N"], "cards %s" % assist_offers(sb)[-1])
+        check(not [line for line in assist_lines(sb, since) if line.startswith("end ")] and active_caption(sb) == "A",
+              "the assist ended or the focus moved: %s, active %s" % (assist_lines(sb, since), active_caption(sb)))
+        check(set(assist_windows(sb)) == {"right"}, "assist windows %s" % sorted(assist_windows(sb)))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_dragged_window_closes(sb_factory):
+    """The window whose card is being dragged closes mid-drag: the cards are
+    rebuilt without it, the drag is dropped, and the release over a lit
+    zone places nothing; the assist stays open for the rest, with no
+    script error."""
+    caps = ["B", "C", "D", "A"]
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", zones)
+        dragged = offered(sb, caps, ["A"])[0]
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        since = len(sb.log_text())
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.probe("win(%s).closeWindow(); return 1" % json.dumps(dragged))
+        closed = wait_for(lambda: sb.window(dragged) is None)
+        sb.release()
+        check(closed, "setup: %s did not close" % dragged)
+        check(not [line for line in assist_lines(sb, since) if line.startswith(("place ", "end "))],
+              "the release after the dragged %s closed placed or ended something: %s"
+              % (dragged, assist_lines(sb, since)))
+        aw = assist_windows(sb)
+        check(set(aw) == set(zones), "assist windows %s, expected all three zones still lit and no copy" % sorted(aw))
+        offer_is(sb, [(c, []) for c in offered(sb, caps, ["A"])], "after the dragged window closed")
+        check(dragged not in [c for c, _ in assist_offers(sb)[-1]], "the closed %s is still offered" % dragged)
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_snapped_closes_mid_drag(sb_factory):
+    """The snapped window closes while a card is dragged: the assist ends
+    at once, its windows go while the button is still held, the release
+    places nothing and moves no window, with no script error. (It ends by
+    "focus": KWin hands the focus of the closing window on before it
+    announces the removal, which would end it as "snapped".)"""
+    caps = ["B", "C", "D", "A"]
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C", "D"], "A", "topLeft", ["topRight", "bottomLeft", "bottomRight"])
+        start = assist_card_centre(aw["topRight"], 3, 0)
+        target = centre({"geo": dict(zip("xywh", zone_rect(g, "bottomRight")))})
+        before = {c: rect(sb.window(c)["geo"]) for c in caps if c != "A"}
+        since = len(sb.log_text())
+        sb.drag([start, (start[0], start[1] + 200), target], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the drag")
+        sb.probe("win('A').closeWindow(); return 1")
+        check(wait_for(lambda: sb.window("A") is None), "setup: A did not close")
+        gone = wait_for(lambda: not assist_left(sb))
+        sb.release()
+        check(gone, "assist windows left with the snapped A closed mid-drag: %s" % assist_left(sb))
+        lines = assist_lines(sb, since)
+        check([line for line in lines if line.startswith(("place ", "end "))] in (["end focus"], ["end snapped"]),
+              "expected the assist to end (focus or snapped) and nothing placed: %s" % lines)
+        after = {c: rect(sb.window(c)["geo"]) for c in before}
+        check(after == before, "windows moved: %s -> %s" % (before, after))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_snapped_closes_in_settle(sb_factory):
+    """A window snapped and closed within the 150 ms settle wait opens no
+    assist and leaves no error; the next snap opens one as usual."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.watch_tiles()
+        since = len(sb.log_text())
+        # One probe: the snap's tile change and the close request run back
+        # to back; the client's close reaches KWin a few ms later.
+        sb.probe("workspace.activeWindow = win('A'); workspace.slotWindowQuickTileLeft();"
+                 " win('A').closeWindow(); return 1")
+        check(wait_for(lambda: sb.window("A") is None), "setup: A did not close")
+        log = sb.log_text()[since:]
+        check("KSOTILE A" in log and log.find("KSOTILE A") < log.find("sizes removed"),
+              "setup: A was not snapped before it closed (no KSOTILE A before its removal)")
+        time.sleep(0.8)
+        check(not assist_left(sb) and not assist_opens(sb),
+              "an assist opened for the snapped A that closed within the settle wait: %s, log %s"
+              % (assist_left(sb), assist_lines(sb, since)))
+        sb.probe("workspace.activeWindow = win('C'); return 1")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("C")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile C left")
+        check(assist_on(sb, ["right"]) is not None, "no assist after the next snap: %s" % assist_lines(sb, since))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_snapped_minimized_in_settle(sb_factory):
+    """A window snapped and minimized within the 150 ms settle wait opens no
+    assist (it would be open over a hidden window); the next snap opens one
+    as usual."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("C", 260, 200, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.watch_tiles()
+        since = len(sb.log_text())
+        # One probe: the snap's tile change and the minimize run back to back.
+        sb.probe("workspace.activeWindow = win('A'); workspace.slotWindowQuickTileLeft();"
+                 " win('A').minimized = true; return 1")
+        check(wait_for(lambda: not sb.window("A")["visible"]), "setup: A did not minimize")
+        log = sb.log_text()[since:]
+        check("KSOTILE A" in log and sb.window("A")["tile"] is not None, "setup: A was not snapped (no KSOTILE A)")
+        time.sleep(0.8)
+        check(not assist_left(sb) and not assist_opens(sb),
+              "an assist opened for the snapped A that was minimized within the settle wait: %s, log %s"
+              % (assist_left(sb), assist_lines(sb, since)))
+        sb.probe("workspace.activeWindow = win('C'); return 1")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("C")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile C left")
+        check(assist_on(sb, ["right"]) is not None, "no assist after the next snap: %s" % assist_lines(sb, since))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_setting_off_mid_assist(sb_factory):
+    """Snap Assist turned off by a reconfigure while an assist is open ends
+    it ("setting") with nothing placed or activated, and a snap opens none
+    while it is off; turned on again, the next snap opens one."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, ["B", "C"], "A", "left", ["right"])
+        since = len(sb.log_text())
+        sb.set_script_config(snapAssist="false")
+        sb.reconfigure()
+        check(wait_for(lambda: not assist_left(sb)), "assist windows left after the setting went off: %s"
+              % assist_left(sb))
+        check(assist_lines(sb, since) == ["end setting"], "expected only 'assist end setting': %s"
+              % assist_lines(sb, since))
+        check(active_caption(sb) == "A", "%s became active" % active_caption(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile A right")
+        time.sleep(0.8)
+        check(not assist_left(sb) and len(assist_opens(sb)) == 1, "an assist opened with the setting off: %s"
+              % assist_lines(sb, since))
+        sb.set_script_config(snapAssist="true")
+        sb.reconfigure()
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "no assist after the setting came back on: %s"
+              % assist_lines(sb, since))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_assist_setting_off_in_settle(sb_factory):
+    """Snap Assist turned off by a reconfigure that lands inside a snap's
+    150 ms settle wait: no assist opens. The snap is pressed 100 ms into
+    KWin's 200 ms reconfigure timer; the log must show it before the
+    reconfigure took effect (else the attempt is repeated)."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.watch_tiles()
+        attempts = []
+        for key, zone in ((KEY_LEFT, "left"), (KEY_RIGHT, "right"), (KEY_LEFT, "left")):
+            check(active_caption(sb) == "A", "setup: A is not the active window")
+            since = len(sb.log_text())
+            sb.set_script_config(snapAssist="false")
+            sb.reconfigure(during=lambda: (time.sleep(0.1), sb.shortcut(KEY_LEFTMETA, key, settle=0)))
+            time.sleep(0.8)
+            text = sb.log_text()[since:]
+            check(near(rect(sb.window("A")["geo"]), zone_rect(g, zone)), "setup: A not tiled %s" % zone)
+            snap_at = text.find("KSOTILE A")
+            fired_at = text.find(" fired", text.find("KSOCONFIG "))
+            open_at = text.find("[kde-snap-overlay] assist open")
+            attempts.append((snap_at, fired_at, open_at))
+            if 0 <= snap_at < fired_at and not (0 <= open_at < fired_at):
+                check(open_at < 0 and not assist_left(sb),
+                      "an assist opened after Snap Assist was turned off inside the settle wait: %s"
+                      % assist_lines(sb, since))
+                check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+                return
+            # Missed the wait (the snap after the reconfigure, or its assist
+            # before it): on again, and once more.
+            sb.set_script_config(snapAssist="true")
+            sb.reconfigure()
+            sb.probe("workspace.activeWindow = win('A'); return 1")
+        check(False, "setup: the snap never landed inside the reconfigure's settle wait (log offsets snap, reconfigure,"
+                     " open: %s)" % attempts)
+
+
+# ---- snap groups ----------------------------------------------------------------
+
+GROUPS_ON = {"snapGroups": "true"}
+GROUP_MARK = "[kde-snap-overlay] group raise "
+
+
+def group_raises(sb, since=0):
+    """The script's "group raise" debugLog lines after log offset `since`,
+    each "<trigger> + <members>"."""
+    return [line.split(GROUP_MARK, 1)[1].strip() for line in sb.log_text()[since:].splitlines()
+            if GROUP_MARK in line]
+
+
+def quick_tile(sb, caption, zone):
+    """Activate `caption` and quick-tile it into `zone` with KWin's own slot
+    (as Meta+arrow does: no restack), on the screen it is on."""
+    sb.probe("workspace.activeWindow = win(%s); workspace.slotWindowQuickTile%s(); return 1"
+             % (json.dumps(caption), zone[0].upper() + zone[1:]))
+    sb.settle(0.3)
+    w = sb.window(caption)
+    g = screen_of(sb, w["output"])
+    check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, zone)),
+          "setup: %s not tiled %s on %s (%s)" % (caption, zone, w["output"], w["geo"]))
+
+
+def over(g, zone, w=600, h=400):
+    """A floating window's (x, y, w, h) inside `zone` of the screen `g`,
+    clear of the zone's edges."""
+    zx, zy, zw, zh = zone_rect(g, zone)
+    return (zx + 100, zy + 120, min(w, zw - 200), min(h, zh - 200))
+
+
+def zone_centre(g, zone):
+    x, y, w, h = zone_rect(g, zone)
+    return (x + w / 2, y + h / 2)
+
+
+def _snapped_pair(sb, g, names="ABC", zones=("left", "right")):
+    """On the screen `g`: B quick-tiled into zones[1], A into zones[0], then
+    the floating C over B, on top and active (names: A, B, C)."""
+    a, b, c = names
+    sb.open_window(b, g[0] + 900, g[1] + 150, 700, 450)
+    quick_tile(sb, b, zones[1])
+    sb.open_window(a, g[0] + 200, g[1] + 150, 700, 450)
+    quick_tile(sb, a, zones[0])
+    sb.open_window(c, *over(g, zones[1]))
+    check(stacking(sb, names) == [b, a, c], "setup: stacking %s, expected %s" % (stacking(sb, names), [b, a, c]))
+    check(active_caption(sb) == c, "setup: %s is not the active window (%s)" % (c, active_caption(sb)))
+
+
+def _group_click(sb):
+    """s_group_raise_on_click on a started sandbox; returns the log offset
+    before the click."""
+    g = screen_of(sb, "Virtual-0")
+    _snapped_pair(sb, g)
+    check(not group_raises(sb), "setup: a group came up while the windows were opened and snapped: %s"
+          % group_raises(sb))
+    sb.watch_activations()
+    since = len(sb.log_text())
+    click(sb, *zone_centre(g, "left"))
+    check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+          "clicking A left B under C: stacking %s, expected C, B, A (bottom first)" % stacking(sb, "ABC"))
+    check(active_caption(sb) == "A", "active %s, expected the clicked A" % active_caption(sb))
+    check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected one, A + 1" % group_raises(sb, since))
+    acts = sb.activations(since)
+    check(acts and acts[-1] == "A" and "B" not in acts, "activated %s, expected A alone (B never)" % acts)
+    return since
+
+
+def s_group_raise_on_click(sb_factory):
+    """Snap groups: A left, B right, a floating C over B. A click on A
+    brings B up right behind it, over C: A is active and B was never
+    activated."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        _group_click(sb)
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_group_ffm_hover_no_raise(sb_factory):
+    """Snap groups with focus follows mouse: B right under a floating C, A
+    left on top. The pointer resting on C, then on A, gives each the focus
+    without raising it, so nothing comes up, though A is on top with C
+    between it and B."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON, windows_config={"FocusPolicy": "FocusFollowsMouse"}) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 900, 150, 700, 450)
+        quick_tile(sb, "B", "right")
+        sb.open_window("C", *over(g, "right"))
+        sb.open_window("A", 200, 150, 700, 450)
+        quick_tile(sb, "A", "left")
+        check(stacking(sb, "ABC") == ["B", "C", "A"], "setup: stacking %s" % stacking(sb, "ABC"))
+        since = len(sb.log_text())
+        sb.hover(*centre(sb.window("C")), ms=600, steps=12)
+        time.sleep(0.5)
+        check(active_caption(sb) == "C", "setup: focus follows mouse did not activate C (active %s)"
+              % active_caption(sb))
+        sb.hover(*zone_centre(g, "left"), ms=600, steps=12)
+        time.sleep(0.5)
+        check(active_caption(sb) == "A", "setup: focus follows mouse did not activate A (active %s)"
+              % active_caption(sb))
+        check(stacking(sb, "ABC") == ["B", "C", "A"], "the pointer resting on C, then A restacked: %s, expected"
+              " B, C, A (bottom first)" % stacking(sb, "ABC"))
+        check(not group_raises(sb, since), "the pointer resting on A brought a group up: %s" % group_raises(sb, since))
+
+
+def s_group_covered_layer(sb_factory):
+    """Snap groups, the owner's layered case: A left, C right, D top-left
+    over A and a floating F across A's lower half and C. A click on D
+    brings up C, its visible top layer, over F; A, covered by D, stays
+    where it was, under F."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        for caption, zone in (("A", "left"), ("C", "right"), ("D", "topLeft")):
+            sb.open_window(caption, 200, 150, 700, 450)
+            quick_tile(sb, caption, zone)
+        sb.open_window("F", 760, 600, 500, 380)
+        check(stacking(sb, "ACDF") == ["A", "C", "D", "F"], "setup: stacking %s" % stacking(sb, "ACDF"))
+        since = len(sb.log_text())
+        click(sb, 300, 270)
+        check(active_caption(sb) == "D", "setup: the click did not activate D (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ACDF") == ["A", "F", "C", "D"]),
+              "after the click on D: stacking %s, expected A, F, C, D (C over F; A, covered by D, not raised)"
+              % stacking(sb, "ACDF"))
+        check(group_raises(sb, since) == ["D + 1"], "group raise lines %s, expected D + 1" % group_raises(sb, since))
+
+
+def _set_desktop(sb, screen, desktop):
+    sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[%d], workspace.screens[%d]); return 1"
+             % (desktop, screen))
+    sb.settle(0.4)
+
+
+def s_group_other_desktop_untouched(sb_factory):
+    """Snap groups with per-output desktops on two screens: a click on A
+    (top-left, desktop 1 of Virtual-0) brings B (top-right) up over C and
+    leaves the windows snapped on Virtual-0's desktop 2 (X bottom-left, Y
+    bottom-right under a floating Z) and on Virtual-1 where they are.
+    Switching Virtual-0 to desktop 2 then hands the focus to Y, its last
+    active window, without raising it: nothing comes up and nothing on
+    Virtual-1 moves."""
+    with sb_factory(outputs=2, desktops=2, script_config=GROUPS_ON,
+                    windows_config={"PerOutputVirtualDesktops": "true"}) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.hover(g0[0] + 960, g0[1] + 900)
+        _set_desktop(sb, 0, 1)
+        sb.open_window("Y", 900, 150, 700, 450)
+        quick_tile(sb, "Y", "bottomRight")
+        sb.open_window("X", 200, 150, 700, 450)
+        quick_tile(sb, "X", "bottomLeft")
+        sb.open_window("Z", *over(g0, "bottomRight", h=300))
+        # Y last active, under Z.
+        sb.probe("workspace.activeWindow = win('Y'); workspace.raiseWindow(win('Z')); return 1")
+        sb.settle(0.3)
+        check(stacking(sb, "XYZ") == ["X", "Y", "Z"] and active_caption(sb) == "Y",
+              "setup: desktop 2 stacking %s, active %s" % (stacking(sb, "XYZ"), active_caption(sb)))
+        _set_desktop(sb, 0, 0)
+        _snapped_pair(sb, g0, zones=("topLeft", "topRight"))
+        _snapped_pair(sb, g1, names="PQR", zones=("bottomLeft", "bottomRight"))
+        where = {c: (sb.window(c)["output"], sb.window(c)["desktops"]) for c in "ABCPQRXYZ"}
+        want = dict([(c, ("Virtual-0", ["Desktop 1"])) for c in "ABC"] + [(c, ("Virtual-1", ["Desktop 1"])) for c in "PQR"]
+                    + [(c, ("Virtual-0", ["Desktop 2"])) for c in "XYZ"])
+        check(where == want, "setup: windows at %s" % where)
+        before = {c: rect(sb.window(c)["geo"]) for c in "PQRXYZ"}
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g0, "topLeft"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+              "clicking A left B under C: %s" % stacking(sb, "ABC"))
+        check(stacking(sb, "XYZ") == ["X", "Y", "Z"] and stacking(sb, "PQR") == ["Q", "P", "R"],
+              "the group raise on desktop 1 moved others: desktop 2 %s (expected X, Y, Z), Virtual-1 %s"
+              " (expected Q, P, R)" % (stacking(sb, "XYZ"), stacking(sb, "PQR")))
+        check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
+        # Virtual-0 (the pointer's screen) switches to desktop 2.
+        order = stacking(sb, "ABCPQRXYZ")
+        since = len(sb.log_text())
+        _set_desktop(sb, 0, 1)
+        time.sleep(0.4)
+        check(active_caption(sb) == "Y", "setup: switching to desktop 2 activated %s, expected Y (its last active)"
+              % active_caption(sb))
+        check(stacking(sb, "ABCPQRXYZ") == order and not group_raises(sb, since),
+              "the desktop switch restacked: %s, expected %s; group raise lines %s"
+              % (stacking(sb, "ABCPQRXYZ"), order, group_raises(sb, since)))
+        check({c: rect(sb.window(c)["geo"]) for c in "PQRXYZ"} == before,
+              "windows moved: %s, expected %s" % ({c: rect(sb.window(c)["geo"]) for c in "PQRXYZ"}, before))
+
+
+def s_group_other_screen_untouched(sb_factory):
+    """Snap groups on two screens sharing one desktop: a click on A
+    (top-left on Virtual-0) brings B up over C there and leaves the windows
+    snapped on Virtual-1 (P bottom-left, Q bottom-right under a floating R)
+    where they are, though their zones would join A's top layer."""
+    with sb_factory(outputs=2, script_config=GROUPS_ON) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        _snapped_pair(sb, g1, names="PQR", zones=("bottomLeft", "bottomRight"))
+        _snapped_pair(sb, g0, zones=("topLeft", "topRight"))
+        check(all(sb.window(c)["output"] == "Virtual-1" for c in "PQR"), "setup: P, Q, R not on Virtual-1")
+        before = {c: rect(sb.window(c)["geo"]) for c in "PQR"}
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g0, "topLeft"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+              "clicking A left B under C: %s" % stacking(sb, "ABC"))
+        check(stacking(sb, "PQR") == ["Q", "P", "R"] and {c: rect(sb.window(c)["geo"]) for c in "PQR"} == before,
+              "the group raise on Virtual-0 moved Virtual-1's windows: %s, expected Q, P, R" % stacking(sb, "PQR"))
+        check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
+
+
+def s_group_keep_above_stays(sb_factory):
+    """Snap groups: a keep-above floating K over B stays above it when a
+    click on A brings B up over the floating C."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _snapped_pair(sb, g)
+        x, y, w, h = over(g, "right")
+        sb.open_window("K", x + 150, y + 100, 400, 300)
+        sb.probe("win('K').keepAbove = true; return 1")
+        sb.settle(0.2)
+        check(stacking(sb, "ABCK") == ["B", "A", "C", "K"], "setup: stacking %s" % stacking(sb, "ABCK"))
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g, "left"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        check(wait_for(lambda: stacking(sb, "ABC") == ["C", "B", "A"]),
+              "clicking A left B under C: %s" % stacking(sb, "ABCK"))
+        check(stacking(sb, "ABCK") == ["C", "B", "A", "K"], "the keep-above K did not stay on top: %s"
+              % stacking(sb, "ABCK"))
+        check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
+
+
+def s_group_off_by_default(sb_factory):
+    """Snap groups are off by default: with the setting unset, a click on A
+    raises A alone and C stays over B."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _snapped_pair(sb, g)
+        click(sb, *zone_centre(g, "left"))
+        check(active_caption(sb) == "A", "setup: the click did not activate A (active %s)" % active_caption(sb))
+        time.sleep(0.5)
+        check(stacking(sb, "ABC") == ["B", "C", "A"], "with the setting unset: stacking %s, expected B, C, A"
+              % stacking(sb, "ABC"))
+        check(not group_raises(sb), "group raise lines with the setting unset: %s" % group_raises(sb))
+
+
+def s_group_no_raise_on_side_effects(sb_factory):
+    """Snap groups bring nothing up as a side effect. B left under a
+    floating C, A right on top: closing a floating E over A (the focus
+    falls back to A, unraised), Meta+Right on a floating F, a popup drop of
+    a floating G onto the right half, and (in a second sandbox, Snap Assist
+    on) a Snap Assist finish each leave B under C."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        quick_tile(sb, "B", "left")
+        sb.open_window("C", *over(g, "left"))
+        sb.open_window("A", 900, 150, 700, 450)
+        # A snapped (KWin's slot, as Meta+Right) on top, with C between it and B.
+        quick_tile(sb, "A", "right")
+        time.sleep(0.4)
+        check(stacking(sb, "ABC") == ["B", "C", "A"] and not group_raises(sb),
+              "snapping A brought a group up: stacking %s, group raise lines %s" % (stacking(sb, "ABC"), group_raises(sb)))
+        sb.open_window("E", *over(g, "right"))
+        check(stacking(sb, "ABCE") == ["B", "C", "A", "E"] and active_caption(sb) == "E",
+              "setup: stacking %s, active %s" % (stacking(sb, "ABCE"), active_caption(sb)))
+        # Closing E: KWin hands the focus to A (requestFocus, no raise).
+        sb.probe("win('E').closeWindow(); return 1")
+        check(wait_for(lambda: sb.window("E") is None), "setup: E did not close")
+        time.sleep(0.4)
+        check(active_caption(sb) == "A", "setup: closing E handed the focus to %s, expected A" % active_caption(sb))
+        check(stacking(sb, "ABC") == ["B", "C", "A"] and not group_raises(sb),
+              "closing E brought a group up: stacking %s, group raise lines %s" % (stacking(sb, "ABC"), group_raises(sb)))
+        # Meta+Right on a floating F: a fresh snap, no restack.
+        sb.open_window("F", 1100, 300, 600, 400)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("F")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile F right (%s)"
+              % sb.window("F")["geo"])
+        time.sleep(0.4)
+        check(stacking(sb, "ABCF") == ["B", "C", "A", "F"] and not group_raises(sb),
+              "Meta+Right on F brought a group up: stacking %s, group raise lines %s"
+              % (stacking(sb, "ABCF"), group_raises(sb)))
+        # A popup drop of a floating G onto the right half.
+        sb.open_window("G", 1000, 300, 600, 400)
+        snap_via_popup(sb, "G", titlebar(sb, "G"), (g[0] + g[2] / 2, 40), "right", "group-drop")
+        check(near(rect(sb.window("G")["geo"]), zone_rect(g, "right")) and sb.window("G")["tile"] is not None,
+              "setup: the popup drop did not tile G right (%s)" % sb.window("G")["geo"])
+        time.sleep(0.4)
+        check(stacking(sb, "ABCFG") == ["B", "C", "A", "F", "G"] and not group_raises(sb),
+              "the popup drop of G brought a group up: stacking %s, group raise lines %s"
+              % (stacking(sb, "ABCFG"), group_raises(sb)))
+    # A Snap Assist finish: B bottom-right under a floating C, A snapped
+    # top-left opens the assist on top-right and bottom-left; D and E are
+    # placed there, the assist is done and activates E.
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 900, 500, 700, 450)
+        quick_tile(sb, "B", "bottomRight")
+        sb.open_window("C", *over(g, "bottomRight", h=300))
+        sb.set_script_config(snapAssist="true")
+        sb.reconfigure()
+        sb.open_window("D", 300, 200, 500, 350)
+        sb.open_window("E", 400, 300, 500, 350)
+        sb.open_window("A", 200, 150, 700, 450)
+        quick_tile(sb, "A", "topLeft")
+        aw = assist_on(sb, ["topRight", "bottomLeft"])
+        check(aw is not None, "setup: assist windows %s, expected topRight and bottomLeft" % sorted(assist_windows(sb)))
+        pick_offered(sb, aw["topRight"], "D")
+        check(wait_for(lambda: near(rect(sb.window("D")["geo"]), zone_rect(g, "topRight"))),
+              "setup: D not placed top-right (%s)" % sb.window("D")["geo"])
+        aw = assist_on(sb, ["bottomLeft"])
+        check(aw is not None, "setup: assist windows %s, expected bottomLeft" % sorted(assist_windows(sb)))
+        since = len(sb.log_text())
+        pick_offered(sb, aw["bottomLeft"], "E")
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open with every zone filled")
+        time.sleep(0.4)
+        check(any(line == "end done" for line in assist_lines(sb, since)),
+              "setup: the assist did not end done: %s" % assist_lines(sb, since))
+        check(stacking(sb, "BC") == ["B", "C"] and not group_raises(sb),
+              "the Snap Assist finish brought a group up: stacking %s, group raise lines %s"
+              % (stacking(sb, "ABCDE"), group_raises(sb)))
+        check(active_caption(sb) == "E", "setup: the assist finish activated %s, expected E" % active_caption(sb))
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -713,6 +4092,13 @@ SCENARIOS = [
     s_retracted_never_visible,
     s_peek_unchanged,
     s_band_hugs_popup,
+    s_half_quarters_card,
+    s_seven_cards_band,
+    s_rows_on_narrow_screen,
+    s_settings_apply_on_reconfigure,
+    s_settings_extremes,
+    s_card_order,
+    s_none_closes_up,
     s_no_shadow_line,
     s_first_drag_no_flash,
     s_escape_never_snaps,
@@ -727,6 +4113,82 @@ SCENARIOS = [
     s_desktop_switch_other_monitor,
     s_hotplug_mid_drag,
     s_meta_drag_cross,
+    s_edge_highlight_ours,
+    s_edge_highlight_dim_inactive,
+    s_edge_highlight_script_removed,
+    s_edge_highlight_default,
+    s_edge_highlight_second_monitor,
+    s_assist_popup_columns,
+    s_assist_quadrants_moves_on,
+    s_assist_drag_card_to_zone,
+    s_assist_zone_gap,
+    s_assist_drag_no_trail,
+    s_assist_drag_slide_back,
+    s_assist_drag_survives_refresh,
+    s_assist_drag_dropped_when_cards_move,
+    s_assist_click_empty_zone_ends,
+    s_assist_off_by_default,
+    s_assist_drag_card_elsewhere,
+    s_assist_scroll_bar,
+    s_assist_escape_cancel_no_assist,
+    s_assist_escape_cancel_crossed,
+    s_assist_kwin_edge_snap,
+    s_assist_meta_arrow,
+    s_assist_successive_snaps,
+    s_assist_other_monitor_windows_not_offered,
+    s_assist_per_output_desktops,
+    s_assist_per_output_desktops_pick,
+    s_assist_other_monitor_retile_keeps,
+    s_assist_ffm_cross_to_cards,
+    s_assist_ffm_hover_other_windows,
+    s_assist_ffm_hover_dialog,
+    s_assist_ffm_click_other_window_ends,
+    s_assist_ffm_click_snapped_after_pick,
+    s_assist_ffm_quick_click_ends,
+    s_assist_ffm_autoraise_ends,
+    s_assist_click_other_window_works,
+    s_assist_desktop_switch_ends,
+    s_assist_dim_inactive,
+    s_assist_windows_on_assist_desktop_only,
+    s_assist_windows_on_assist_desktop_only_per_output,
+    s_assist_minimized_offered_window,
+    s_assist_ends_when_snapped_minimized,
+    s_assist_ends_when_snapped_moves_desktop,
+    s_assist_layered_quarter_over_half,
+    s_assist_layered_three_layers,
+    s_assist_scope_all_desktops,
+    s_assist_scope_every_screen,
+    s_assist_include_minimized,
+    s_assist_defaults_unchanged,
+    s_assist_stale_tile_listing,
+    s_assist_placed_window_closes,
+    s_assist_thumbnails_freed,
+    s_assist_snap_chain_timing,
+    s_assist_pick_during_arrival,
+    s_assist_click_on_rebuilt_cards,
+    s_assist_offered_closes_during_arrival,
+    s_assist_placed_offered_closes_during_arrival,
+    s_assist_next_monitor_slow_client,
+    s_assist_follows_split_resize,
+    s_assist_rule_kept_maximized_refused,
+    s_assist_occupier_leaves_relights,
+    s_assist_placed_focused_closes,
+    s_assist_reconfigure_refreshes_offer,
+    s_assist_new_window_offered,
+    s_assist_dragged_window_closes,
+    s_assist_snapped_closes_mid_drag,
+    s_assist_snapped_closes_in_settle,
+    s_assist_snapped_minimized_in_settle,
+    s_assist_setting_off_mid_assist,
+    s_assist_setting_off_in_settle,
+    s_group_raise_on_click,
+    s_group_ffm_hover_no_raise,
+    s_group_covered_layer,
+    s_group_other_desktop_untouched,
+    s_group_other_screen_untouched,
+    s_group_keep_above_stays,
+    s_group_off_by_default,
+    s_group_no_raise_on_side_effects,
 ]
 
 

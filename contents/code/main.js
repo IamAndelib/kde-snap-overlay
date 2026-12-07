@@ -3,9 +3,17 @@
 // Types: JSDoc comments, checked by tests/typecheck.mjs (KWin ignores them).
 /** @typedef {{x: number, y: number, width: number, height: number}} Rect */
 /** @typedef {{fx: number, fy: number, fw: number, fh: number}} FracRect */
-/** @typedef {{id: string, slot: string}} ZoneDef */
+/** @typedef {{id: string}} ZoneDef */
 /** @typedef {{id: string, zones: ZoneDef[]}} LayoutDef */
-/** @typedef {{slot: string, layout: number, index: number}} ZoneInfo */
+/** @typedef {{layout: number, zone: string}} ZoneHit */
+/**
+ * The KWin Window properties Snap Assist reads. A missing one counts as failing.
+ * @typedef {{normalWindow?: boolean, resizeable?: boolean, fullScreen?: boolean,
+ *     minimized?: boolean, skipTaskbar?: boolean, skipSwitcher?: boolean, output?: any,
+ *     onAllDesktops?: boolean, desktops?: any[], deleted?: boolean,
+ *     keepAbove?: boolean, transient?: boolean, transientFor?: any}} AssistWindow
+ */
+/** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
 /**
  * The parts of a KWin Tile read here: its Q_PROPERTYs (docs/kwin-notes.md).
  * Only custom (Meta+T) tiles have layoutDirection.
@@ -13,51 +21,201 @@
  *     tiles?: (Tile | null)[] | null, layoutDirection?: number}} Tile
  */
 
-// The three combined layouts shown in the popup, KZones-style. Each layout is
-// one diagram; hovering one of its zones snaps the window to that zone.
-// Zone geometry is resolved live from the current KWin tile-grid splits
-// (hSplit/vSplit) via zoneRectFrac, never from static percentages, so the
-// diagrams and the overlay track the real grid while KWin re-tiles windows.
+// The layout cards the popup can show, KZones-style. Each card is one
+// diagram; hovering one of its zones snaps the window to that zone. Every
+// zone is one of KWin's eight quick tiles, and a card's zones never overlap
+// and together cover the screen. Zone geometry is resolved live from the
+// current KWin tile-grid splits (hSplit/vSplit) via zoneRectFrac, never from
+// static percentages, so the diagrams and the overlay track the real grid
+// while KWin re-tiles windows. Fixed order; zones are in hit-test order.
+// A zone is only its id: ZONE_SLOTS holds the KWin slot that applies it.
 /** @type {LayoutDef[]} */
 var LAYOUTS = [
     {
         id: "columns",
         zones: [
-            { id: "left",  slot: "slotWindowQuickTileLeft"  },
-            { id: "right", slot: "slotWindowQuickTileRight" }
+            { id: "left" },
+            { id: "right" }
         ]
     },
     {
         id: "rows",
         zones: [
-            { id: "top",    slot: "slotWindowQuickTileTop"    },
-            { id: "bottom", slot: "slotWindowQuickTileBottom" }
+            { id: "top" },
+            { id: "bottom" }
         ]
     },
     {
         id: "quadrants",
         zones: [
-            { id: "topLeft",     slot: "slotWindowQuickTileTopLeft"     },
-            { id: "topRight",    slot: "slotWindowQuickTileTopRight"    },
-            { id: "bottomLeft",  slot: "slotWindowQuickTileBottomLeft"  },
-            { id: "bottomRight", slot: "slotWindowQuickTileBottomRight" }
+            { id: "topLeft" },
+            { id: "topRight" },
+            { id: "bottomLeft" },
+            { id: "bottomRight" }
+        ]
+    },
+    {
+        id: "leftHalfRightQuarters",
+        zones: [
+            { id: "left" },
+            { id: "topRight" },
+            { id: "bottomRight" }
+        ]
+    },
+    {
+        id: "rightHalfLeftQuarters",
+        zones: [
+            { id: "right" },
+            { id: "topLeft" },
+            { id: "bottomLeft" }
+        ]
+    },
+    {
+        id: "topHalfBottomQuarters",
+        zones: [
+            { id: "top" },
+            { id: "bottomLeft" },
+            { id: "bottomRight" }
+        ]
+    },
+    {
+        id: "bottomHalfTopQuarters",
+        zones: [
+            { id: "bottom" },
+            { id: "topLeft" },
+            { id: "topRight" }
         ]
     }
 ];
 
-// Lookups derived once from LAYOUTS: every zone id in layout order (the
-// hit-test order), and per zone its KWin slot, owning layout index and
-// index within that layout.
+// KWin's eight quick tiles, in hit-test order (left, right, top, bottom, then
+// the corners). Fixed, independent of which cards are shown.
+/**
+ * The zone overlay's look, one source: the popup's overlay and the edge-tiling
+ * highlight (outline.qml) draw the same translucent accent fill and border.
+ * @type {number}
+ */
+var OVERLAY_FILL_ALPHA = 0.5;
+
+/** @type {number} */
+var OVERLAY_BORDER_ALPHA = 0.85;
+
 /** @type {string[]} */
-var ZONE_IDS = [];
-/** @type {Object<string, ZoneInfo>} */
-var ZONES = {};
-for (var li = 0; li < LAYOUTS.length; li++) {
-    for (var zi = 0; zi < LAYOUTS[li].zones.length; zi++) {
-        var z = LAYOUTS[li].zones[zi];
-        ZONE_IDS.push(z.id);
-        ZONES[z.id] = { slot: z.slot, layout: li, index: zi };
+var ZONE_IDS = ["left", "right", "top", "bottom",
+    "topLeft", "topRight", "bottomLeft", "bottomRight"];
+
+// The KWin slot that applies each zone.
+/** @type {Object<string, string>} */
+var ZONE_SLOTS = {
+    left: "slotWindowQuickTileLeft",
+    right: "slotWindowQuickTileRight",
+    top: "slotWindowQuickTileTop",
+    bottom: "slotWindowQuickTileBottom",
+    topLeft: "slotWindowQuickTileTopLeft",
+    topRight: "slotWindowQuickTileTopRight",
+    bottomLeft: "slotWindowQuickTileBottomLeft",
+    bottomRight: "slotWindowQuickTileBottomRight"
+};
+
+// The config keys of the seven card positions, left to right in the popup,
+// and their defaults. A slot holds a card's catalogue index (0 = columns ...
+// 6 = bottomHalfTopQuarters) or SLOT_NONE (7). Position 1 offers no None in
+// the settings page (the popup always has a card), so None sits last in the
+// lists of positions 2-7 and every position stores the same numbers. By
+// default the first three cards in catalogue order, as before the cards
+// were configurable.
+/** @type {string[]} */
+var SLOT_KEYS = ["layoutSlot1", "layoutSlot2", "layoutSlot3", "layoutSlot4",
+    "layoutSlot5", "layoutSlot6", "layoutSlot7"];
+/** @type {number[]} */
+var SLOT_DEFAULTS = [0, 1, 2, 7, 7, 7, 7];
+// A slot's value for "no card here".
+/** @type {number} */
+var SLOT_NONE = 7;
+// How many cards show when no slot holds one (the first ones, the old popup).
+/** @type {number} */
+var DEFAULT_LAYOUT_COUNT = 3;
+
+// One slot's card index into LAYOUTS, or -1 for None. A missing key
+// (undefined) is the slot's default. KWin reads the entry with the numeric
+// default, so text KConfig cannot convert already arrives as that default
+// (docs/kwin-notes.md); the value is checked anyway, as a hand-edited kwinrc
+// can hold anything: an integer 0-6, as a number or a numeric string, is a
+// card; anything else (7 included) is None.
+/**
+ * @param {*} value
+ * @param {number} fallback
+ * @returns {number}
+ */
+function slotCard(value, fallback) {
+    if (value === undefined) value = fallback;
+    var n = NaN;
+    if (typeof value === "number") {
+        n = value;
+    } else if (typeof value === "string" && /^\s*[+-]?\d+(\.\d+)?\s*$/.test(value)) {
+        n = Number(value);
     }
+    if (n % 1 !== 0 || n < 0 || n >= LAYOUTS.length) return -1;
+    return n;
+}
+
+// The cards to show, left to right, from the raw config value of each slot
+// (in slot order). None slots are skipped, so the cards close up; a card
+// chosen in more than one slot shows once, at its first slot. With no card
+// in any slot, the first DEFAULT_LAYOUT_COUNT cards: an empty popup would be
+// useless.
+/**
+ * @param {Array<*>} values
+ * @returns {LayoutDef[]}
+ */
+function slotLayouts(values) {
+    /** @type {LayoutDef[]} */
+    var out = [];
+    for (var i = 0; i < SLOT_KEYS.length; i++) {
+        var card = slotCard(values[i], SLOT_DEFAULTS[i]);
+        if (card >= 0 && out.indexOf(LAYOUTS[card]) < 0) out.push(LAYOUTS[card]);
+    }
+    return out.length > 0 ? out : LAYOUTS.slice(0, DEFAULT_LAYOUT_COUNT);
+}
+
+// Columns and rows of the card grid. Cards keep their size; as many as fit
+// the area (less `chrome`, the popup's frame, padding and side margin) go in
+// one row, and when they do not all fit the rows are balanced (7 cards that
+// fit 6 per row become 4 + 3, not 6 + 1). Always at least one cell.
+/**
+ * @param {number} count
+ * @param {number} areaWidth
+ * @param {number} cardW
+ * @param {number} gap
+ * @param {number} chrome
+ * @returns {{cols: number, rows: number}}
+ */
+function cardGrid(count, areaWidth, cardW, gap, chrome) {
+    var n = Math.max(1, count);
+    var maxCols = Math.max(1, Math.floor((areaWidth - chrome + gap) / (cardW + gap)));
+    var rows = Math.ceil(n / maxCols);
+    return { cols: Math.ceil(n / rows), rows: rows };
+}
+
+// Offset of a card within the card grid. The single source of card
+// positions: drawing and hit-testing both use it, so they cannot disagree.
+// A shorter last row is centred.
+/**
+ * @param {number} index
+ * @param {number} count
+ * @param {number} cols
+ * @param {number} cardW
+ * @param {number} cardH
+ * @param {number} gap
+ * @returns {{x: number, y: number}}
+ */
+function cardOrigin(index, count, cols, cardW, cardH, gap) {
+    var row = Math.floor(index / cols);
+    var inRow = Math.min(cols, count - row * cols);
+    return {
+        x: (index % cols) * (cardW + gap) + (cols - inRow) * (cardW + gap) / 2,
+        y: row * (cardH + gap)
+    };
 }
 
 // A config number clamped to [lo, hi]. A non-numeric value (e.g. a typo
@@ -99,30 +257,24 @@ function zoneRectFrac(zoneId, hs, vs) {
     }
 }
 
-// Index of a zone within its layout, or -1 if it is not in that layout.
-/**
- * @param {string} layoutId
- * @param {string} zoneId
- * @returns {number}
- */
-function zoneIndexInLayout(layoutId, zoneId) {
-    var zone = ZONES[zoneId];
-    return zone && LAYOUTS[zone.layout].id === layoutId ? zone.index : -1;
-}
-
 // KWin slot that applies a zone.
 /**
  * @param {string} zoneId
  * @returns {string}
  */
 function zoneSlot(zoneId) {
-    var zone = ZONES[zoneId];
-    return zone ? zone.slot : "";
+    return ZONE_SLOTS[zoneId] || "";
 }
 
-// Screen-space rectangle of a zone's mini render inside the popup.
+// Screen-space rectangle of a zone's mini render on card `layoutIndex` of
+// the shown cards `layouts`, laid out `cols` per row; (popupX, popupY) is
+// the Selector's top-left without its frame compensation. The card is where
+// the Selector draws it (cardOrigin).
 /**
+ * @param {LayoutDef[]} layouts
+ * @param {number} layoutIndex
  * @param {string} zoneId
+ * @param {number} cols
  * @param {number} popupX
  * @param {number} popupY
  * @param {number} cardW
@@ -133,12 +285,11 @@ function zoneSlot(zoneId) {
  * @param {number} vs
  * @returns {Rect}
  */
-function zoneRectInPopup(zoneId, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
-    var zone = ZONES[zoneId];
-    var li = zone ? zone.layout : 0;
+function zoneRectInPopup(layouts, layoutIndex, zoneId, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
+    var o = cardOrigin(layoutIndex, layouts.length, cols, cardW, cardH, gap);
     var f = zoneRectFrac(zoneId, hs, vs);
-    var cardX = popupX + pad + li * (cardW + gap);
-    var cardY = popupY + pad;
+    var cardX = popupX + pad + o.x;
+    var cardY = popupY + pad + o.y;
     return {
         x: cardX + f.fx * cardW,
         y: cardY + f.fy * cardH,
@@ -202,8 +353,12 @@ function quickTilesOf(tile) {
     return tiles;
 }
 
-// Return the zone id whose card zone contains the given position, or "".
+// The card and zone under the given position, or null: cards in index
+// order, each card's zones in its own order. The same zone id can be on
+// several cards; the card says which one is lit.
 /**
+ * @param {LayoutDef[]} layouts
+ * @param {number} cols
  * @param {number} posX
  * @param {number} posY
  * @param {number} popupX
@@ -214,16 +369,19 @@ function quickTilesOf(tile) {
  * @param {number} pad
  * @param {number} hs
  * @param {number} vs
- * @returns {string}
+ * @returns {ZoneHit | null}
  */
-function hitTestZones(posX, posY, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
-    for (var i = 0; i < ZONE_IDS.length; i++) {
-        var r = zoneRectInPopup(ZONE_IDS[i], popupX, popupY, cardW, cardH, gap, pad, hs, vs);
-        if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
-            return ZONE_IDS[i];
+function hitTestZones(layouts, cols, posX, posY, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
+    for (var li = 0; li < layouts.length; li++) {
+        var zones = layouts[li].zones;
+        for (var zi = 0; zi < zones.length; zi++) {
+            var r = zoneRectInPopup(layouts, li, zones[zi].id, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs);
+            if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
+                return { layout: li, zone: zones[zi].id };
+            }
         }
     }
-    return "";
+    return null;
 }
 
 // How far the trigger band reaches sideways on a screen whose area starts
@@ -290,4 +448,403 @@ function revealPositions(screen, others, popupX, popupW, popupH, peekHeight, cle
         retracted: retracted,
         peek: shared ? retracted : screen.y - popupH + peekHeight
     };
+}
+
+// Snap Assist: after a snap, the empty zones and the windows to offer for them.
+// All pure; main.qml feeds in what KWin reports.
+
+// The half facing a half, and the two quarters that make up each half.
+/** @type {Object<string, string>} */
+var OPPOSITE_HALF = { left: "right", right: "left", top: "bottom", bottom: "top" };
+
+/** @type {Object<string, string[]>} */
+var HALF_QUARTERS = {
+    left: ["topLeft", "bottomLeft"],
+    right: ["topRight", "bottomRight"],
+    top: ["topLeft", "topRight"],
+    bottom: ["bottomLeft", "bottomRight"]
+};
+
+// Whether two quick tiles share screen area. Judged on an even split: the
+// topology of the eight tiles does not depend on where the split lines are.
+/**
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+function zonesOverlap(a, b) {
+    if (ZONE_IDS.indexOf(a) < 0 || ZONE_IDS.indexOf(b) < 0) return false;
+    var ra = zoneRectFrac(a, 0.5, 0.5);
+    var rb = zoneRectFrac(b, 0.5, 0.5);
+    return ra.fx < rb.fx + rb.fw && rb.fx < ra.fx + ra.fw &&
+        ra.fy < rb.fy + rb.fh && rb.fy < ra.fy + ra.fh;
+}
+
+// Zone ids top to bottom, then left to right (stable for equal positions).
+/**
+ * @param {string[]} ids
+ * @returns {string[]}
+ */
+function readingOrder(ids) {
+    return ids.map(function (id, i) {
+        var r = zoneRectFrac(id, 0.5, 0.5);
+        return { id: id, i: i, x: r.fx, y: r.fy };
+    }).sort(function (a, b) {
+        return (a.y - b.y) || (a.x - b.x) || (a.i - b.i);
+    }).map(function (e) { return e.id; });
+}
+
+// The empty zones to offer after a snap, in reading order. "card": the zones
+// of the card the window was dropped on, minus any that overlap an occupied
+// zone (a partly filled zone is not offered). "kwin": the half or quarter
+// KWin's own tiling used; a half offers the opposite half, or its quarters
+// where that is partly taken. `occupied` includes `snapped`.
+/**
+ * @param {string} source "card" or "kwin"
+ * @param {string} snapped
+ * @param {string[]} cardZones
+ * @param {string[]} occupied
+ * @returns {string[]}
+ */
+function assistZones(source, snapped, cardZones, occupied) {
+    if (ZONE_IDS.indexOf(snapped) < 0) return [];
+    /** @param {string} z */
+    var free = function (z) {
+        if (ZONE_IDS.indexOf(z) < 0) return false;
+        for (var i = 0; i < occupied.length; i++) {
+            if (zonesOverlap(z, occupied[i])) return false;
+        }
+        return true;
+    };
+    /** @type {string[]} */
+    var out;
+    if (source === "card") {
+        out = cardZones.filter(function (z) { return z !== snapped && free(z); });
+    } else if (OPPOSITE_HALF[snapped]) {
+        var opposite = OPPOSITE_HALF[snapped];
+        out = free(opposite) ? [opposite] : HALF_QUARTERS[opposite].filter(free);
+    } else {
+        out = ["topLeft", "topRight", "bottomLeft", "bottomRight"].filter(function (z) {
+            return z !== snapped && free(z);
+        });
+    }
+    return readingOrder(out);
+}
+
+// The visible top layer of layered quick tiling. `tiled` lists the other
+// quick-tiled windows on that monitor and desktop (not minimized) with their
+// zones, in stacking order from the top; the snapped zone counts as above
+// them all. A window is kept when its zone overlaps no zone of a window above
+// it, kept or not (a covered window still covers what lies below it).
+// `zones`: the snapped zone and the kept windows' zones, for assistZones;
+// `windows`: the kept windows, which are not offered.
+/**
+ * @param {string} snappedZone
+ * @param {{window: any, zone: string}[]} tiled
+ * @returns {{zones: string[], windows: any[]}}
+ */
+function topLayer(snappedZone, tiled) {
+    var above = [snappedZone];
+    var zones = [snappedZone];
+    /** @type {any[]} */
+    var windows = [];
+    for (var i = 0; i < tiled.length; i++) {
+        var zone = tiled[i].zone;
+        var covered = above.some(function (z) { return zonesOverlap(z, zone); });
+        if (!covered) {
+            windows.push(tiled[i].window);
+            if (zones.indexOf(zone) < 0) zones.push(zone);
+        }
+        above.push(zone);
+    }
+    return { zones: zones, windows: windows };
+}
+
+// Snap groups. The windows that count when deciding whether a snapped window
+// is on top: on the trigger's output and desktop (all-desktops windows
+// included), not minimized, normal, not keep-above, not skip-switcher, not
+// ours. A transient counts as its main window (`transientFor`, followed to the
+// top, at most 8 steps), once, at its highest position. `order` is
+// Workspace.stackingOrder (bottom first); the result is top first.
+/**
+ * @param {AssistWindow[]} order
+ * @param {{output: any, desktop: any, isOwn: function(any): boolean}} ctx
+ * @returns {AssistWindow[]}
+ */
+function groupStack(order, ctx) {
+    /** @type {AssistWindow[]} */
+    var stack = [];
+    for (var i = order.length - 1; i >= 0; i--) {
+        var w = order[i];
+        for (var depth = 0; w && w.transientFor && depth < 8; depth++) w = w.transientFor;
+        if (!w || w.deleted || stack.indexOf(w) >= 0) continue;
+        if (!w.normalWindow || w.minimized || w.keepAbove || w.skipSwitcher || ctx.isOwn(w)) continue;
+        if (w.output !== ctx.output || !assistOnDesktop(w, ctx.desktop)) continue;
+        stack.push(w);
+    }
+    return stack;
+}
+
+// The windows to raise behind a raised snapped window, lowest first so that
+// raising them in turn keeps their order. `tiled`: the other quick-tiled
+// windows on the monitor and desktop from the top of the stack, without the
+// trigger.
+/**
+ * @param {string} triggerZone
+ * @param {{window: AssistWindow, zone: string}[]} tiled
+ * @returns {AssistWindow[]}
+ */
+function groupToRaise(triggerZone, tiled) {
+    return topLayer(triggerZone, tiled).windows.slice().reverse();
+}
+
+// Whether the group already sits on top: the trigger first, then exactly the
+// members in any order.
+/**
+ * @param {AssistWindow[]} stack groupStack's result, top first
+ * @param {AssistWindow} trigger
+ * @param {AssistWindow[]} members
+ * @returns {boolean}
+ */
+function isGroupInPlace(stack, trigger, members) {
+    if (stack[0] !== trigger) return false;
+    var next = stack.slice(1, 1 + members.length);
+    return next.length === members.length && members.every(function (m) { return next.indexOf(m) >= 0; });
+}
+
+// A zone change not made by a drag drop: a keyboard quick-tile.
+/**
+ * @param {string} prevZone
+ * @param {string} newZone
+ * @returns {boolean}
+ */
+function isKeyboardSnap(prevZone, newZone) {
+    return newZone !== "" && newZone !== prevZone;
+}
+
+// Whether `w` is on `desktop` (or on all of them); desktops by identity.
+/**
+ * @param {AssistWindow} w
+ * @param {any} desktop
+ * @returns {boolean}
+ */
+function assistOnDesktop(w, desktop) {
+    return !!w.onAllDesktops || (!!w.desktops && w.desktops.indexOf(desktop) >= 0);
+}
+
+// Whether a window may be offered for an empty zone. `output` and the
+// entries of `desktops` are compared by identity, like KWin hands them out.
+// ctx.scope picks the places: 0 (default) this desktop on this screen, 1 any
+// desktop on this screen, 2 every screen's own current desktop (desktopOf),
+// 3 everything. Minimized windows only with ctx.includeMinimized. Never a
+// closed window (`deleted`: KWin keeps it in the stacking order until its
+// close animation ends), whose card would outlive it.
+/**
+ * @param {AssistWindow} w
+ * @param {{output: any, desktop: any, snapped: any, occupied: any[], scope?: number,
+ *     includeMinimized?: boolean, desktopOf?: function(any): any}} ctx
+ * @returns {boolean}
+ */
+function isAssistCandidate(w, ctx) {
+    if (!w || w.deleted || w === ctx.snapped || ctx.occupied.indexOf(w) >= 0) return false;
+    if (!w.normalWindow || !w.resizeable || w.fullScreen ||
+            w.skipTaskbar || w.skipSwitcher) return false;
+    if (w.minimized && !ctx.includeMinimized) return false;
+    var scope = ctx.scope || 0;
+    if (scope === 3) return true;
+    if (scope === 1) return w.output === ctx.output;
+    if (scope === 2) {
+        var current = w.output === ctx.output || !ctx.desktopOf ? ctx.desktop : ctx.desktopOf(w.output);
+        return assistOnDesktop(w, current);
+    }
+    return w.output === ctx.output && assistOnDesktop(w, ctx.desktop);
+}
+
+// The offered windows, those here (this screen, its current desktop, not
+// minimized) first, the rest after; the given order (most recent first)
+// kept inside each group.
+/**
+ * @param {AssistWindow[]} windows
+ * @param {{output: any, desktop: any}} ctx
+ * @returns {AssistWindow[]}
+ */
+function assistOrder(windows, ctx) {
+    var here = [];
+    var elsewhere = [];
+    for (var i = 0; i < windows.length; i++) {
+        var w = windows[i];
+        if (w.output === ctx.output && !w.minimized && assistOnDesktop(w, ctx.desktop)) here.push(w);
+        else elsewhere.push(w);
+    }
+    return here.concat(elsewhere);
+}
+
+// A monitor's make and model as KWin reads them from it (Output.manufacturer,
+// .model), the brand left out when the model already starts with it (EDID
+// names are often "DELL U2720Q"); "" when the monitor reports neither.
+/**
+ * @param {{manufacturer?: string, model?: string}} output
+ * @returns {string}
+ */
+function makeModel(output) {
+    var make = String(output.manufacturer || "").trim();
+    var model = String(output.model || "").trim();
+    var brand = make.split(/\s+/)[0].toLowerCase();
+    if (brand && model.toLowerCase().indexOf(brand) === 0) return model;
+    return (make + " " + model).trim();
+}
+
+// What a card calls the screen of a window on another one: its make and
+// model, with the connector name (e.g. DP-2) added when another screen has
+// the same make and model; the connector name alone when it reports neither.
+/**
+ * @param {{name?: string, manufacturer?: string, model?: string}} output
+ * @param {any[]} [screens]
+ * @returns {string}
+ */
+function screenLabel(output, screens) {
+    var label = makeModel(output);
+    if (!label) return output.name || "Other screen";
+    var twins = (screens || []).filter(function (s) { return s !== output && makeModel(s) === label; });
+    return twins.length > 0 && output.name ? label + " (" + output.name + ")" : label;
+}
+
+// The chips for a card: where the window comes from, in this order:
+// "Minimized", its screen's name (screenLabel) when it is on another screen,
+// then its desktop's name (not shown when it is on all desktops or on the
+// desktop its screen shows now).
+/**
+ * @param {AssistWindow} w
+ * @param {{output: any, desktop: any, desktopOf?: function(any): any, screens?: any[]}} ctx
+ * @returns {string[]}
+ */
+function assistBadges(w, ctx) {
+    /** @type {string[]} */
+    var badges = [];
+    if (w.minimized) badges.push("Minimized");
+    var other = w.output !== ctx.output;
+    if (other) badges.push(screenLabel(w.output, ctx.screens));
+    var shown = other && ctx.desktopOf ? ctx.desktopOf(w.output) : ctx.desktop;
+    if (!assistOnDesktop(w, shown) && w.desktops && w.desktops.length > 0) badges.push(w.desktops[0].name);
+    return badges;
+}
+
+// The title of every Snap Assist window, followed by its zone id or "drag"
+// (the copy following a dragged card): how main.qml finds its own windows
+// among KWin's (and how tests/kwin finds them).
+/** @type {string} */
+var ASSIST_TITLE_PREFIX = "kde-snap-overlay assist ";
+
+// Assist card sizes, in pixels.
+/** @type {number} */
+var ASSIST_PADDING = 24;
+/** @type {number} */
+var ASSIST_GAP = 16;
+/** @type {number} */
+var ASSIST_CARD_MAX_W = 320;
+/** @type {number} */
+var ASSIST_CARD_MIN_W = 160;
+/** @type {number} */
+var ASSIST_CAPTION_H = 40;
+/** @type {number} */
+var ASSIST_THUMB_RATIO = 0.625;
+
+// The card grid for `count` windows in a zone of width x height: the largest
+// uniform card (at most the maximum) with every card in view; at the minimum
+// width, as many columns as fit and scrolling.
+/**
+ * @param {number} count
+ * @param {number} width
+ * @param {number} height
+ * @returns {AssistGrid}
+ */
+function assistCardGrid(count, width, height) {
+    if (count <= 0) return { cols: 0, rows: 0, cardW: 0, cardH: 0, scroll: false };
+    var innerW = width - 2 * ASSIST_PADDING;
+    var innerH = height - 2 * ASSIST_PADDING;
+    /** @type {AssistGrid} */
+    var grid = { cols: 1, rows: count, cardW: ASSIST_CARD_MIN_W,
+        cardH: Math.floor(ASSIST_CARD_MIN_W * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H), scroll: true };
+    for (var cardW = ASSIST_CARD_MAX_W; cardW >= ASSIST_CARD_MIN_W; cardW--) {
+        var cardH = Math.floor(cardW * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H);
+        var cols = Math.min(count, Math.floor((innerW + ASSIST_GAP) / (cardW + ASSIST_GAP)));
+        if (cols < 1) continue;
+        var rows = Math.ceil(count / cols);
+        if (rows * cardH + (rows - 1) * ASSIST_GAP <= innerH) {
+            return { cols: cols, rows: rows, cardW: cardW, cardH: cardH, scroll: false };
+        }
+    }
+    grid.cols = Math.max(1, Math.min(count, Math.floor((innerW + ASSIST_GAP) / (ASSIST_CARD_MIN_W + ASSIST_GAP))));
+    grid.rows = Math.ceil(count / grid.cols);
+    return grid;
+}
+
+// The gap (px) Snap Assist leaves between neighbouring lit zones and
+// between a lit zone and the edges of the tiling area.
+/** @type {number} */
+var ASSIST_ZONE_GAP = 8;
+
+// A zone's rect as Snap Assist lights it, inside `area` (the quick-tile
+// root's geometry, the monitor's work area): a side on the area's edge
+// moves in by `gap`, a side inside the area by half of it (the left and top
+// halves rounded down, the right and bottom ones up), so neighbours end up
+// exactly `gap` apart and every zone `gap` from the edges. Whole pixels,
+// also for KWin's fractional tile geometry.
+/**
+ * @param {Rect} rect
+ * @param {Rect} area
+ * @param {number} gap
+ * @returns {Rect}
+ */
+function insetZoneRect(rect, area, gap) {
+    var lead = Math.floor(gap / 2);
+    var trail = gap - lead;
+    /**
+     * @param {number} a
+     * @param {number} b
+     */
+    var onEdge = function (a, b) { return Math.abs(a - b) < 1; };
+    var left = Math.round(rect.x) + (onEdge(rect.x, area.x) ? gap : lead);
+    var top = Math.round(rect.y) + (onEdge(rect.y, area.y) ? gap : lead);
+    var right = Math.round(rect.x + rect.width) -
+        (onEdge(rect.x + rect.width, area.x + area.width) ? gap : trail);
+    var bottom = Math.round(rect.y + rect.height) -
+        (onEdge(rect.y + rect.height, area.y + area.height) ? gap : trail);
+    return { x: left, y: top, width: Math.max(right - left, 0), height: Math.max(bottom - top, 0) };
+}
+
+// Whether two lists hold the same items in the same order, each pair
+// compared by `same` (identity without it). Snap Assist assigns a list it
+// worked out again only when it differs (main.qml refreshAssist).
+/**
+ * @template T
+ * @param {T[]} a
+ * @param {T[]} b
+ * @param {function(T, T): boolean} [same]
+ * @returns {boolean}
+ */
+function sameList(a, b, same) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+        if (same ? !same(a[i], b[i]) : a[i] !== b[i]) return false;
+    }
+    return true;
+}
+
+// Whether two of an offer's empty zones ({id, rect, lit}) are the same.
+/**
+ * @param {{id: string, rect: Rect, lit: Rect}} a
+ * @param {{id: string, rect: Rect, lit: Rect}} b
+ * @returns {boolean}
+ */
+function sameZone(a, b) {
+    /**
+     * @param {Rect} r
+     * @param {Rect} s
+     */
+    var sameRect = function (r, s) {
+        return r.x === s.x && r.y === s.y && r.width === s.width && r.height === s.height;
+    };
+    return a.id === b.id && sameRect(a.rect, b.rect) && sameRect(a.lit, b.lit);
 }

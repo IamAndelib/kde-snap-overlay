@@ -40,12 +40,20 @@ QML = shutil.which("qml") or "/usr/lib64/qt6/bin/qml"
 BTN_LEFT = 0x110
 KEY_ESC = 1
 KEY_LEFTMETA = 125
+# Linux input key codes for the shortcuts the scenarios press (shortcut()).
+KEY_LEFTSHIFT = 42
+KEY_UP = 103
+KEY_PAGEUP = 104
+KEY_LEFT = 105
+KEY_RIGHT = 106
+KEY_DOWN = 108
 PROTOCOLS = "/usr/share/plasma-wayland-protocols/"
 
 
 def missing_requirements():
     """Tools and files the sandbox needs that this system lacks."""
-    missing = [tool for tool in ("kwin_wayland", "kpackagetool6", "dbus-daemon", "gcc", "wayland-scanner")
+    missing = [tool for tool in ("kwin_wayland", "kpackagetool6", "kwriteconfig6", "dbus-daemon", "gcc",
+                                 "wayland-scanner")
                if not shutil.which(tool)]
     missing += [path for path in (QDBUS, QML) if not os.access(path, os.X_OK)]
     missing += [PROTOCOLS + xml for xml in ("fake-input.xml", "kde-output-device-v2.xml",
@@ -173,13 +181,27 @@ class Wayland:
 
 class Sandbox:
     def __init__(self, outputs=2, width=1920, height=1080, script_config=None,
-                 windows_config=None, desktops=1, keep=False):
+                 windows_config=None, desktops=1, outline=False, plugins=None, script=True, keep=False,
+                 animations=False):
         self.outputs = outputs
         self.width = width
         self.height = height
         self.script_config = {"debugLog": "true", **(script_config or {})}
         self.windows_config = windows_config or {}
         self.desktops = desktops
+        # outline=True puts the script's edge-tiling highlight where KWin
+        # looks first (XDG_DATA_HOME/kwin/outline/plasma/outline.qml), as
+        # install.sh does; KWin loads it at the session's first highlight.
+        self.outline = outline
+        # Extra kwinrc [Plugins] keys, e.g. {"diminactiveEnabled": "true"}
+        # to run with an effect a real desktop may have on.
+        self.plugins = plugins or {}
+        # script=False leaves the package out, as after removing the script
+        # in System Settings (our outline.qml may stay behind).
+        self.script = script
+        # animations=True keeps KWin's animations at their normal speed (a
+        # real desktop's), e.g. Fading Popups' fade-out of a closed popup.
+        self.animations = animations
         self.keep = keep
         self.procs = []
         self.clients = []
@@ -229,15 +251,17 @@ class Sandbox:
 
     def _write_config(self):
         cfg = self.root / "config"
-        lines = ["[Plugins]", PKG_ID + "Enabled=true", "",
-                 "[Script-" + PKG_ID + "]"]
+        lines = ["[Plugins]", PKG_ID + "Enabled=true"]
+        lines += ["%s=%s" % kv for kv in self.plugins.items()]
+        lines += ["", "[Script-" + PKG_ID + "]"]
         lines += ["%s=%s" % kv for kv in self.script_config.items()]
         lines += ["", "[Windows]"] + ["%s=%s" % kv for kv in self.windows_config.items()]
         lines += ["", "[Desktops]", "Number=%d" % self.desktops, "Rows=1"]
-        lines += ["", "[Compositing]", "AnimationSpeed=0"]
+        if not self.animations:
+            lines += ["", "[Compositing]", "AnimationSpeed=0"]
         (cfg / "kwinrc").write_text("\n".join(lines) + "\n")
         # No animations: positions settle at once, so probes are deterministic.
-        (cfg / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=0\n")
+        (cfg / "kdeglobals").write_text("[KDE]\nAnimationDurationFactor=%s\n" % (1 if self.animations else 0))
 
     def start(self):
         for d in ("home", "config", "data", "cache", "state", "run"):
@@ -251,8 +275,13 @@ class Sandbox:
         stage.mkdir()
         shutil.copy(REPO / "metadata.json", stage)
         shutil.copytree(REPO / "contents", stage / "contents")
-        subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(stage)],
-                       env=env, check=True, capture_output=True)
+        if self.script:
+            subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(stage)],
+                           env=env, check=True, capture_output=True)
+        if self.outline:
+            target = self.root / "data" / "kwin" / "outline" / "plasma"
+            target.mkdir(parents=True)
+            shutil.copy(REPO / "contents" / "outline" / "outline.qml", target)
 
         bus = subprocess.Popen(["dbus-daemon", "--session", "--nofork", "--nopidfile",
                                 "--address=unix:path=" + str(self.root / "bus")],
@@ -312,6 +341,49 @@ class Sandbox:
             raise SandboxError("qdbus %s: %s" % (" ".join(args), r.stderr.strip()))
         return r.stdout.strip()
 
+    def set_script_config(self, **values):
+        """Write keys into the sandbox kwinrc [Script-<id>], as the KWin
+        Scripts dialog does; KWin reads them on the next reconfigure()."""
+        for key, value in values.items():
+            subprocess.run(["kwriteconfig6", "--file", "kwinrc", "--group", "Script-" + PKG_ID,
+                            "--key", key, str(value)], env=self._env(), check=True, timeout=10)
+
+    def reconfigure(self, timeout=5, during=None):
+        """KWin re-reads kwinrc and emits Options::configChanged, as after
+        the settings dialog or a plain `qdbus ... reconfigure`. The D-Bus
+        call only starts KWin's 200 ms reconfigure timer, so this returns
+        once configChanged has been emitted: a watcher script connected to
+        it after our script prints a token ("KSOCONFIG <token> fired"), and
+        Qt calls the slots in the order they were connected, so ours has run
+        by then. `during`, if given, is called as soon as the D-Bus call
+        returns, so it runs inside KWin's 200 ms."""
+        token = uuid.uuid4().hex
+        name = "kso-watch-" + token[:8]
+        path = self.root / (name + ".js")
+        path.write_text(
+            "options.configChanged.connect(function () { print('KSOCONFIG " + token + " fired') });\n"
+            "print('KSOCONFIG " + token + " ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), name)
+        try:
+            self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+            self._wait_log("KSOCONFIG " + token + " ready", timeout, "the reconfigure watcher did not start")
+            self.qdbus("org.kde.KWin", "/KWin", "org.kde.KWin.reconfigure")
+            if during:
+                during()
+            self._wait_log("KSOCONFIG " + token + " fired", timeout, "no configChanged after the reconfigure")
+        finally:
+            self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript",
+                       name, check=False)
+
+    def _wait_log(self, marker, timeout, error):
+        end = time.time() + timeout
+        while time.time() < end:
+            if marker in self.log_text():
+                return
+            time.sleep(0.03)
+        raise SandboxError(error)
+
     def _dbus_ok(self):
         return "/Scripting" in self.qdbus("org.kde.KWin", check=False)
 
@@ -332,6 +404,9 @@ class Sandbox:
         token = uuid.uuid4().hex
         name = "kso-probe-" + token[:8]
         path = self.root / (name + ".js")
+        # Its line comes after this point: read only from here on, so a
+        # long run's growing log does not slow every probe down.
+        since = self.log_path.stat().st_size
         path.write_text(
             "function g(r){return r?{x:r.x,y:r.y,w:r.width,h:r.height}:null}\n"
             "function win(c){var o=workspace.stackingOrder;for(var i=0;i<o.length;i++)"
@@ -346,7 +421,10 @@ class Sandbox:
             marker = "KSOPROBE " + token + " "
             end = time.time() + timeout
             while time.time() < end:
-                for line in self.log_text().splitlines():
+                with open(self.log_path, "rb") as f:
+                    f.seek(since)
+                    tail = f.read().decode(errors="replace")
+                for line in tail.splitlines():
                     i = line.find(marker)
                     if i >= 0:
                         out = json.loads(line[i + len(marker):])
@@ -358,6 +436,71 @@ class Sandbox:
         finally:
             self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript",
                        name, check=False)
+
+    def watch_windows(self, prefix):
+        """Load a script that stays loaded and logs every window added or
+        removed whose caption starts with `prefix` ("KSOWATCH added|removed
+        <caption>"); read them with watched()."""
+        path = self.root / "kso-watch.js"
+        path.write_text(
+            "var p = " + json.dumps(prefix) + ";\n"
+            "workspace.windowAdded.connect(function (w) {"
+            " if (w.caption.indexOf(p) === 0) print('KSOWATCH added ' + w.caption) });\n"
+            "workspace.windowRemoved.connect(function (w) {"
+            " if (w.caption.indexOf(p) === 0) print('KSOWATCH removed ' + w.caption) });\n"
+            "print('KSOWATCH ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), "kso-watch")
+        self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+        self._wait(lambda: "KSOWATCH ready" in self.log_text(), 5, "the window watcher")
+
+    def watched(self):
+        """The watcher's lines so far, as (event, caption) pairs."""
+        out = []
+        for line in self.log_text().splitlines():
+            i = line.find("KSOWATCH ")
+            if i >= 0 and "KSOWATCH ready" not in line:
+                event, _, caption = line[i + len("KSOWATCH "):].partition(" ")
+                out.append((event, caption))
+        return out
+
+    def watch_tiles(self):
+        """Load a script that stays loaded and logs "KSOTILE <caption>"
+        whenever a window's requested tile changes (requestedTileChanged,
+        synchronous with Window::requestTile), so a scenario can order a
+        snap against other log lines."""
+        path = self.root / "kso-tiles.js"
+        path.write_text(
+            "function hook(w) { w.requestedTileChanged.connect(function () { print('KSOTILE ' + w.caption) }); }\n"
+            "workspace.stackingOrder.forEach(hook);\n"
+            "workspace.windowAdded.connect(hook);\n"
+            "print('KSOTILE ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), "kso-tiles")
+        self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+        self._wait(lambda: "KSOTILE ready" in self.log_text(), 5, "the tile watcher")
+
+    def watch_activations(self):
+        """Load a script that stays loaded and logs "KSOACTIVE <caption>"
+        whenever a window is activated (windowActivated); read them with
+        activations()."""
+        path = self.root / "kso-active.js"
+        path.write_text(
+            "workspace.windowActivated.connect(function (w) { print('KSOACTIVE ' + (w ? w.caption : '')) });\n"
+            "print('KSOACTIVE ready');\n")
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript",
+                         str(path), "kso-active")
+        self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+        self._wait(lambda: "KSOACTIVE ready" in self.log_text(), 5, "the activation watcher")
+
+    def activations(self, since=0):
+        """The captions activated after log offset `since`, in order."""
+        out = []
+        for line in self.log_text()[since:].splitlines():
+            i = line.find("KSOACTIVE ")
+            if i >= 0 and "KSOACTIVE ready" not in line:
+                out.append(line[i + len("KSOACTIVE "):])
+        return out
 
     def state(self):
         """Screens, desktops and every window KWin knows (incl. our OSDs)."""
@@ -420,10 +563,11 @@ class Sandbox:
 
     # ---- windows ------------------------------------------------------------
 
-    def open_window(self, caption, x, y, w, h, fixed_size=False):
+    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False):
         """A test window (window.qml); fixed_size makes it 800x500 and not
-        resizable."""
-        args = ["--fixed-size"] if fixed_size else []
+        resizable; dialog also opens its non-modal dialog, "<caption> dialog"
+        (KWin places it)."""
+        args = (["--fixed-size"] if fixed_size else []) + (["--dialog"] if dialog else [])
         p = subprocess.Popen([QML, str(HERE / "window.qml"), "--", *args, caption], env=self._env(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.clients.append(p)
@@ -496,6 +640,19 @@ class Sandbox:
         if meta:
             self.pointer.key(False, KEY_LEFTMETA)
         time.sleep(0.4)
+
+    def shortcut(self, *keys, gap_ms=20, settle=0.4):
+        """Press `keys` in order, then release them in reverse, as a person
+        types a chord (shortcut(KEY_LEFTMETA, KEY_LEFT) is Meta+Left). KWin
+        sees them as one fake input device's keyboard, so its global
+        shortcuts fire as on a real keyboard."""
+        for key in keys:
+            self.pointer.key(True, key)
+            time.sleep(gap_ms / 1000)
+        for key in reversed(keys):
+            self.pointer.key(False, key)
+            time.sleep(gap_ms / 1000)
+        time.sleep(settle)
 
     def hover(self, x, y, ms=300, steps=6):
         """Glide from the current pointer position to (x, y), then rest."""

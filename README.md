@@ -1,40 +1,78 @@
+<div align="center">
+
+<img src="assets/icon.svg" width="112" alt="KDE Snap Overlay logo">
+
 # KDE Snap Overlay
 
-<p align="center">
-  <img src="assets/icon.svg" width="120" alt="KDE Snap Overlay logo">
-</p>
+**Snap Layouts for KDE Plasma 6.**<br>
+Drag a window to the top of the screen, drop it on a layout, done.
 
-A small [KWin script](https://develop.kde.org/docs/plasma/kwin/) for KDE Plasma 6 (Wayland) that shows Plasma's built-in tiling layouts — like Windows' Snap Layouts — in a popup at the top of the screen while you drag a window.
+[![Plasma 6](https://img.shields.io/badge/Plasma-6-1d99f3?logo=kde&logoColor=white)](https://kde.org/plasma-desktop/)
+[![Wayland](https://img.shields.io/badge/Wayland-ready-ffbc00?logo=wayland&logoColor=white)](https://wayland.freedesktop.org/)
+[![Latest release](https://img.shields.io/github/v/release/IamAndelib/kde-snap-overlay?color=2ea44f)](https://github.com/IamAndelib/kde-snap-overlay/releases/latest)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-support%20this%20project-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/iamandelib)
 
-When you drag a window into the top edge of the screen, a translucent panel appears near the top-center with three layout cards — columns, rows and quadrants — covering the 8 native quick-tile zones (left, right, top, bottom, and the four corners). Drop on a layout and KWin's **native quick-tiling** is applied via `Workspace.slotWindowQuickTile*()`, so window sticking and adjacent-resize-on-edge behavior work exactly as with KWin's own edge tiling.
+[Install](#install) · [Features](#features) · [User guide](docs/guide.md) · [Changelog](CHANGELOG.md) · [Support](#support-the-project)
 
-## Demo
+<img src="screenshots/popup.gif" width="900" alt="Dragging Konsole to the top of the screen: a popup of layouts drops down, the zones light up, and the window snaps to the right half">
 
-![Demo of KDE Snap Overlay](https://raw.githubusercontent.com/IamAndelib/kde-snap-overlay/main/screenshots/demo.gif)
+</div>
 
-All native behaviors are left intact:
+## Why you'll like it
 
-- Dragging to the very top edge (≤ 5px) still **maximizes** the window.
-- Dropping on the screen corners still **quarter-tiles** the window.
-- Left, right and bottom edge tiling still works normally.
+|  |  |
+| --- | --- |
+| 🧩 **KWin's own tiling** | Every drop is KWin's native quick tiling, so windows stick together and resize their neighbours exactly as with Plasma's edge tiling. |
+| 🎨 **Looks like Plasma** | A real Plasma dialog in your theme and accent colour, with blur behind it. Light, dark, any accent. |
+| 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
+| 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
+| ✨ **Two optional extras** | Snap Assist fills the rest of your layout; snap groups bring snapped windows up together. |
+| 🛡️ **Built to be safe** | 237 unit tests and 107 scenarios in a real KWin, plus stress and endurance runs. |
 
-## Requirements
+## Features
 
-- Plasma / KWin 6 (tested on 6.8) — Plasma 5 is not supported
-- Wayland session (X11 is untested and edge behavior differs)
-- `kpackagetool6`, `kwriteconfig6` and `qdbus6` (named `qdbus-qt6` on Fedora and its derivatives: use that in the commands below)
+### Snap layouts at the top edge
+
+Drag any window toward the top of the screen and a popup of layouts slides down. Hover a zone and the screen shows exactly where the window will go; let go and it snaps. Drop anywhere else and nothing happens.
+
+### Seven layouts, in your order
+
+Columns, rows and quadrants by default, plus four layouts of one half and two quarters. Show up to seven, in any order. On a narrow screen they wrap into rows.
+
+<p align="center"><img src="screenshots/layouts.png" width="900" alt="The popup with all seven layout cards, the left half of the screen lit as a preview"></p>
+
+### Snap Assist <sup>opt in</sup>
+
+Snap one window and the rest of the layout lights up, with a card for each of your other windows. Click a card, or drag it onto a zone, and it fills that zone. The next empty zone is offered until the layout is full.
+
+<p align="center"><img src="screenshots/snap-assist.gif" width="900" alt="Kate snaps to the left half; the right half lights up with cards of Dolphin and Konsole; a click on Dolphin tiles it there"></p>
+
+It can also offer windows from other desktops, other monitors and minimized ones. A pill in your accent colour says where each comes from. With many windows the cards shrink and the zone scrolls.
+
+<p align="center"><img src="screenshots/snap-assist-pills.png" width="640" alt="Snap Assist cards with accent pills reading Minimized and Desktop 2"></p>
+
+### Snap groups <sup>opt in</sup>
+
+Bring up one snapped window (a click, its taskbar entry, Alt+Tab) and the windows snapped beside it come up with it, over whatever floated on top. Only the one you picked gets the focus.
+
+<p align="center"><img src="screenshots/snap-groups.gif" width="900" alt="Kate and Dolphin are snapped side by side under a floating Konsole; clicking Kate brings Dolphin up with it"></p>
+
+### A settings page
+
+Every option in System Settings, in two tidy columns, each with a sensible range. A matching edge-tiling highlight comes with it, so KWin's own edge preview looks like the zone overlay.
+
+<p align="center"><img src="screenshots/settings.png" width="760" alt="The KDE Snap Overlay settings page in two columns"></p>
 
 ## Install
 
-### Option A: from the `.kwinscript` file
+Needs **Plasma 6** (tested on 6.8) on **Wayland**.
 
-Grab `kde-snap-overlay-1.9.0.kwinscript` from the repo root or the releases page (also published on the [KDE Store](https://store.kde.org)); see the [changelog](CHANGELOG.md) for what's new:
+**From the KDE Store:** System Settings → Window Management → KWin Scripts → **Get New Scripts…**, search for *KDE Snap Overlay*, install, tick it and press **Apply**.
 
-1. Open **System Settings → Window Management → KWin Scripts**.
-2. Press **Install from File…** and select the `.kwinscript` file.
-3. Tick *KDE Snap Overlay* and press **Apply**.
+**From a file:** download `kde-snap-overlay-2.0.0.kwinscript` from the [latest release](https://github.com/IamAndelib/kde-snap-overlay/releases/latest), then KWin Scripts → **Install from File…**, tick *KDE Snap Overlay* and press **Apply**.
 
-### Option B: one-command installer
+**With the installer** (also sets up the matching edge-tiling highlight):
 
 ```sh
 git clone https://github.com/IamAndelib/kde-snap-overlay.git
@@ -42,112 +80,34 @@ cd kde-snap-overlay
 ./install.sh
 ```
 
-When upgrading, log out and back in afterwards — KWin can keep running the old version of a loaded script until the session ends.
+After an upgrade, log out and back in: KWin keeps running the old version until the session ends. Manual commands and uninstalling are in the [user guide](docs/guide.md#uninstall).
 
-### Option C: manual
+## Settings
 
-```sh
-git clone https://github.com/IamAndelib/kde-snap-overlay.git
-cd kde-snap-overlay
-
-# install the package (use --upgrade instead of --install to update an existing install)
-kpackagetool6 --type KWin/Script --install kde-snap-overlay-1.9.0.kwinscript
-
-# enable it
-kwriteconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled true
-
-# reload KWin's scripts
-qdbus6 org.kde.KWin /KWin reconfigure
-```
-
-### Option D: get new scripts
-
-You can also install it from the **KDE Store** via **System Settings → Window Management → KWin Scripts → Get New Scripts…**, and enable/disable it any time by ticking *KDE Snap Overlay* and pressing *Apply*.
-
-## Configuration
-
-| Key                  | Default | Range | Meaning                                              |
-| -------------------- | ------- | ----- | ---------------------------------------------------- |
-| `activationDistance` | 150     | 100–400 | Band below the top edge (px) in which the popup appears |
-| `topGap`             | 25      | 0–(activationDistance−84−frame) | Resting offset between the top edge and the popup panel. The maximum keeps the whole card row inside the trigger band: 84 px of cards and padding plus the theme's dialog frame (4 px with Breeze, so 62 by default) |
-| `showDistance`       | 75      | topGap+10–activationDistance−10 | Cursor distance from the top edge below which the popup fully drops (beyond it, only the peek sliver shows). Default matches KZones' trigger distance |
-| `peekHeight`         | 15      | 10–78 | Height of the popup sliver that peeks over the top edge while peeking |
-| `activationMargin`   | 60      | 0–500 | How far (px) the trigger band reaches beyond the popup on each side, so the popup only wakes near itself and drags toward the top corners are left to KWin's corner tiling (a margin large enough to reach the screen edges gives that up). `0` limits the band to the popup itself |
-| `highlightDelay`     | 150     | 0–500 | Rest (ms) the cursor must hold on one layout before the fullscreen zone overlay engages. The popup cards highlight instantly either way; `0` engages the overlay instantly (FancyZones' own behavior) |
-| `overlayFadeIn`      | 200     | 0–1000 | Fade-in duration (ms) of the zone overlay — FancyZones' 200ms linear alpha ramp, the overlay's only animation |
-| `highlightOpacity`   | 50      | 5–100 | Opacity (%) of the overlay's accent fill (FancyZones' highlightOpacity); the border stays near-opaque |
-| `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
+KWin Scripts → *KDE Snap Overlay* → **Configure** (the gear). Snap Assist and snap groups are off until you tick them. Changes apply at your next login, or right away with:
 
 ```sh
-kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key activationDistance 150
-kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key topGap 25
-kwriteconfig6 --file kwinrc --group Script-kde-snap-overlay --key activationMargin 60
-qdbus6 org.kde.KWin /KWin reconfigure
+qdbus6 org.kde.KWin /KWin reconfigure   # qdbus-qt6 on Fedora and its derivatives
 ```
 
-If `topGap` is raised too high it is clamped so the popup's card row always lands inside the trigger band. Sideways, the band always contains the whole popup, whatever `activationMargin` is.
+Every key, its default and its range is in the [user guide](docs/guide.md#settings).
 
-## Uninstall
+## Support the project
 
-```sh
-./install.sh --uninstall
-```
+KDE Snap Overlay is free, open source and stays that way. It's built and tested in my spare time. If it makes your desktop nicer, a coffee keeps it going:
 
-or manually:
+<p align="center"><a href="https://ko-fi.com/iamandelib"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=6" alt="Buy Me a Coffee at ko-fi.com" height="44"></a></p>
 
-```sh
-kwriteconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled false
-kpackagetool6 --type KWin/Script --remove kde-snap-overlay
-qdbus6 org.kde.KWin /KWin reconfigure
-```
+Other ways to help: ⭐ star the repo, rate it on the KDE Store, [report a bug](https://github.com/IamAndelib/kde-snap-overlay/issues/new/choose), or tell a friend who runs Plasma.
 
-## How it works
+## Documentation
 
-- Written as a declarative KWin script (`X-Plasma-API: declarativescript`), with the popup skins and two-stage reveal forked from [KZones](NOTICE).
-- Window drag start/finish is detected via the `interactiveMoveResizeStarted/Finished` signals on each window; the popup dialog maps at grab time (KZones' activation), so the reveal is an animation of the already-mapped window's position.
-- While dragging, a 16 ms poll of `Workspace.cursorPos` drives the two-stage reveal (peek sliver → full drop) based on cursor distance and selector hover; hovering the panel keeps it fully shown. Layout selection happens only over the popup's cards: leaving the panel clears the selection, so dropping anywhere else never snaps.
-- The popup is a native Plasma dialog: theme translucency, KWin blur-behind and the theme's border/shadow — it follows the system look (no custom panel painting).
-- The snap preview is **our own static overlay window** (v1.2.1's pattern): a fullscreen click-through OSD dialog hosting an accent highlight positioned by zone geometry. KWin's shared Outline is hidden by the interactive-move code on every pointer motion event during a drag — and every hide tears its visual's platform window down — so driving that shared outline can only flicker (settle-based re-show) or ghost (per-movement re-show). Our own window stays perfectly static while the cursor moves.
-- The overlay follows **FancyZones' (MIT) animation model, forked exactly**: the popup cards highlight instantly, but the fullscreen zone overlay only engages after the cursor rests `highlightDelay` on one layout — sweeping across the cards never pops the overlay window. Its show is a 200ms linear fade (FancyZones' `FadeInDurationMillis`) — the overlay's only animation: zone switches redraw instantly and hiding is instant, exactly like upstream's `ZonesOverlay` (which never animates zone transitions or hide). The fill is drawn at `highlightOpacity` (FancyZones' default 50%). Drop semantics are untouched: a quick flick-and-drop still snaps from the *instant* hover zone, the dwell gates only the visuals.
-- The preview geometry is **KWin's own quick tile**: through any quick-tiled window on the screen (its `tile`, whose `parent` is the quick-tile root holding all eight `tiles`), the overlay shows the target tile's exact `absoluteGeometry` and the card diagrams use its live split lines — resized splits, and KWin re-balancing the grid mid-drag, are reflected immediately. With nothing quick-tiled, KWin's grid is back at its default 50/50, which is what the preview shows. The overlay shows **where KWin will put the window** — the tile — even if a floating window overlaps that space. (`Window.quickTileGeometry()` and the quick-tile root are not exposed to scripts directly.)
-- On release, the highlighted zone's `slotWindowQuickTile*` is called — KWin's **native quick-tiling**, so window sticking and adjacent-resize-on-edge behave exactly like KWin's own edge tiling. A short delay lets KWin commit the drop first. Those slots act on the active window, so a window moved without being activated (Meta+drag) is activated first — and if it can't be, nothing is tiled rather than the wrong window.
-- Drops KWin handles itself are left alone: cancelling the move with **Escape** puts the window back as usual, and KWin's own edge tiling/maximize or Shift-drop custom tiling is never overridden.
-- **Multi-monitor**: the popup, trigger band and preview follow the screen under the cursor during the drag, and that screen's virtual desktop (per-monitor desktops included). The window always snaps on the monitor the popup was on, even a wide window whose centre is still on another monitor. Where a monitor sits directly above another, the lower one's popup appears without the peek stage and the slide, which would otherwise be drawn on the upper monitor.
-- An effect (KWin *SceneEffect*) was deliberately **not** used: effects render opaquely and would require duplicating KWin's tiling machinery, breaking sticking/adjacent-resize.
+- [User guide](docs/guide.md): every setting, Snap Assist and snap groups in detail, the edge highlight, troubleshooting and limits.
+- [Changelog](CHANGELOG.md): what's new in each release.
+- [Contributing](CONTRIBUTING.md): setup, tests, conventions and releases. The architecture is in [docs/architecture.md](docs/architecture.md), and the KWin internals it relies on are in [docs/kwin-notes.md](docs/kwin-notes.md).
 
-## Color scheme
-
-The popup's panel is the Plasma dialog's default theme background (theme translucency + KWin blur-behind), and the layout cards are painted with Kirigami theme tokens per `contents/ui/components/ColorHelper.qml` — everything follows the active Plasma color scheme live, with no hardcoded colors. (KWin's trimmed `org.kde.plasma.core` module does not export `FrameSvgItem` to scripts, so the cards are Qt Quick painted with the system palette.)
-
-## Troubleshooting
-
-- **Popup doesn't appear**: confirm it's enabled — `kreadconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled` should print `true` — then reconfigure. Check KWin's log: `journalctl --user -b | grep kwin_wayland`.
-- **Loaded?**: `qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded kde-snap-overlay` should print `true`.
-- **Config not applying**: make sure you use the `Script-kde-snap-overlay` group (that's where KWin scripts read their config) and reconfigure after changing values.
-
-## Limitations
-
-- Mouse drags only (no keyboard shortcuts). X11 is untested.
-- Windows KWin can't tile (fixed-size dialogs, fullscreen windows) get no popup.
-- With no quick-tiled window on a screen, the preview assumes KWin's default 50/50 grid (KWin doesn't expose its quick-tile layout to scripts any other way); that is also KWin's own state then.
-- A Meta+drag snap activates the dropped window (KWin's tile actions act on the active window).
-- Where a monitor sits directly above another, the lower one's popup has no peek stage and no slide.
-
-## Development
-
-```sh
-node --test tests/*.test.mjs        # unit + drag/drop lifecycle tests (Node 22)
-python3 -I tests/kwin/scenarios.py  # multi-monitor scenarios in a real, headless KWin
-./install.sh                        # install/upgrade the working tree, then log out and back in
-```
-
-With `debugLog` on (see Configuration), `journalctl --user -f | grep kde-snap-overlay` shows the grid source per drag, overlay engage/switch, and any skipped snap. Setup, testing, conventions and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md); the architecture and behaviour contract in [docs/architecture.md](docs/architecture.md); the KWin internals the script relies on in [docs/kwin-notes.md](docs/kwin-notes.md). Releases publish automatically when `main` carries a new `metadata.json` version with a matching [CHANGELOG](CHANGELOG.md) section.
+With `debugLog` on, `journalctl --user -f | grep kde-snap-overlay` shows what the script does on each drag.
 
 ## License
 
-GPL-3.0-or-later — see [LICENSE](LICENSE).
-
-Part of this project (the KZones-inspired components and popup/overlay design)
-is derived from [KZones](https://github.com/gerritdevriese/kzones)
-(GPL-3.0-or-later, copyright Gerrit de Vries and contributors); see
-[NOTICE](NOTICE).
+GPL-3.0-or-later, see [LICENSE](LICENSE). Parts of the popup and overlay are derived from [KZones](https://github.com/gerritdevriese/kzones) (GPL-3.0-or-later, Gerrit de Vries and contributors); see [NOTICE](NOTICE).

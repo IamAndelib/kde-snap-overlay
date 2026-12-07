@@ -42,5 +42,5 @@ jobs:
       - name: Lint the KWin test bed and the workflows
         run: |
           pip install --quiet pyflakes==4.1.0 actionlint-py==1.7.12.25
-          pyflakes tests/kwin/*.py
+          pyflakes tests/kwin/*.py tests/config_ui_load.py
           actionlint .github/workflows/*.yml

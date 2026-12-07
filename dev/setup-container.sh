@@ -30,6 +30,13 @@ PACKAGES=(
     qt6-qtdeclarative-devel
     # tests/kwin: the driver (fake input, D-Bus, outputctl.c)
     python3-pywayland python3-dbus gcc wayland-devel plasma-wayland-protocols-devel
+    # backtraces of a crashing nested KWin (symbols come from Fedora's
+    # debuginfod server on first use: DEBUGINFOD_URLS, set by
+    # elfutils-debuginfod-client)
+    gdb elfutils-debuginfod-client
+    # README media (dev/media.py): real apps in the nested KWin, a wallpaper,
+    # and ffmpeg to turn captured frames into GIFs
+    konsole dolphin kate plasma-workspace-wallpapers ffmpeg-free python3-pyside6
 )
 
 echo ">>> Installing packages..."
@@ -47,4 +54,4 @@ npm install --global --prefix "$VENV" --no-fund --no-audit --loglevel=error type
 
 echo
 echo "Done. Tools: node $(node --version), kwin $(rpm -q --qf '%{VERSION}' kwin),"
-echo "$VENV/bin/pyside6-qmllint, $VENV/bin/actionlint, $VENV/bin/pyflakes, $VENV/bin/tsc."
+echo "/usr/lib64/qt6/bin/qmllint, $VENV/bin/actionlint, $VENV/bin/pyflakes, $VENV/bin/tsc."

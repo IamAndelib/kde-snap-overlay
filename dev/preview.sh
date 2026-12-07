@@ -84,7 +84,11 @@ do_preview() {
         && mv "$2/metadata.json.new" "$2/metadata.json"' _ "$version" "$STAGE"
 
     echo ">>> Installing preview $version on the host..."
-    "$STAGE/install.sh" install >/dev/null
+    # install.sh's chatter is hidden, but its highlight outcome (placed, or a file
+    # that is not ours left untouched) is passed on; its warnings go to stderr.
+    local out
+    out="$("$STAGE/install.sh" install)"
+    printf '%s\n' "$out" | grep -E 'highlight|not ours' || true
     echo ">>> Installed: $(installed_version)"
     relog_note
 }
@@ -105,6 +109,16 @@ do_restore() {
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key "${PKG_ID}Enabled" true
     [ -n "$QDBUS" ] && "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+    # The release has no edge-tiling highlight: remove ours, never a foreign file.
+    # Same rule as install.sh: ours is a regular file with the marker; any symlink
+    # there is foreign, even one to a marked file.
+    local outline="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/outline/plasma/outline.qml"
+    if [ ! -L "$outline" ] && [ -f "$outline" ] && grep -qF -- 'kde-snap-overlay outline' "$outline"; then
+        rm -f "$outline"
+        echo ">>> Removed the preview's edge-tiling highlight ($outline)."
+    elif [ -e "$outline" ] || [ -L "$outline" ]; then
+        echo ">>> $outline is not ours; leaving it untouched."
+    fi
     echo ">>> Installed: $(installed_version)"
     relog_note
 }

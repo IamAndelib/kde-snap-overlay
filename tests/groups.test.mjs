@@ -1,0 +1,120 @@
+// Snap groups: which windows come up with a raised snapped window, and what the
+// group stack counts. Pure functions of main.js; the wiring in main.qml is
+// covered by tests/kwin.
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+// KSO_ROOT=/path/to/copy: test another checkout (mutation checks).
+const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
+const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
+    .replace(/^\s*\.pragma library.*$/m, '') +
+    '\nreturn { groupStack, groupToRaise, isGroupInPlace }')()
+
+const OUT = { name: 'out' }
+const OTHER_OUT = { name: 'other' }
+const DESK = { name: 'desk' }
+const OTHER_DESK = { name: 'other desk' }
+const ctx = { output: OUT, desktop: DESK, isOwn: () => false }
+const win = (name, extra = {}) => ({
+    name, normalWindow: true, output: OUT, desktops: [DESK], onAllDesktops: false, ...extra })
+
+test('groupToRaise: two halves', () => {
+    const B = win('B')
+    assert.deepEqual(Logic.groupToRaise('left', [{ window: B, zone: 'right' }]), [B])
+})
+
+test("groupToRaise: the owner's layered case", () => {
+    const A = win('A'), C = win('C')
+    assert.deepEqual(Logic.groupToRaise('topLeft', [
+        { window: C, zone: 'right' }, { window: A, zone: 'left' }]), [C])
+})
+
+test('groupToRaise: a covered window brought up brings its own layer', () => {
+    const Chat = win('Chat'), E = win('E')
+    assert.deepEqual(Logic.groupToRaise('right', [
+        { window: Chat, zone: 'right' }, { window: E, zone: 'left' }]), [E])
+})
+
+test('groupToRaise: quarters, lowest first', () => {
+    const X = win('X'), Y = win('Y'), Z = win('Z')
+    assert.deepEqual(Logic.groupToRaise('topLeft', [
+        { window: X, zone: 'topRight' }, { window: Y, zone: 'bottomLeft' },
+        { window: Z, zone: 'bottomRight' }]), [Z, Y, X])
+})
+
+test('groupToRaise: nothing beside it', () => {
+    assert.deepEqual(Logic.groupToRaise('left', []), [])
+})
+
+test('groupStack: drops minimized, keep-above, skip-switcher, non-normal and own windows', () => {
+    const keep = win('keep')
+    const own = win('own')
+    const order = [keep, win('min', { minimized: true }), win('above', { keepAbove: true }),
+        win('skip', { skipSwitcher: true }), win('dock', { normalWindow: false }), own]
+    const stack = Logic.groupStack(order, { ...ctx, isOwn: w => w === own })
+    assert.deepEqual(stack, [keep])
+})
+
+test('groupStack: drops other outputs and desktops, keeps all-desktops windows', () => {
+    const here = win('here')
+    const everywhere = win('everywhere', { onAllDesktops: true, desktops: [] })
+    const order = [here, win('screen', { output: OTHER_OUT }),
+        win('desk', { desktops: [OTHER_DESK] }), everywhere]
+    assert.deepEqual(Logic.groupStack(order, ctx), [everywhere, here])
+})
+
+test('groupStack: a transient counts as its main window, once, at its highest position', () => {
+    const main = win('main'), other = win('other')
+    const dialog = win('dialog', { transient: true, transientFor: main })
+    const nested = win('nested', { transient: true, transientFor: dialog })
+    assert.deepEqual(Logic.groupStack([main, other, nested], ctx), [main, other])
+    assert.deepEqual(Logic.groupStack([other, main, dialog], ctx), [main, other])
+})
+
+test('groupStack: a transient whose main window is excluded is dropped', () => {
+    const other = win('other')
+    const hidden = win('hidden', { minimized: true })
+    const away = win('away', { desktops: [OTHER_DESK] })
+    const onHidden = win('dialog of hidden', { transient: true, transientFor: hidden })
+    const onAway = win('dialog of away', { transient: true, transientFor: away })
+    assert.deepEqual(Logic.groupStack([hidden, away, other, onHidden, onAway], ctx), [other])
+})
+
+test('groupStack: a transient loop ends', () => {
+    const a = win('a'), b = win('b')
+    a.transientFor = b
+    b.transientFor = a
+    assert.doesNotThrow(() => Logic.groupStack([a, b], ctx))
+})
+
+test('groupStack: top first', () => {
+    const [A, B, C] = [win('A'), win('B'), win('C')]
+    assert.deepEqual(Logic.groupStack([A, B, C], ctx), [C, B, A])
+})
+
+test('isGroupInPlace: true: trigger first then exactly the members', () => {
+    const [T, M1, M2, F] = [win('T'), win('M1'), win('M2'), win('F')]
+    assert.equal(Logic.isGroupInPlace([T, M1, M2, F], T, [M1, M2]), true)
+})
+
+test('isGroupInPlace: false: a floating window between', () => {
+    const [T, M1, F] = [win('T'), win('M1'), win('F')]
+    assert.equal(Logic.isGroupInPlace([T, F, M1], T, [M1]), false)
+})
+
+test('isGroupInPlace: false: trigger not first', () => {
+    const [T, M1] = [win('T'), win('M1')]
+    assert.equal(Logic.isGroupInPlace([M1, T], T, [M1]), false)
+})
+
+test('isGroupInPlace: true: members in any order', () => {
+    const [T, M1, M2] = [win('T'), win('M1'), win('M2')]
+    assert.equal(Logic.isGroupInPlace([T, M2, M1], T, [M1, M2]), true)
+})
+
+test('isGroupInPlace: true: no members', () => {
+    const [T, F] = [win('T'), win('F')]
+    assert.equal(Logic.isGroupInPlace([T, F], T, []), true)
+})
