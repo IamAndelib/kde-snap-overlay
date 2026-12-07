@@ -20,7 +20,8 @@ const xml = read('contents/config/main.xml')
 const ui = read('contents/ui/config.ui')
 const qml = read('contents/ui/main.qml')
 const logic = read('contents/code/main.js')
-const readme = read('README.md')
+// The settings reference lives in the user guide (the README links to it).
+const guide = read('docs/guide.md')
 
 // <entry name="x" type="Bool"><default>true</default>
 const entries = {}
@@ -92,11 +93,11 @@ test('metadata.json declares the generic scripted config module', () => {
     assert.equal(meta['X-KDE-ConfigModule'], 'kwin/effects/configs/kcm_kwin4_genericscripted')
 })
 
-test('the README settings table lists every key with its default', () => {
+test('the user guide settings table lists every key with its default', () => {
     for (const [k, e] of Object.entries(entries)) {
-        const row = new RegExp('^\\|\\s*`' + k + '`\\s*\\|\\s*([^|]*?)\\s*\\|', 'm').exec(readme)
-        assert.ok(row, `${k} not in the README table`)
-        assert.equal(row[1], e.def, `${k} README default`)
+        const row = new RegExp('^\\|\\s*`' + k + '`\\s*\\|\\s*([^|]*?)\\s*\\|', 'm').exec(guide)
+        assert.ok(row, `${k} not in the guide's table`)
+        assert.equal(row[1], e.def, `${k} guide default`)
     }
 })
 
@@ -104,7 +105,7 @@ test('the removed highlightOpacity setting appears nowhere', () => {
     for (const [name, text] of Object.entries({ 'main.xml': xml, 'config.ui': ui, 'main.qml': qml })) {
         assert.doesNotMatch(text, /highlightOpacity/, name)
     }
-    assert.doesNotMatch(readme.match(/\| `\w+`[^\n]*\n/g).join(''), /highlightOpacity/, 'README settings table')
+    assert.doesNotMatch(guide.match(/\| `\w+`[^\n]*\n/g).join(''), /highlightOpacity/, 'guide settings table')
 })
 
 // The card catalogue, so the drop-downs can be checked against it.
@@ -219,7 +220,7 @@ test('snap groups: a check box in its own Snapped windows group, after Snap Assi
     assert.ok(at('kcfg_snapAssistMinimized') < at('snapGroupsGroup') && at('snapGroupsGroup') < at('kcfg_snapGroups')
         && at('kcfg_snapGroups') < at('debugGroup'), 'after the Snap Assist group, before Troubleshooting')
     assert.match(qml, /readonly property bool snapGroups: readSetting\("snapGroups", false\)/)
-    assert.match(readme, /Bring up snapped windows together/)
+    assert.match(guide, /Bring up snapped windows together/)
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {
@@ -239,8 +240,8 @@ test('the note at the top of the page says when changes apply, in plain words', 
     assert.doesNotMatch(block, /Qt::RichText/, 'plain text')
 })
 
-test('the README gives the reconfigure command for applying changes right away', () => {
-    const settings = readme.slice(readme.indexOf('## Settings'), readme.indexOf('### Layout cards'))
+test('the user guide gives the reconfigure command for applying changes right away', () => {
+    const settings = guide.slice(guide.indexOf('## Settings'), guide.indexOf('### Layout cards'))
     assert.match(settings, /next login/)
     assert.match(settings, /qdbus6 org\.kde\.KWin \/KWin reconfigure/)
     assert.match(settings, /qdbus-qt6/)
