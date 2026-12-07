@@ -679,12 +679,43 @@ function assistOrder(windows, ctx) {
     return here.concat(elsewhere);
 }
 
+// A monitor's make and model as KWin reads them from it (Output.manufacturer,
+// .model), the brand left out when the model already starts with it (EDID
+// names are often "DELL U2720Q"); "" when the monitor reports neither.
+/**
+ * @param {{manufacturer?: string, model?: string}} output
+ * @returns {string}
+ */
+function makeModel(output) {
+    var make = String(output.manufacturer || "").trim();
+    var model = String(output.model || "").trim();
+    var brand = make.split(/\s+/)[0].toLowerCase();
+    if (brand && model.toLowerCase().indexOf(brand) === 0) return model;
+    return (make + " " + model).trim();
+}
+
+// What a card calls the screen of a window on another one: its make and
+// model, with the connector name (e.g. DP-2) added when another screen has
+// the same make and model; the connector name alone when it reports neither.
+/**
+ * @param {{name?: string, manufacturer?: string, model?: string}} output
+ * @param {any[]} [screens]
+ * @returns {string}
+ */
+function screenLabel(output, screens) {
+    var label = makeModel(output);
+    if (!label) return output.name || "Other screen";
+    var twins = (screens || []).filter(function (s) { return s !== output && makeModel(s) === label; });
+    return twins.length > 0 && output.name ? label + " (" + output.name + ")" : label;
+}
+
 // The chips for a card: where the window comes from, in this order:
-// "Minimized", "Other screen", then its desktop's name (not shown when it is
-// on all desktops or on the desktop its screen shows now).
+// "Minimized", its screen's name (screenLabel) when it is on another screen,
+// then its desktop's name (not shown when it is on all desktops or on the
+// desktop its screen shows now).
 /**
  * @param {AssistWindow} w
- * @param {{output: any, desktop: any, desktopOf?: function(any): any}} ctx
+ * @param {{output: any, desktop: any, desktopOf?: function(any): any, screens?: any[]}} ctx
  * @returns {string[]}
  */
 function assistBadges(w, ctx) {
@@ -692,7 +723,7 @@ function assistBadges(w, ctx) {
     var badges = [];
     if (w.minimized) badges.push("Minimized");
     var other = w.output !== ctx.output;
-    if (other) badges.push("Other screen");
+    if (other) badges.push(screenLabel(w.output, ctx.screens));
     var shown = other && ctx.desktopOf ? ctx.desktopOf(w.output) : ctx.desktop;
     if (!assistOnDesktop(w, shown) && w.desktops && w.desktops.length > 0) badges.push(w.desktops[0].name);
     return badges;

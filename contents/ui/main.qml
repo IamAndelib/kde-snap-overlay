@@ -1277,7 +1277,8 @@ PlasmaCore.Dialog {
         }
         var offered = []
         var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows,
-            scope: snapAssistScope, includeMinimized: snapAssistMinimized, desktopOf: desktopFor }
+            scope: snapAssistScope, includeMinimized: snapAssistMinimized, desktopOf: desktopFor,
+            screens: Workspace.screens }
         for (var n = order.length - 1; n >= 0; n--) {
             if (assistExcluded.indexOf(order[n]) < 0 && Logic.isAssistCandidate(order[n], ctx)) {
                 offered.push(order[n])
