@@ -1827,6 +1827,93 @@ def s_assist_meta_arrow(sb_factory):
               "a move keeping the zone opened an assist: %s" % assist_opens(sb)[opened:])
 
 
+# A stand-in for Window Geometry Restore's "back into its tile on restore":
+# window A, maximized from a tile, is put back in it when it is restored,
+# with Qt.callLater from maximizedAboutToChange(0) (a synchronous
+# Tile.manage there would re-enter KWin's maximize, docs/kwin-notes.md).
+RETILE_ON_RESTORE = """
+import QtQuick
+import org.kde.kwin
+Item {
+    function hook(w) {
+        if (!w.normalWindow || w.caption !== "A") return
+        var from = null
+        w.maximizedAboutToChange.connect(function (mode) {
+            if (mode !== 0) {
+                if (w.tile) from = w.tile
+            } else if (from) {
+                var t = from
+                from = null
+                Qt.callLater(function () { t.manage(w); console.info("KSORETILE " + w.caption) })
+            }
+        })
+    }
+    Component.onCompleted: { Workspace.stackingOrder.forEach(hook); Workspace.windowAdded.connect(hook) }
+}
+"""
+
+
+def s_assist_restore_into_zone_not_a_snap(sb_factory):
+    """Another script putting a window back in the zone it was maximized
+    from, as the window is restored, opens no assist (a restore, not a
+    snap), for Meta+PgUp and for a title-bar double-click (KWin queues the
+    decoration's request). The zone is forgotten once the app confirms the
+    restore: B, restored floating, and Meta+Left back there is a snap again."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.load_qml_script("kso-retile", RETILE_ON_RESTORE)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left opened no assist on the right half")
+
+        def double_click_title():
+            w = sb.window("A")
+            sb.pointer.move(w["geo"]["x"] + w["geo"]["w"] // 2, w["geo"]["y"] + 12)
+            time.sleep(0.05)
+            for _ in range(2):
+                sb.pointer.button(True)
+                time.sleep(0.03)
+                sb.pointer.button(False)
+                time.sleep(0.06)
+            time.sleep(0.6)
+
+        for how, toggle in (("Meta+PgUp", lambda: sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)),
+                            ("title-bar double-click", double_click_title)):
+            retiles = sb.log_text().count("KSORETILE A")
+            toggle()
+            check(near(rect(sb.window("A")["geo"]), (g[0], g[1], g[2], g[3])),
+                  "setup: %s did not maximize A (at %s)" % (how, sb.window("A")["geo"]))
+            # Maximized, A left its tile: the open assist ends.
+            check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open after %s" % how)
+            opened = len(assist_opens(sb))
+            toggle()
+            check(wait_for(lambda: sb.log_text().count("KSORETILE A") == retiles + 1),
+                  "setup: the stand-in did not re-tile A after %s" % how)
+            w = sb.window("A")
+            check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "left")),
+                  "setup: A not back in the left half after %s (at %s)" % (how, w["geo"]))
+            time.sleep(0.8)
+            check(not assist_windows(sb) and len(assist_opens(sb)) == opened,
+                  "restoring A into its zone (%s) opened an assist: %s" % (how, assist_opens(sb)[opened:]))
+
+        # B (the stand-in leaves it alone), snapped left over A, maximized
+        # and restored floating: Meta+Left back into the left half is a
+        # snap, A offered for the right half.
+        click(sb, 1400, 400)
+        check(active_caption(sb) == "B", "setup: B is not the active window")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left on B opened no assist")
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open after B was maximized")
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(sb.window("B")["tile"] is None, "setup: B was re-tiled on restore")
+        opened = len(assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None and len(assist_opens(sb)) == opened + 1,
+              "Meta+Left after a floating restore opened no assist: %s" % assist_opens(sb)[opened:])
+
+
 def s_assist_successive_snaps(sb_factory):
     """Meta+Left then Meta+Up in quick succession (KWin makes that the
     top-left quarter): one assist only, for the last snap, on the three
@@ -4134,6 +4221,7 @@ SCENARIOS = [
     s_assist_escape_cancel_crossed,
     s_assist_kwin_edge_snap,
     s_assist_meta_arrow,
+    s_assist_restore_into_zone_not_a_snap,
     s_assist_successive_snaps,
     s_assist_other_monitor_windows_not_offered,
     s_assist_per_output_desktops,

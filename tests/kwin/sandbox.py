@@ -437,6 +437,18 @@ class Sandbox:
             self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript",
                        name, check=False)
 
+    def load_qml_script(self, name, source):
+        """Load and run a declarative (QML) KWin script from `source`, as
+        another installed script would run beside ours; returns its D-Bus
+        id. Unloading it would not undo the handlers it connected to
+        windows' signals, so a scenario scopes what it does instead."""
+        path = self.root / (name + ".qml")
+        path.write_text(source)
+        sid = self.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadDeclarativeScript",
+                         str(path), name)
+        self.qdbus("org.kde.KWin", "/Scripting/Script" + sid, "org.kde.kwin.Script.run")
+        return sid
+
     def watch_windows(self, prefix):
         """Load a script that stays loaded and logs every window added or
         removed whose caption starts with `prefix` ("KSOWATCH added|removed

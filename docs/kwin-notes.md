@@ -81,6 +81,15 @@ Verified in `Plasma/6.7` and `Plasma/6.8` and in the real-KWin test bed (`tests/
 
 `PlasmaCore.Dialog` sizes itself from its mainItem only while shown (`DialogPrivate::syncToMainItemSize` returns early for a hidden dialog). Before its first show its `height` is 0, so any position computed from it changes when it maps; the script places that first map without the slide (`placeInstantly`).
 
+## Maximize and restore of a tiled window
+
+Verified in `Plasma/6.8` (`xdgshellwindow.cpp` `XdgToplevelWindow::maximize`, `window.cpp`) and measured in `tests/kwin` (KWin 6.8.2).
+- Any maximize (full, vertical, horizontal) emits `maximizedAboutToChange(mode)` while the window still has its tile, then `exitQuickTileMode()` drops the tile (`requestedTileChanged`, `tileChanged(null)`) in the same call. The client's ack comes later as `maximizedChanged` (`updateMaximizeMode`); `maximizeMode` reads the acked mode.
+- Restore emits `maximizedAboutToChange(0)` with no tile and puts the window at `geometryRestore()`, its floating place from before the snap (tiles and maximize share that one restore geometry; it isn't exposed to scripts).
+- Meta+PgUp toggles maximize; Meta+PgDn minimizes.
+- Putting the window back in its tile on restore: `Qt.callLater` from `maximizedAboutToChange(0)` → `tile.manage(w)` works for Meta+PgUp and a title-bar double-click, and runs before the restore's ack. Not synchronously in the handler: `Window::requestTile` on a window still requested maximized calls `setMaximize(false, false)`, re-entering `maximize()`, and the outer call then moves the window back to its floating rect.
+- After Meta+PgUp the re-tile and the restore reach the client as one configure (no flash). After a title-bar double-click or the maximize button the window shows one frame at its floating size first: `DecoratedWindowImpl::requestToggleMaximization` queues the request (`Qt::QueuedConnection`), so `maximize()` runs inside a posted-event pass, the `Qt.callLater` lands in the next one, and KWin's 0 ms configure timer (`m_configureTimer`, started by `moveResize`) has sent the floating size by then.
+
 ## Script settings and reconfigure
 
 Verified in `Plasma/6.8`.
