@@ -575,10 +575,11 @@ class Sandbox:
 
     # ---- windows ------------------------------------------------------------
 
-    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False, keys=False):
+    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False, keys=False, place=True):
         """A test window (window.qml); fixed_size makes it 800x500 and not
         resizable; dialog also opens its non-modal dialog, "<caption> dialog"
-        (KWin places it); keys logs the Escapes it gets (escapes())."""
+        (KWin places it); keys logs the Escapes it gets (escapes()).
+        place=False leaves it where KWin (or another script) puts it."""
         args = ((["--fixed-size"] if fixed_size else []) + (["--dialog"] if dialog else [])
                 + (["--keys"] if keys else []))
         err = open(self.root / ("keys-" + caption + ".log"), "w") if keys else subprocess.DEVNULL
@@ -589,7 +590,8 @@ class Sandbox:
         self.clients.append(p)
         self._wait(lambda: self.probe("return !!win(%s)" % json.dumps(caption))["result"],
                    10, "window " + caption)
-        self.place(caption, x, y, w, h)
+        if place:
+            self.place(caption, x, y, w, h)
         return caption
 
     def escapes(self, caption):

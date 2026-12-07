@@ -97,6 +97,12 @@ Verified in `Plasma/6.8` (`scripting/shortcuthandler.cpp`) and KF6 `kglobalaccel
 - Destroying it only marks the shortcut inactive (`QObject::destroyed` → `remove(action, SetInactive)`): its entry stays in `kglobalshortcutsrc` and in System Settings' shortcut list.
 - Snap Assist's windows never take the keyboard focus, so a key such as Escape reaches the focused app, never the assist. Escape closing it is therefore a `ShortcutHandler` created only while the assist is open (an `Instantiator`). Measured in `tests/kwin` (KWin 6.8.2): the Escape that triggers it doesn't reach the app; after it goes, Escape reaches the app again (30 open/close cycles, no warnings); `kglobalshortcutsrc` keeps `KDE Snap Overlay: Close Snap Assist=Esc,none,...` (current, default, name: `setShortcut` sets no default), shown in the KWin shortcuts list and rebindable there.
 
+## A window tiled as it opens
+
+Verified in `Plasma/6.8` (`workspace.cpp` `Workspace::addWaylandWindow`, `scripting/scripting.cpp` `queryScriptsToLoad`) and measured in `tests/kwin`.
+- KWin places a new window, raises it, activates it if it should, and only then emits `windowAdded`. Every script's handler runs inside that one emit, in the order the scripts were loaded, before any input event.
+- Scripts load in the order `KPackage::PackageLoader::listPackages` returns them, which no script controls: in the test bed Window Geometry Restore (`windowgeometryrestore`) loaded before KDE Snap Overlay. A script that tiles the window in its handler may therefore run before or after ours.
+
 ## Script settings and reconfigure
 
 Verified in `Plasma/6.8`.
