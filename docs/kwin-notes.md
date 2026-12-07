@@ -90,6 +90,12 @@ Verified in `Plasma/6.8` (`xdgshellwindow.cpp` `XdgToplevelWindow::maximize`, `w
 - Putting the window back in its tile on restore: `Qt.callLater` from `maximizedAboutToChange(0)` → `tile.manage(w)` works for Meta+PgUp and a title-bar double-click, and runs before the restore's ack. Not synchronously in the handler: `Window::requestTile` on a window still requested maximized calls `setMaximize(false, false)`, re-entering `maximize()`, and the outer call then moves the window back to its floating rect.
 - After Meta+PgUp the re-tile and the restore reach the client as one configure (no flash). After a title-bar double-click or the maximize button the window shows one frame at its floating size first: `DecoratedWindowImpl::requestToggleMaximization` queues the request (`Qt::QueuedConnection`), so `maximize()` runs inside a posted-event pass, the `Qt.callLater` lands in the next one, and KWin's 0 ms configure timer (`m_configureTimer`, started by `moveResize`) has sent the floating size by then.
 
+## A window tiled as it opens
+
+Verified in `Plasma/6.8` (`workspace.cpp` `Workspace::addWaylandWindow`, `scripting/scripting.cpp` `queryScriptsToLoad`) and measured in `tests/kwin`.
+- KWin places a new window, raises it, activates it if it should, and only then emits `windowAdded`. Every script's handler runs inside that one emit, in the order the scripts were loaded, before any input event.
+- Scripts load in the order `KPackage::PackageLoader::listPackages` returns them, which no script controls: in the test bed Window Geometry Restore (`windowgeometryrestore`) loaded before KDE Snap Overlay. A script that tiles the window in its handler may therefore run before or after ours.
+
 ## Script settings and reconfigure
 
 Verified in `Plasma/6.8`.

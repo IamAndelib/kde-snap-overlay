@@ -6,6 +6,7 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 **Fixes**
 - **Snap Assist:** a window put back into the zone it was maximized from as you restore it (for example by Window Geometry Restore) no longer opens Snap Assist. Snapping it anywhere else still does.
+- **Snap Assist:** a window another script puts into a tile as it opens (for example Window Geometry Restore reopening an app where you closed it) never opens Snap Assist. Before, that depended on which script KWin happened to load first.
 
 ## [2.0.0] - 2026-12-07
 

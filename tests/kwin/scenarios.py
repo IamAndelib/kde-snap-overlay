@@ -1914,6 +1914,37 @@ def s_assist_restore_into_zone_not_a_snap(sb_factory):
               "Meta+Left after a floating restore opened no assist: %s" % assist_opens(sb)[opened:])
 
 
+def s_assist_tiled_as_it_opens_not_a_snap(sb_factory):
+    """Another script quick-tiling a window as KWin announces it (Window
+    Geometry Restore reopening an app into its tile), heard after our
+    script: no assist (a restore, not a snap). A Meta+arrow on it later is
+    a snap. (The other load order is s_joint_wgr_reopen_into_tile's.)"""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400)
+        sb.load_qml_script("kso-tile-on-open", """
+import QtQuick
+import org.kde.kwin
+Item {
+    Component.onCompleted: Workspace.windowAdded.connect(function (w) {
+        if (w.caption !== "A") return
+        console.info("KSOTILEONOPEN active=" + (Workspace.activeWindow === w))
+        Workspace.slotWindowQuickTileLeft()
+    })
+}
+""")
+        sb.open_window("A", 0, 0, 0, 0, place=False)
+        check(wait_for(lambda: sb.window("A")["tile"] is not None
+                       and near(rect(sb.window("A")["geo"]), zone_rect(g, "left"))),
+              "setup: the stand-in did not tile A left as it opened (%s; %s)"
+              % (sb.window("A")["geo"], [l for l in sb.log_text().splitlines() if "KSOTILEONOPEN" in l]))
+        time.sleep(1.0)
+        check(not assist_windows(sb) and not assist_opens(sb),
+              "A tiled as it opened opened Snap Assist: %s" % assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(assist_on(sb, ["left"]) is not None, "Meta+Right on A later opened no assist on the left half")
+
+
 def s_assist_successive_snaps(sb_factory):
     """Meta+Left then Meta+Up in quick succession (KWin makes that the
     top-left quarter): one assist only, for the last snap, on the three
@@ -4222,6 +4253,7 @@ SCENARIOS = [
     s_assist_kwin_edge_snap,
     s_assist_meta_arrow,
     s_assist_restore_into_zone_not_a_snap,
+    s_assist_tiled_as_it_opens_not_a_snap,
     s_assist_successive_snaps,
     s_assist_other_monitor_windows_not_offered,
     s_assist_per_output_desktops,

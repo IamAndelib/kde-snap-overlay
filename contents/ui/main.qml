@@ -320,6 +320,9 @@ PlasmaCore.Dialog {
     // it is maximized and until the app confirms the restore (Snap Assist
     // on only): going back into it without a drag is a restore, not a snap.
     property var maximizedFromZones: ({})
+    // Windows KWin is announcing (onWindowAdded), until the next pass of
+    // the event loop: tiled meanwhile, they were not snapped.
+    property var windowsBeingAdded: []
 
     // ---- Snap groups state ----
     // While snapGroups is on, each quick-tiled window's stackingOrderChanged
@@ -432,7 +435,7 @@ PlasmaCore.Dialog {
     // windowRemoved: a window closed mid-drag (before the move ever
     // finishes) must not leave the popup and poll stuck.
     function startup() {
-        connectSignal(Workspace, "windowAdded", connectWindow)
+        connectSignal(Workspace, "windowAdded", onWindowAdded)
         connectSignal(Workspace, "windowRemoved", onWindowRemoved)
         connectSignal(Workspace, "currentDesktopChanged", onDesktopChanged)
         // Snap Assist ends on a focus change to a window it did not place
@@ -533,6 +536,22 @@ PlasmaCore.Dialog {
             placeInstantly = false
         }
         dragScreen = screen
+    }
+
+    // KWin announces a new window (windowAdded) after placing and
+    // activating it (Workspace::addWaylandWindow). Until the next pass of the
+    // event loop it is "being added": another script putting it into its
+    // tile meanwhile (Window Geometry Restore reopening an app, in its own
+    // windowAdded handler, before or after ours as the scripts' load order
+    // has it) is no snap. A key press can't come in between.
+    function onWindowAdded(window) {
+        windowsBeingAdded.push(window)
+        Qt.callLater(windowsAdded)
+        connectWindow(window)
+    }
+
+    function windowsAdded() {
+        windowsBeingAdded = []
     }
 
     function connectWindow(window) {
@@ -1201,10 +1220,12 @@ PlasmaCore.Dialog {
             // it, a script tiled it): the zones are worked out again.
             refreshAssist()
         }
-        if (!dragging && Logic.isKeyboardSnap(previous, zone, maximizedFrom)) {
+        var opening = windowsBeingAdded.indexOf(window) >= 0
+        if (!dragging && !opening && Logic.isKeyboardSnap(previous, zone, maximizedFrom)) {
             onSnap(window, "kwin", [])
-        } else if (!dragging && zone !== "" && zone === maximizedFrom && debugLog) {
-            console.info("[kde-snap-overlay] back in the zone it was maximized from, not a snap")
+        } else if (!dragging && zone !== "" && zone !== previous && debugLog) {
+            console.info("[kde-snap-overlay] " + (opening ? "tiled as it opened"
+                : "back in the zone it was maximized from") + ", not a snap")
         }
     }
 

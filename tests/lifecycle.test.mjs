@@ -76,7 +76,7 @@ function extractSettings(src) {
 const settingsSrc = extractSettings(qml)
 // Every top-level function and var of main.js, as the QML import `Logic`.
 const logicNames = [...logicSrc.matchAll(/^(?:function|var) (\w+)/gm)].map((m) => m[1])
-for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'refreshScreenArea', 'connectWindow',
+for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'refreshScreenArea', 'connectWindow', 'onWindowAdded',
     'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearSelection', 'clearZoneState', 'onTick', 'resetDrag',
     'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'zoneRect', 'tileEdge', 'desktopFor',
     'moveToScreen', 'onSnap', 'openAssist', 'refreshAssist', 'placeInZone', 'endAssist', 'onTileRequested',
@@ -102,7 +102,7 @@ const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, heig
 
 // Snap Assist state the harness declares in the functions' scope: main.qml
 // must still declare each of them.
-const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'maximizedFromZones', 'assistActive', 'assistScreen',
+const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'maximizedFromZones', 'windowsBeingAdded', 'assistActive', 'assistScreen',
     'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistBadges', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
@@ -340,7 +340,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var width = 0;
         var dragging = false, fullZone = false, retracted = true, visible = false;
         var highlightedZone = "", highlightedLayout = -1, overlayZone = "", dwellCandidate = "", pendingZone = "", pendingWindow = null;
-        var pendingScreen = null, pendingCardZones = [], kwinSnapWindow = null, lastQuickZones = {}, maximizedFromZones = {};
+        var pendingScreen = null, pendingCardZones = [], kwinSnapWindow = null, lastQuickZones = {}, maximizedFromZones = {}, windowsBeingAdded = [];
         var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistBadges = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
@@ -525,9 +525,13 @@ const setup = (opts) => {
     env.rt.startup()
     return env
 }
+// A window KWin announces, then the event loop's next pass ends its being
+// added (onWindowAdded's Qt.callLater), as before any user input can reach
+// it; only that deferred call runs here, the others stay queued.
 const addWindow = (env, opts) => {
     const w = mkWindow(env.Workspace, opts)
     env.Workspace.windowAdded.emit(w)
+    if (env.rt) env.rt.get('windowsAdded')()
     return w
 }
 
@@ -2789,6 +2793,50 @@ test('a window maximized from a zone and put in another one is a snap', () => {
     settle(env)
     assert.equal(st(env, 'assistActive'), true)
     assert.deepEqual(emptyIds(env), ['left'])
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+})
+
+// KWin activates a new window, then announces it (windowAdded); another
+// script reopening it into its tile (Window Geometry Restore) does so while
+// the announcement runs, before or after our handler, as the scripts' load
+// order has it (docs/kwin-notes.md). Either way that is no snap; a Meta+arrow
+// afterwards is.
+test('a window tiled while KWin announces it is not a snap, whichever script hears first', () => {
+    for (const ours of ['first', 'second']) {
+        const env = assistSetup()
+        const b = addWindow(env)
+        const a = mkWindow(env.Workspace)
+        env.Workspace._active = a
+        const tileIt = () => env.placeInTile(a, env.tilesOf(a.output).left)
+        if (ours === 'first') {
+            env.Workspace.windowAdded.emit(a)
+            tileIt() // the other script's handler, same announcement
+        } else {
+            tileIt()
+            env.Workspace.windowAdded.emit(a)
+        }
+        assert.equal(a.tile, env.tilesOf(a.output).left, 'setup: tiled')
+        assert.equal(env.timers.assist.running, false, ours + ': no snap')
+        env.runLater()
+        settle(env)
+        assert.equal(st(env, 'assistActive'), false, ours + ': no assist')
+        assert.deepEqual(Object.values(st(env, 'lastQuickZones')), ['left'], ours + ': its zone is known')
+        // Later, Meta+Right is a snap like any other.
+        keySnap(env, a, 'right')
+        settle(env)
+        assert.equal(st(env, 'assistActive'), true, ours + ': a later snap opens the assist')
+        assert.deepEqual(st(env, 'assistWindows'), [b])
+    }
+})
+
+test('a window announced earlier and tiled after the announcement is a snap', () => {
+    const env = assistSetup()
+    const b = addWindow(env)
+    const a = addWindow(env)
+    env.runLater()
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
     assert.deepEqual(st(env, 'assistWindows'), [b])
 })
 

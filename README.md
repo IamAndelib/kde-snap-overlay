@@ -28,7 +28,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
 | ✨ **Two optional extras** | Snap Assist fills the rest of your layout; snap groups bring snapped windows up together. |
-| 🛡️ **Built to be safe** | 241 unit tests and 108 scenarios in a real KWin, plus stress and endurance runs. |
+| 🛡️ **Built to be safe** | 243 unit tests and 109 scenarios in a real KWin, plus stress and endurance runs. |
 
 ## Features
 
