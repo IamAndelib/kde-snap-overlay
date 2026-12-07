@@ -871,8 +871,14 @@ class Run:
             self.last_snap = {"caption": cap, "zone": zone, "screen": screen}
         return "edge snap %s -> %s (%s)" % (cap, name, zone or "not tiled")
 
+    def arriving(self, cap):
+        """Whether `cap` is frozen or placed by the assist and not yet seen
+        in its tile: a snap of it now would move it before its placement
+        is judged."""
+        return cap in self.frozen or any(p["target"] == cap for p in self.pending)
+
     def a_meta_arrow(self, world, u):
-        if world["active"] not in self.windows:
+        if world["active"] not in self.windows or self.arriving(world["active"]):
             return None
         key, name = pick([(KEY_LEFT, "Left"), (KEY_RIGHT, "Right"), (KEY_UP, "Up"), (KEY_DOWN, "Down"),
                           (KEY_PAGEUP, "PgUp")], u[1])
@@ -894,7 +900,7 @@ class Run:
 
     def a_meta_shift_arrow(self, world, u):
         cap = world["active"]
-        if cap not in self.windows:
+        if cap not in self.windows or self.arriving(cap):
             return None
         key, name = pick([(KEY_LEFT, "Left"), (KEY_RIGHT, "Right")], u[1])
         # A move keeping the zone, not a snap: no assist may open for it.
@@ -999,8 +1005,12 @@ class Run:
             # Focus follows mouse included: the window under the drop gets
             # the focus, but nothing raises it.
             a = self.assist
+            # A placement still on its way may fill the last zone meanwhile:
+            # its arrival completes the assist (done).
+            arriving = any(p["assist"] is a for p in self.pending)
             self.expect.append(lambda w: "the assist ended after a card dropped outside the lit zones: %s"
-                               % self.ended if any(e[0] is a for e in self.ended) else None)
+                               % self.ended if any(e[0] is a and not (arriving and e[1] == "done")
+                                                   for e in self.ended) else None)
         self.target = cards[i]
         self.sb.drag([start, (start[0], start[1] + 40), target], release=False, hold_ms=int(150 + 250 * u[6]))
         self.sb.release()
