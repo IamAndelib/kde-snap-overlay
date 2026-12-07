@@ -34,6 +34,8 @@ PACKAGES=(
     # debuginfod server on first use: DEBUGINFOD_URLS, set by
     # elfutils-debuginfod-client)
     gdb elfutils-debuginfod-client
+    # rewriting history (removing files or identities from every commit)
+    git-filter-repo
     # README media (dev/media.py): real apps in the nested KWin, a wallpaper,
     # and ffmpeg to turn captured frames into GIFs
     konsole dolphin kate plasma-workspace-wallpapers ffmpeg-free python3-pyside6
