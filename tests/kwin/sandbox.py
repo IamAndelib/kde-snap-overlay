@@ -50,6 +50,11 @@ KEY_DOWN = 108
 PROTOCOLS = "/usr/share/plasma-wayland-protocols/"
 
 
+def script_id(package_dir):
+    """A KWin script package's plugin id (metadata.json KPlugin.Id)."""
+    return json.loads((Path(package_dir) / "metadata.json").read_text())["KPlugin"]["Id"]
+
+
 def missing_requirements():
     """Tools and files the sandbox needs that this system lacks."""
     missing = [tool for tool in ("kwin_wayland", "kpackagetool6", "kwriteconfig6", "dbus-daemon", "gcc",
@@ -182,7 +187,7 @@ class Wayland:
 class Sandbox:
     def __init__(self, outputs=2, width=1920, height=1080, script_config=None,
                  windows_config=None, desktops=1, outline=False, plugins=None, script=True, keep=False,
-                 animations=False):
+                 animations=False, extra_scripts=None):
         self.outputs = outputs
         self.width = width
         self.height = height
@@ -202,6 +207,11 @@ class Sandbox:
         # animations=True keeps KWin's animations at their normal speed (a
         # real desktop's), e.g. Fading Popups' fade-out of a closed popup.
         self.animations = animations
+        # Other KWin script packages installed and enabled beside ours, as
+        # [(package dir with metadata.json and contents/, {config key: value})]:
+        # a joint test with a script users run together with this one.
+        self.extra_scripts = [(Path(d), dict(c or {})) for d, c in (extra_scripts or [])]
+        self.client_of = {}
         self.keep = keep
         self.procs = []
         self.clients = []
@@ -252,9 +262,12 @@ class Sandbox:
     def _write_config(self):
         cfg = self.root / "config"
         lines = ["[Plugins]", PKG_ID + "Enabled=true"]
+        lines += [script_id(d) + "Enabled=true" for d, _ in self.extra_scripts]
         lines += ["%s=%s" % kv for kv in self.plugins.items()]
         lines += ["", "[Script-" + PKG_ID + "]"]
         lines += ["%s=%s" % kv for kv in self.script_config.items()]
+        for d, c in self.extra_scripts:
+            lines += ["", "[Script-" + script_id(d) + "]"] + ["%s=%s" % kv for kv in c.items()]
         lines += ["", "[Windows]"] + ["%s=%s" % kv for kv in self.windows_config.items()]
         lines += ["", "[Desktops]", "Number=%d" % self.desktops, "Rows=1"]
         if not self.animations:
@@ -277,6 +290,9 @@ class Sandbox:
         shutil.copytree(REPO / "contents", stage / "contents")
         if self.script:
             subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(stage)],
+                           env=env, check=True, capture_output=True)
+        for d, _ in self.extra_scripts:
+            subprocess.run(["kpackagetool6", "--type", "KWin/Script", "--install", str(d)],
                            env=env, check=True, capture_output=True)
         if self.outline:
             target = self.root / "data" / "kwin" / "outline" / "plasma"
@@ -575,20 +591,33 @@ class Sandbox:
 
     # ---- windows ------------------------------------------------------------
 
-    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False, place=True):
+    def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False, app_id=None, place=True):
         """A test window (window.qml); fixed_size makes it 800x500 and not
         resizable; dialog also opens its non-modal dialog, "<caption> dialog"
-        (KWin places it). place=False leaves it where KWin (or another
-        script) puts it."""
+        (KWin places it). app_id gives it its own Wayland app id (its
+        resourceClass), through app.py (PySide6). place=False leaves it where
+        KWin (or another script) puts it."""
         args = (["--fixed-size"] if fixed_size else []) + (["--dialog"] if dialog else [])
-        p = subprocess.Popen([QML, str(HERE / "window.qml"), "--", *args, caption], env=self._env(),
+        command = ([sys.executable, str(HERE / "app.py"), app_id] if app_id
+                   else [QML, str(HERE / "window.qml"), "--"])
+        p = subprocess.Popen([*command, *args, caption], env=self._env(),
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.clients.append(p)
+        self.client_of[caption] = p
         self._wait(lambda: self.probe("return !!win(%s)" % json.dumps(caption))["result"],
                    10, "window " + caption)
         if place:
             self.place(caption, x, y, w, h)
         return caption
+
+    def close_window(self, caption):
+        """Quit window `caption`'s app (a test window from open_window) and
+        wait until KWin has removed it."""
+        p = self.client_of.pop(caption)
+        p.terminate()
+        p.wait(5)
+        self._wait(lambda: not self.probe("return !!win(%s)" % json.dumps(caption))["result"],
+                   5, "window %s closed" % caption)
 
     def place(self, caption, x, y, w, h):
         """Move/resize a window and activate it. With per-output desktops it
