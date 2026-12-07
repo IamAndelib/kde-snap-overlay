@@ -572,6 +572,52 @@ def s_settings_apply_on_reconfigure(sb_factory):
             sb.settle(0.5)
 
 
+def s_settings_extremes(sb_factory):
+    """Every setting at the ends of its range still gives a working script:
+    all minimums, all maximums, and an odd mix (a 100 px band with full
+    reveal at 390 px, the tallest peek and the largest gap above the popup).
+    Each time, with Snap Assist and snapped windows together on: the popup
+    reveals, a drop on its left zone tiles W to the left half, the assist
+    lights the right half with V offered, a click on V tiles it there, and
+    the log has no script error. Card 1 stays columns; positions 2-7 are all
+    columns (shown once) at the minimum and all None at the maximum, so the
+    popup shows one card either way (card order has its own scenarios)."""
+    slots = lambda v: {"layoutSlot%d" % n: str(v) for n in range(2, 8)}
+    configs = {
+        "min": {"activationDistance": "100", "activationMargin": "0", "showDistance": "10", "topGap": "0",
+                "peekHeight": "10", "highlightDelay": "0", "overlayFadeIn": "0", "snapAssistScope": "0", **slots(0)},
+        "max": {"activationDistance": "400", "activationMargin": "500", "showDistance": "390", "topGap": "316",
+                "peekHeight": "78", "highlightDelay": "500", "overlayFadeIn": "1000", "snapAssistScope": "3",
+                "snapAssistMinimized": "true", **slots(7)},
+        "mix": {"activationDistance": "100", "activationMargin": "0", "showDistance": "390", "topGap": "316",
+                "peekHeight": "78", "highlightDelay": "0", "overlayFadeIn": "1000", "snapAssistScope": "2", **slots(7)},
+    }
+    for name, cfg in configs.items():
+        cfg = {"layoutSlot1": "0", "snapAssist": "true", "snapGroups": "true", **cfg}
+        with sb_factory(outputs=1, script_config=cfg) as sb:
+            g = screen_of(sb, "Virtual-0")
+            mid = g[0] + g[2] / 2
+            sb.open_window("V", g[0] + 900, 500, 600, 400)
+            sb.open_window("W", g[0] + 300, 400, 800, 500)
+            # 5 px from the top: inside even the smallest full-reveal
+            # distance (10 px with topGap 0), so the popup is fully shown
+            # before the card is aimed at, as a user would reach for it.
+            p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, g[1] + 5), "left", "extremes-" + name,
+                                     layout_index=0, cards=1)
+            check(p is not None, "%s: the popup did not reveal" % name)
+            check(near(rect(w["geo"]), zone_rect(g, "left")),
+                  "%s: drop on the left zone put W at %s, expected the left half %s" % (name, w["geo"], zone_rect(g, "left")))
+            aw = assist_on(sb, ["right"])
+            check(aw is not None, "%s: no assist lighting the right half after the snap (got %s)" % (name, assist_windows(sb)))
+            click(sb, *assist_card_centre(aw["right"], 1, 0))
+            check(wait_for(lambda: near(rect(sb.window("V")["geo"]), zone_rect(g, "right")), 3) is not None,
+                  "%s: a click on V's card left V at %s, expected the right half" % (name, sb.window("V")["geo"]))
+            check(kwin_alive(sb), "%s: KWin died" % name)
+            errs = [l for l in sb.log_text().splitlines() if "kde-snap-overlay" in l and
+                    ("TypeError" in l or "ReferenceError" in l or "Error:" in l)]
+            check(not errs, "%s: script errors: %s" % (name, errs[:3]))
+
+
 def s_card_order(sb_factory):
     """The card order follows the slot settings: with slot 1 set to
     quadrants and slot 2 to columns (the rest None, 7) and a reconfigure, the
@@ -4010,6 +4056,7 @@ SCENARIOS = [
     s_seven_cards_band,
     s_rows_on_narrow_screen,
     s_settings_apply_on_reconfigure,
+    s_settings_extremes,
     s_card_order,
     s_none_closes_up,
     s_no_shadow_line,
