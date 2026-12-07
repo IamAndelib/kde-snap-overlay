@@ -66,7 +66,7 @@ You can also install it from the **KDE Store** via **System Settings → Window 
 
 ## Settings
 
-Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has six groups: the layout cards, the popup, the zone overlay, Snap Assist, snapped windows and troubleshooting.
+Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has six groups in two columns, so it fits a normal-size dialog: the layout cards, the popup, the zone overlay, Snap Assist, snapped windows and troubleshooting.
 
 Changes take effect at your next login, or right away after reloading KWin's configuration:
 

@@ -19,7 +19,7 @@ distrobox enter dev -- ./dev/setup-container.sh
 | --- | --- | --- |
 | Unit and lifecycle tests | `node --test tests/*.test.mjs` | Always |
 | Settings page matches the script (`main.xml`, `config.ui`, `main.qml`) | in `node --test tests/*.test.mjs` (`tests/settings.test.mjs`) | Always |
-| Settings form loads | `QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py` (container only: needs PySide6; CI only lints it) | Settings page changes |
+| Settings form loads | `QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py` (container only: needs PySide6; CI only lints it; also fails if the form grows taller than 700 px) | Settings page changes |
 | Type check of `main.js` | `node tests/typecheck.mjs` (TypeScript 6.0.3, strict, on the JSDoc types) | Always |
 | Multi-monitor scenarios in a real KWin | `python3 -I tests/kwin/scenarios.py` (about 15 min; `--list`, `-k NAME`) | Anything touching screens, the reveal, the drop, KWin's tiles, Snap Assist or snap groups |
 | Seeded random stress of Snap Assist (and snap groups) in a real KWin | `python3 -I tests/kwin/stress.py --seeds 1-20 --steps 200` (about 4 min a run; `--outputs 2`, `--ffm --dim`, `--groups` for snap groups on, `--seed N` to replay; `--endurance 300` for 300 assist and 300 window open/close cycles with KWin's memory and the script's bookkeeping recorded, about 7 min; see [tests/kwin/README.md](tests/kwin/README.md#stress)) | Snap Assist or snap groups changes (`--groups`) |
