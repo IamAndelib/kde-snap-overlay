@@ -1,7 +1,9 @@
 """Loads contents/ui/config.ui the way KWin's script settings dialog does
 (QUiLoader) and checks that every <entry> in contents/config/main.xml has its
 kcfg_<name> widget and each of the seven card positions a kcfg_layoutSlot<N> drop-down with
-eight items (None and the seven cards). Container only
+eight items (None and the seven cards), and that the form is no taller than
+MAX_HEIGHT, so System Settings opens it as a normal-size dialog rather than one
+as tall as the screen (the two-column layout is about 520 px). Container only
 (needs PySide6):
 
     QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import QApplication, QComboBox, QWidget
 CARD_IDS = ["columns", "rows", "quadrants", "leftHalfRightQuarters",
             "rightHalfLeftQuarters", "topHalfBottomQuarters", "bottomHalfTopQuarters"]
 SLOTS = 7
+MAX_HEIGHT = 700  # px, the form's size hint; one column of six groups was about 960
 ROOT = os.environ.get("KSO_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -70,6 +73,10 @@ def main():
                                 % (name, combo.currentIndex(), slot_defaults.get("layoutSlot%d" % n)))
             if combo.isEditable():
                 problems.append(name + " is editable (KConfigDialogManager would store its text)")
+        height = form.sizeHint().height()
+        if height > MAX_HEIGHT:
+            problems.append("the form is %d px tall, more than %d (the dialog would fill the screen)"
+                            % (height, MAX_HEIGHT))
 
     for p in problems:
         print("FAIL:", p)

@@ -10,477 +10,489 @@
    </widget>
   </item>
   <item>
-   <widget class="QGroupBox" name="cardsGroup">
-    <property name="title"><string>Layout cards</string></property>
-    <layout class="QVBoxLayout" name="cardsLayout">
-     <item>
-      <widget class="QLabel" name="cardsNote">
-       <property name="text"><string>The popup shows these cards from left to right, in this order (top to bottom). Choose None to leave a position empty; the cards close up. A card chosen twice is shown once.</string></property>
-       <property name="wordWrap"><bool>true</bool></property>
-      </widget>
-     </item>
-     <item>
-      <layout class="QFormLayout" name="cardsForm">
-       <item row="0" column="0">
-        <widget class="QLabel" name="label_layoutSlot1">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1, at the left of the popup. This position always has a card.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>1st card</string></property>
-         <property name="buddy"><cstring>kcfg_layoutSlot1</cstring></property>
-        </widget>
-       </item>
-       <item row="0" column="1">
-        <widget class="QComboBox" name="kcfg_layoutSlot1">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1, at the left of the popup. This position always has a card.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>0</number></property>
+   <layout class="QGridLayout" name="columnsGrid" columnstretch="1,1">
+    <item row="0" column="0">
+       <widget class="QGroupBox" name="cardsGroup">
+        <property name="title"><string>Layout cards</string></property>
+        <layout class="QVBoxLayout" name="cardsLayout">
          <item>
-          <property name="text"><string>Columns (left / right)</string></property>
+          <widget class="QLabel" name="cardsNote">
+           <property name="text"><string>The popup shows these cards from left to right, in this order (top to bottom). Choose None to leave a position empty; the cards close up. A card chosen twice is shown once.</string></property>
+           <property name="wordWrap"><bool>true</bool></property>
+          </widget>
          </item>
          <item>
-          <property name="text"><string>Rows (top / bottom)</string></property>
+          <layout class="QFormLayout" name="cardsForm">
+           <item row="0" column="0">
+            <widget class="QLabel" name="label_layoutSlot1">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1, at the left of the popup. This position always has a card.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>1st card</string></property>
+             <property name="buddy"><cstring>kcfg_layoutSlot1</cstring></property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QComboBox" name="kcfg_layoutSlot1">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 1, at the left of the popup. This position always has a card.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>0</number></property>
+             <item>
+              <property name="text"><string>Columns (left / right)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Rows (top / bottom)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Quadrants</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Left half + right quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Right half + left quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Top half + bottom quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Bottom half + top quarters</string></property>
+             </item>
+            </widget>
+           </item>
+           <item row="1" column="0">
+            <widget class="QLabel" name="label_layoutSlot2">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 2 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>2nd card</string></property>
+             <property name="buddy"><cstring>kcfg_layoutSlot2</cstring></property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="QComboBox" name="kcfg_layoutSlot2">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 2 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>1</number></property>
+             <item>
+              <property name="text"><string>Columns (left / right)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Rows (top / bottom)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Quadrants</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Left half + right quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Right half + left quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Top half + bottom quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Bottom half + top quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>None</string></property>
+             </item>
+            </widget>
+           </item>
+           <item row="2" column="0">
+            <widget class="QLabel" name="label_layoutSlot3">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 3 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>3rd card</string></property>
+             <property name="buddy"><cstring>kcfg_layoutSlot3</cstring></property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="QComboBox" name="kcfg_layoutSlot3">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 3 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>2</number></property>
+             <item>
+              <property name="text"><string>Columns (left / right)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Rows (top / bottom)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Quadrants</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Left half + right quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Right half + left quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Top half + bottom quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Bottom half + top quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>None</string></property>
+             </item>
+            </widget>
+           </item>
+           <item row="3" column="0">
+            <widget class="QLabel" name="label_layoutSlot4">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 4 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>4th card</string></property>
+             <property name="buddy"><cstring>kcfg_layoutSlot4</cstring></property>
+            </widget>
+           </item>
+           <item row="3" column="1">
+            <widget class="QComboBox" name="kcfg_layoutSlot4">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 4 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>7</number></property>
+             <item>
+              <property name="text"><string>Columns (left / right)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Rows (top / bottom)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Quadrants</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Left half + right quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Right half + left quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Top half + bottom quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Bottom half + top quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>None</string></property>
+             </item>
+            </widget>
+           </item>
+           <item row="4" column="0">
+            <widget class="QLabel" name="label_layoutSlot5">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 5 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>5th card</string></property>
+             <property name="buddy"><cstring>kcfg_layoutSlot5</cstring></property>
+            </widget>
+           </item>
+           <item row="4" column="1">
+            <widget class="QComboBox" name="kcfg_layoutSlot5">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 5 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>7</number></property>
+             <item>
+              <property name="text"><string>Columns (left / right)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Rows (top / bottom)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Quadrants</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Left half + right quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Right half + left quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Top half + bottom quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Bottom half + top quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>None</string></property>
+             </item>
+            </widget>
+           </item>
+           <item row="5" column="0">
+            <widget class="QLabel" name="label_layoutSlot6">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 6 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>6th card</string></property>
+             <property name="buddy"><cstring>kcfg_layoutSlot6</cstring></property>
+            </widget>
+           </item>
+           <item row="5" column="1">
+            <widget class="QComboBox" name="kcfg_layoutSlot6">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 6 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>7</number></property>
+             <item>
+              <property name="text"><string>Columns (left / right)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Rows (top / bottom)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Quadrants</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Left half + right quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Right half + left quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Top half + bottom quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Bottom half + top quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>None</string></property>
+             </item>
+            </widget>
+           </item>
+           <item row="6" column="0">
+            <widget class="QLabel" name="label_layoutSlot7">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 7 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>7th card</string></property>
+             <property name="buddy"><cstring>kcfg_layoutSlot7</cstring></property>
+            </widget>
+           </item>
+           <item row="6" column="1">
+            <widget class="QComboBox" name="kcfg_layoutSlot7">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 7 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>7</number></property>
+             <item>
+              <property name="text"><string>Columns (left / right)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Rows (top / bottom)</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Quadrants</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Left half + right quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Right half + left quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Top half + bottom quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Bottom half + top quarters</string></property>
+             </item>
+             <item>
+              <property name="text"><string>None</string></property>
+             </item>
+            </widget>
+           </item>
+          </layout>
+         </item>
+        </layout>
+       </widget>
+    </item>
+    <item row="0" column="1">
+       <layout class="QVBoxLayout" name="topRightColumn" stretch="0,1">
+        <item>
+         <widget class="QGroupBox" name="popupGroup">
+          <property name="title"><string>Popup</string></property>
+          <layout class="QFormLayout" name="popupGroupLayout">
+           <item row="0" column="0">
+            <widget class="QLabel" name="label_activationDistance">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far down from the top of the screen a dragged window's cursor can be for the popup to start appearing.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Reveal band height</string></property>
+             <property name="buddy"><cstring>kcfg_activationDistance</cstring></property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QSpinBox" name="kcfg_activationDistance">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far down from the top of the screen a dragged window's cursor can be for the popup to start appearing.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="suffix"><string> px</string></property>
+             <property name="minimum"><number>100</number></property>
+             <property name="maximum"><number>400</number></property>
+             <property name="value"><number>150</number></property>
+            </widget>
+           </item>
+           <item row="1" column="0">
+            <widget class="QLabel" name="label_activationMargin">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far to the left and right of the popup the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Band reach beside the popup</string></property>
+             <property name="buddy"><cstring>kcfg_activationMargin</cstring></property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="QSpinBox" name="kcfg_activationMargin">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far to the left and right of the popup the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="suffix"><string> px</string></property>
+             <property name="minimum"><number>0</number></property>
+             <property name="maximum"><number>500</number></property>
+             <property name="value"><number>60</number></property>
+            </widget>
+           </item>
+           <item row="2" column="0">
+            <widget class="QLabel" name="label_showDistance">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When the cursor is this close to the top of the screen, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Full reveal within</string></property>
+             <property name="buddy"><cstring>kcfg_showDistance</cstring></property>
+            </widget>
+           </item>
+           <item row="2" column="1">
+            <widget class="QSpinBox" name="kcfg_showDistance">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When the cursor is this close to the top of the screen, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="suffix"><string> px</string></property>
+             <property name="minimum"><number>10</number></property>
+             <property name="maximum"><number>390</number></property>
+             <property name="value"><number>75</number></property>
+            </widget>
+           </item>
+           <item row="3" column="0">
+            <widget class="QLabel" name="label_topGap">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The space between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Gap above the popup</string></property>
+             <property name="buddy"><cstring>kcfg_topGap</cstring></property>
+            </widget>
+           </item>
+           <item row="3" column="1">
+            <widget class="QSpinBox" name="kcfg_topGap">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The space between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="suffix"><string> px</string></property>
+             <property name="minimum"><number>0</number></property>
+             <property name="maximum"><number>316</number></property>
+             <property name="value"><number>25</number></property>
+            </widget>
+           </item>
+           <item row="4" column="0">
+            <widget class="QLabel" name="label_peekHeight">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How much of the popup shows while it's only peeking, before it drops down fully.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Peek height</string></property>
+             <property name="buddy"><cstring>kcfg_peekHeight</cstring></property>
+            </widget>
+           </item>
+           <item row="4" column="1">
+            <widget class="QSpinBox" name="kcfg_peekHeight">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How much of the popup shows while it's only peeking, before it drops down fully.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="suffix"><string> px</string></property>
+             <property name="minimum"><number>10</number></property>
+             <property name="maximum"><number>78</number></property>
+             <property name="value"><number>15</number></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item>
+         <widget class="QGroupBox" name="overlayGroup">
+          <property name="title"><string>Zone overlay</string></property>
+          <layout class="QFormLayout" name="overlayGroupLayout">
+           <item row="0" column="0">
+            <widget class="QLabel" name="label_highlightDelay">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Delay before the overlay</string></property>
+             <property name="buddy"><cstring>kcfg_highlightDelay</cstring></property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QSpinBox" name="kcfg_highlightDelay">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="suffix"><string> ms</string></property>
+             <property name="minimum"><number>0</number></property>
+             <property name="maximum"><number>500</number></property>
+             <property name="value"><number>150</number></property>
+            </widget>
+           </item>
+           <item row="1" column="0">
+            <widget class="QLabel" name="label_overlayFadeIn">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long that full-screen preview takes to fade in. 0 shows it at once.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Fade-in</string></property>
+             <property name="buddy"><cstring>kcfg_overlayFadeIn</cstring></property>
+            </widget>
+           </item>
+           <item row="1" column="1">
+            <widget class="QSpinBox" name="kcfg_overlayFadeIn">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long that full-screen preview takes to fade in. 0 shows it at once.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="suffix"><string> ms</string></property>
+             <property name="minimum"><number>0</number></property>
+             <property name="maximum"><number>1000</number></property>
+             <property name="value"><number>200</number></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+       </layout>
+    </item>
+    <item row="1" column="0">
+       <widget class="QGroupBox" name="snapAssistGroup">
+        <property name="title"><string>Snap Assist</string></property>
+        <layout class="QVBoxLayout" name="snapAssistLayout">
+         <item>
+          <widget class="QCheckBox" name="kcfg_snapAssist">
+           <property name="text"><string>Suggest windows for the empty zones after a snap</string></property>
+           <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;After you snap a window into a zone, light the other empty zones and suggest your other windows for the next one (which ones depends on Windows offered). Click one to place it there, or drag it onto any lit zone. Off by default.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+          </widget>
          </item>
          <item>
-          <property name="text"><string>Quadrants</string></property>
+          <layout class="QFormLayout" name="snapAssistForm">
+           <item row="0" column="0">
+            <widget class="QLabel" name="label_snapAssistScope">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Which windows Snap Assist suggests when it is on. This desktop on this screen is the default. Windows from elsewhere are brought here when you pick them, and their cards show where they come from.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Windows offered:</string></property>
+             <property name="buddy"><cstring>kcfg_snapAssistScope</cstring></property>
+            </widget>
+           </item>
+           <item row="0" column="1">
+            <widget class="QComboBox" name="kcfg_snapAssistScope">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Which windows Snap Assist suggests when it is on. This desktop on this screen is the default. Windows from elsewhere are brought here when you pick them, and their cards show where they come from.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="currentIndex"><number>0</number></property>
+             <item>
+              <property name="text"><string>This desktop on this screen</string></property>
+             </item>
+             <item>
+              <property name="text"><string>All desktops on this screen</string></property>
+             </item>
+             <item>
+              <property name="text"><string>This desktop on every screen</string></property>
+             </item>
+             <item>
+              <property name="text"><string>Everything</string></property>
+             </item>
+            </widget>
+           </item>
+          </layout>
          </item>
          <item>
-          <property name="text"><string>Left half + right quarters</string></property>
+          <widget class="QCheckBox" name="kcfg_snapAssistMinimized">
+           <property name="text"><string>Include minimized windows</string></property>
+           <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When Snap Assist is on, also suggest minimized windows. Picking one restores it into the zone.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+          </widget>
          </item>
-         <item>
-          <property name="text"><string>Right half + left quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Top half + bottom quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Bottom half + top quarters</string></property>
-         </item>
-        </widget>
-       </item>
-       <item row="1" column="0">
-        <widget class="QLabel" name="label_layoutSlot2">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 2 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>2nd card</string></property>
-         <property name="buddy"><cstring>kcfg_layoutSlot2</cstring></property>
-        </widget>
-       </item>
-       <item row="1" column="1">
-        <widget class="QComboBox" name="kcfg_layoutSlot2">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 2 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>1</number></property>
-         <item>
-          <property name="text"><string>Columns (left / right)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Rows (top / bottom)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Quadrants</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Left half + right quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Right half + left quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Top half + bottom quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Bottom half + top quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
-        </widget>
-       </item>
-       <item row="2" column="0">
-        <widget class="QLabel" name="label_layoutSlot3">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 3 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>3rd card</string></property>
-         <property name="buddy"><cstring>kcfg_layoutSlot3</cstring></property>
-        </widget>
-       </item>
-       <item row="2" column="1">
-        <widget class="QComboBox" name="kcfg_layoutSlot3">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 3 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>2</number></property>
-         <item>
-          <property name="text"><string>Columns (left / right)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Rows (top / bottom)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Quadrants</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Left half + right quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Right half + left quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Top half + bottom quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Bottom half + top quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
-        </widget>
-       </item>
-       <item row="3" column="0">
-        <widget class="QLabel" name="label_layoutSlot4">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 4 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>4th card</string></property>
-         <property name="buddy"><cstring>kcfg_layoutSlot4</cstring></property>
-        </widget>
-       </item>
-       <item row="3" column="1">
-        <widget class="QComboBox" name="kcfg_layoutSlot4">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 4 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>7</number></property>
-         <item>
-          <property name="text"><string>Columns (left / right)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Rows (top / bottom)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Quadrants</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Left half + right quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Right half + left quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Top half + bottom quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Bottom half + top quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
-        </widget>
-       </item>
-       <item row="4" column="0">
-        <widget class="QLabel" name="label_layoutSlot5">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 5 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>5th card</string></property>
-         <property name="buddy"><cstring>kcfg_layoutSlot5</cstring></property>
-        </widget>
-       </item>
-       <item row="4" column="1">
-        <widget class="QComboBox" name="kcfg_layoutSlot5">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 5 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>7</number></property>
-         <item>
-          <property name="text"><string>Columns (left / right)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Rows (top / bottom)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Quadrants</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Left half + right quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Right half + left quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Top half + bottom quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Bottom half + top quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
-        </widget>
-       </item>
-       <item row="5" column="0">
-        <widget class="QLabel" name="label_layoutSlot6">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 6 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>6th card</string></property>
-         <property name="buddy"><cstring>kcfg_layoutSlot6</cstring></property>
-        </widget>
-       </item>
-       <item row="5" column="1">
-        <widget class="QComboBox" name="kcfg_layoutSlot6">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 6 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>7</number></property>
-         <item>
-          <property name="text"><string>Columns (left / right)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Rows (top / bottom)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Quadrants</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Left half + right quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Right half + left quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Top half + bottom quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Bottom half + top quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
-        </widget>
-       </item>
-       <item row="6" column="0">
-        <widget class="QLabel" name="label_layoutSlot7">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 7 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>7th card</string></property>
-         <property name="buddy"><cstring>kcfg_layoutSlot7</cstring></property>
-        </widget>
-       </item>
-       <item row="6" column="1">
-        <widget class="QComboBox" name="kcfg_layoutSlot7">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The card shown in position 7 from the left in the popup. None leaves this position empty.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>7</number></property>
-         <item>
-          <property name="text"><string>Columns (left / right)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Rows (top / bottom)</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Quadrants</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Left half + right quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Right half + left quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Top half + bottom quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Bottom half + top quarters</string></property>
-         </item>
-         <item>
-          <property name="text"><string>None</string></property>
-         </item>
-        </widget>
-       </item>
-      </layout>
-     </item>
-    </layout>
-   </widget>
-  </item>
-  <item>
-   <widget class="QGroupBox" name="popupGroup">
-    <property name="title"><string>Popup</string></property>
-    <layout class="QFormLayout" name="popupGroupLayout">
-     <item row="0" column="0">
-      <widget class="QLabel" name="label_activationDistance">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far down from the top of the screen a dragged window's cursor can be for the popup to start appearing.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="text"><string>Reveal band height</string></property>
-       <property name="buddy"><cstring>kcfg_activationDistance</cstring></property>
-      </widget>
-     </item>
-     <item row="0" column="1">
-      <widget class="QSpinBox" name="kcfg_activationDistance">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far down from the top of the screen a dragged window's cursor can be for the popup to start appearing.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="suffix"><string> px</string></property>
-       <property name="minimum"><number>100</number></property>
-       <property name="maximum"><number>400</number></property>
-       <property name="value"><number>150</number></property>
-      </widget>
-     </item>
-     <item row="1" column="0">
-      <widget class="QLabel" name="label_activationMargin">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far to the left and right of the popup the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="text"><string>Band reach beside the popup</string></property>
-       <property name="buddy"><cstring>kcfg_activationMargin</cstring></property>
-      </widget>
-     </item>
-     <item row="1" column="1">
-      <widget class="QSpinBox" name="kcfg_activationMargin">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How far to the left and right of the popup the cursor can be and still make it appear. Keep it small so dragging toward a top corner doesn't open the popup.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="suffix"><string> px</string></property>
-       <property name="minimum"><number>0</number></property>
-       <property name="maximum"><number>500</number></property>
-       <property name="value"><number>60</number></property>
-      </widget>
-     </item>
-     <item row="2" column="0">
-      <widget class="QLabel" name="label_showDistance">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When the cursor is this close to the top of the screen, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="text"><string>Full reveal within</string></property>
-       <property name="buddy"><cstring>kcfg_showDistance</cstring></property>
-      </widget>
-     </item>
-     <item row="2" column="1">
-      <widget class="QSpinBox" name="kcfg_showDistance">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When the cursor is this close to the top of the screen, the popup drops down fully. Further away it only peeks out. The script keeps this between &quot;Gap above the popup&quot; + 10 and &quot;Reveal band height&quot; − 10.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="suffix"><string> px</string></property>
-       <property name="minimum"><number>10</number></property>
-       <property name="maximum"><number>390</number></property>
-       <property name="value"><number>75</number></property>
-      </widget>
-     </item>
-     <item row="3" column="0">
-      <widget class="QLabel" name="label_topGap">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The space between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="text"><string>Gap above the popup</string></property>
-       <property name="buddy"><cstring>kcfg_topGap</cstring></property>
-      </widget>
-     </item>
-     <item row="3" column="1">
-      <widget class="QSpinBox" name="kcfg_topGap">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;The space between the top of the screen (below any top panel) and the fully shown popup. The script keeps it small enough that the cards stay inside the reveal band.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="suffix"><string> px</string></property>
-       <property name="minimum"><number>0</number></property>
-       <property name="maximum"><number>316</number></property>
-       <property name="value"><number>25</number></property>
-      </widget>
-     </item>
-     <item row="4" column="0">
-      <widget class="QLabel" name="label_peekHeight">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How much of the popup shows while it's only peeking, before it drops down fully.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="text"><string>Peek height</string></property>
-       <property name="buddy"><cstring>kcfg_peekHeight</cstring></property>
-      </widget>
-     </item>
-     <item row="4" column="1">
-      <widget class="QSpinBox" name="kcfg_peekHeight">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How much of the popup shows while it's only peeking, before it drops down fully.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="suffix"><string> px</string></property>
-       <property name="minimum"><number>10</number></property>
-       <property name="maximum"><number>78</number></property>
-       <property name="value"><number>15</number></property>
-      </widget>
-     </item>
-    </layout>
-   </widget>
-  </item>
-  <item>
-   <widget class="QGroupBox" name="overlayGroup">
-    <property name="title"><string>Zone overlay</string></property>
-    <layout class="QFormLayout" name="overlayGroupLayout">
-     <item row="0" column="0">
-      <widget class="QLabel" name="label_highlightDelay">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="text"><string>Delay before the overlay</string></property>
-       <property name="buddy"><cstring>kcfg_highlightDelay</cstring></property>
-      </widget>
-     </item>
-     <item row="0" column="1">
-      <widget class="QSpinBox" name="kcfg_highlightDelay">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long the cursor has to rest on a zone before the full-screen preview of where the window will go appears. 0 shows it straight away.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="suffix"><string> ms</string></property>
-       <property name="minimum"><number>0</number></property>
-       <property name="maximum"><number>500</number></property>
-       <property name="value"><number>150</number></property>
-      </widget>
-     </item>
-     <item row="1" column="0">
-      <widget class="QLabel" name="label_overlayFadeIn">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long that full-screen preview takes to fade in. 0 shows it at once.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="text"><string>Fade-in</string></property>
-       <property name="buddy"><cstring>kcfg_overlayFadeIn</cstring></property>
-      </widget>
-     </item>
-     <item row="1" column="1">
-      <widget class="QSpinBox" name="kcfg_overlayFadeIn">
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;How long that full-screen preview takes to fade in. 0 shows it at once.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-       <property name="suffix"><string> ms</string></property>
-       <property name="minimum"><number>0</number></property>
-       <property name="maximum"><number>1000</number></property>
-       <property name="value"><number>200</number></property>
-      </widget>
-     </item>
-    </layout>
-   </widget>
-  </item>
-  <item>
-   <widget class="QGroupBox" name="snapAssistGroup">
-    <property name="title"><string>Snap Assist</string></property>
-    <layout class="QVBoxLayout" name="snapAssistLayout">
-     <item>
-      <widget class="QCheckBox" name="kcfg_snapAssist">
-       <property name="text"><string>Suggest windows for the empty zones after a snap</string></property>
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;After you snap a window into a zone, light the other empty zones and suggest your other windows for the next one (which ones depends on Windows offered). Click one to place it there, or drag it onto any lit zone. Off by default.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-      </widget>
-     </item>
-     <item>
-      <layout class="QFormLayout" name="snapAssistForm">
-       <item row="0" column="0">
-        <widget class="QLabel" name="label_snapAssistScope">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Which windows Snap Assist suggests when it is on. This desktop on this screen is the default. Windows from elsewhere are brought here when you pick them, and their cards show where they come from.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="text"><string>Windows offered:</string></property>
-         <property name="buddy"><cstring>kcfg_snapAssistScope</cstring></property>
-        </widget>
-       </item>
-       <item row="0" column="1">
-        <widget class="QComboBox" name="kcfg_snapAssistScope">
-         <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Which windows Snap Assist suggests when it is on. This desktop on this screen is the default. Windows from elsewhere are brought here when you pick them, and their cards show where they come from.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-         <property name="currentIndex"><number>0</number></property>
-         <item>
-          <property name="text"><string>This desktop on this screen</string></property>
-         </item>
-         <item>
-          <property name="text"><string>All desktops on this screen</string></property>
-         </item>
-         <item>
-          <property name="text"><string>This desktop on every screen</string></property>
-         </item>
-         <item>
-          <property name="text"><string>Everything</string></property>
-         </item>
-        </widget>
-       </item>
-      </layout>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="kcfg_snapAssistMinimized">
-       <property name="text"><string>Include minimized windows</string></property>
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When Snap Assist is on, also suggest minimized windows. Picking one restores it into the zone.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-      </widget>
-     </item>
-    </layout>
-   </widget>
-  </item>
-  <item>
-   <widget class="QGroupBox" name="snapGroupsGroup">
-    <property name="title"><string>Snapped windows</string></property>
-    <layout class="QVBoxLayout" name="snapGroupsLayout">
-     <item>
-      <widget class="QCheckBox" name="kcfg_snapGroups">
-       <property name="text"><string>Bring up snapped windows together</string></property>
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When you bring up a snapped window (a click, its taskbar entry or Alt+Tab), the windows snapped beside it on that screen come up behind it. Only the window you picked gets the focus.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-      </widget>
-     </item>
-    </layout>
-   </widget>
-  </item>
-  <item>
-   <widget class="QGroupBox" name="debugGroup">
-    <property name="title"><string>Troubleshooting</string></property>
-    <layout class="QVBoxLayout" name="debugLayout">
-     <item>
-      <widget class="QCheckBox" name="kcfg_debugLog">
-       <property name="text"><string>Log diagnostics to the journal</string></property>
-       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Read the log with: journalctl --user -b | grep kde-snap-overlay&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-      </widget>
-     </item>
-    </layout>
-   </widget>
+        </layout>
+       </widget>
+    </item>
+    <item row="1" column="1">
+       <layout class="QVBoxLayout" name="bottomRightColumn" stretch="0,1">
+        <item>
+         <widget class="QGroupBox" name="snapGroupsGroup">
+          <property name="title"><string>Snapped windows</string></property>
+          <layout class="QVBoxLayout" name="snapGroupsLayout">
+           <item>
+            <widget class="QCheckBox" name="kcfg_snapGroups">
+             <property name="text"><string>Bring up snapped windows together</string></property>
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When you bring up a snapped window (a click, its taskbar entry or Alt+Tab), the windows snapped beside it on that screen come up behind it. Only the window you picked gets the focus.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+        <item>
+         <widget class="QGroupBox" name="debugGroup">
+          <property name="title"><string>Troubleshooting</string></property>
+          <layout class="QVBoxLayout" name="debugLayout">
+           <item>
+            <widget class="QCheckBox" name="kcfg_debugLog">
+             <property name="text"><string>Log diagnostics to the journal</string></property>
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Read the log with: journalctl --user -b | grep kde-snap-overlay&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+            </widget>
+           </item>
+          </layout>
+         </widget>
+        </item>
+       </layout>
+    </item>
+   </layout>
   </item>
   <item>
    <spacer name="bottomSpacer">
