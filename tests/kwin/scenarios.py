@@ -1926,7 +1926,9 @@ def s_assist_restore_into_zone_not_a_snap(sb_factory):
     from, as the window is restored, opens no assist (a restore, not a
     snap), for Meta+PgUp and for a title-bar double-click (KWin queues the
     decoration's request). The zone is forgotten once the app confirms the
-    restore: B, restored floating, and Meta+Left back there is a snap again."""
+    restore: B, restored floating, and Meta+Left back there is a snap again.
+    Meta+Left on B while it is maximized from the left half is a snap too
+    (KWin tiles it: the user's own snap, as in 2.0.0)."""
     with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
         g = screen_of(sb, "Virtual-0")
         sb.open_window("B", 1100, 200, 600, 400)
@@ -1980,6 +1982,17 @@ def s_assist_restore_into_zone_not_a_snap(sb_factory):
         sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
         check(assist_on(sb, ["right"]) is not None and len(assist_opens(sb)) == opened + 1,
               "Meta+Left after a floating restore opened no assist: %s" % assist_opens(sb)[opened:])
+
+        # B maximized from the left half and Meta+Left while maximized:
+        # KWin tiles it (the user's snap, as in 2.0.0), so the assist opens.
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open after B was maximized again")
+        check(near(rect(sb.window("B")["geo"]), (g[0], g[1], g[2], g[3])), "setup: B not maximized")
+        opened = len(assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None and len(assist_opens(sb)) == opened + 1,
+              "Meta+Left on the maximized B, back into the left half, opened no assist: %s"
+              % assist_opens(sb)[opened:])
 
 
 def s_assist_tiled_as_it_opens_not_a_snap(sb_factory):

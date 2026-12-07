@@ -1206,7 +1206,10 @@ PlasmaCore.Dialog {
         }
         var previous = lastQuickZones[windowKey(window)] || ""
         var zone = rememberQuickZone(window)
-        var maximizedFrom = maximizedFromZones[windowKey(window)] || ""
+        // Back in the very tile it was maximized from (same monitor and
+        // desktop), not just a zone of the same name.
+        var from = maximizedFromZones[windowKey(window)]
+        var maximizedFrom = from && window.tile === from.tile ? from.zone : ""
         if (zone !== "") {
             delete maximizedFromZones[windowKey(window)]
         }
@@ -1231,26 +1234,60 @@ PlasmaCore.Dialog {
 
     // A maximize (any mode) of a window in a quick tile: KWin announces it
     // while the window still has its tile, then drops the tile
-    // (XdgToplevelWindow::maximize, docs/kwin-notes.md). Its zone is kept,
-    // so another script putting it back there on restore is no snap. A
-    // change between maximize modes (no tile by then) keeps the zone.
+    // (XdgToplevelWindow::maximize, docs/kwin-notes.md). Its tile and zone
+    // are kept, so another script putting it back there on restore is no
+    // snap. A change between maximize modes (no tile by then) keeps them.
+    // The restore itself (mode 0) coming from KWin tiling the window
+    // (Meta+arrow, a drag into a tile: Tile::manage lists the window in the
+    // tile, then Window::requestTile unmaximizes it) is the user's snap, so
+    // the kept tile goes: Meta+arrow back into it opens the assist as ever.
     function onMaximizeRequested(window, mode) {
-        if (!snapAssist || mode === 0) {
+        if (!snapAssist) {
+            return
+        }
+        var key = windowKey(window)
+        if (mode === 0) {
+            var from = maximizedFromZones[key]
+            if (from && tileLists(from.tile, window)) {
+                delete maximizedFromZones[key]
+            }
             return
         }
         var zone = quickZoneOf(window)
         if (zone !== "") {
-            maximizedFromZones[windowKey(window)] = zone
+            maximizedFromZones[key] = { zone: zone, tile: window.tile }
         }
     }
 
-    // The app confirmed a maximize change. Restored: the zone is forgotten,
-    // so a later Meta+arrow back there is a snap again. A script putting it
-    // back on restore does so before this (Qt.callLater from
-    // maximizedAboutToChange(0)), the app's confirmation taking a round trip.
+    // Whether KWin's `tile` lists `window` (Tile.windows); false for a tile
+    // gone with its monitor.
+    function tileLists(tile, window) {
+        try {
+            var listed = tile ? tile.windows : null
+            for (var i = 0; listed && i < listed.length; i++) {
+                if (listed[i] === window) {
+                    return true
+                }
+            }
+        } catch (e) {
+        }
+        return false
+    }
+
+    // The app confirmed a maximize change. Restored: the tile is forgotten,
+    // so a later Meta+arrow back there is a snap again. Only after the
+    // event loop's next pass, and only if it is still restored: a script
+    // putting it back on restore does so then (Qt.callLater from
+    // maximizedAboutToChange(0), queued before this), and an X11 window
+    // confirms within the maximize call itself (X11Window::maximize), also
+    // in a change between maximize modes, which restores on the way.
     function onMaximizeConfirmed(window) {
-        if (!window.maximizeMode) {
-            delete maximizedFromZones[windowKey(window)]
+        if (!window.maximizeMode && maximizedFromZones[windowKey(window)]) {
+            Qt.callLater(function () {
+                if (!window.maximizeMode) {
+                    delete maximizedFromZones[windowKey(window)]
+                }
+            })
         }
     }
 
