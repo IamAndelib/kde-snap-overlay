@@ -242,6 +242,13 @@ test('screenLabel: make and model, the connector added for twins, the connector 
     assert.equal(Logic.screenLabel(lg), 'LG Electronics 27GL850', 'no screen list')
 })
 
+test('a card\'s pills use the accent colour with its paired text colour (legible on any thumbnail)', () => {
+    const card = readFileSync(ROOT + '/contents/ui/components/AssistCard.qml', 'utf8')
+    const chip = card.slice(card.indexOf('id: chip'), card.indexOf('maximumLineCount', card.indexOf('id: chip')) + 200)
+    assert.match(chip, /^\s*color: Kirigami\.Theme\.highlightColor$/m, 'pill fill')
+    assert.match(chip, /^\s*color: Kirigami\.Theme\.highlightedTextColor$/m, 'pill text')
+})
+
 test('assistCardGrid: largest uniform cards that fit, else scroll at the minimum', () => {
     assert.deepEqual(Logic.assistCardGrid(0, 960, 1040), { cols: 0, rows: 0, cardW: 0, cardH: 0, scroll: false })
     const check = (count, w, h) => {
