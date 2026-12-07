@@ -2964,6 +2964,27 @@ test('snap groups: a window leaving from above raises nothing', () => {
     assert.deepEqual(topDown(env), [B, A])
 })
 
+// Workspace::addWaylandWindow: a window KWin maps without activating it
+// (focus stealing prevention, a window taking no input) goes under the
+// active window (restackWindowUnderActive → stackBelow), which lifts the
+// active window's index; updateStackingOrder tells every moved window, then
+// windowAdded is emitted, all in one call.
+test('snap groups: a new window KWin does not activate brings nothing up', () => {
+    const { env, A, B, C } = groupOf()
+    click(env, A)
+    env.runLater()
+    assert.deepEqual(env.raises, [B, A], 'setup: the group raise')
+    const N = mkWindow(env.Workspace)
+    const before = env.Workspace.stackingOrder.filter((x) => x !== N)
+    const at = before.indexOf(A)
+    env.Workspace.stackingOrder = before.slice(0, at).concat([N], before.slice(at))
+    env.Workspace.stackingOrder.forEach((x, i) => { if (x !== N && before[i] !== x) x.stackingOrderChanged.emit() })
+    env.Workspace.windowAdded.emit(N)
+    env.runLater()
+    assert.deepEqual(env.raises, [B, A], 'nothing more raised')
+    assert.deepEqual(topDown(env), [A, N, B, C], 'the new window stays right under A')
+})
+
 // Idempotent: our own raises re-fire the signals, the group is found in
 // place and nothing more happens.
 test('snap groups: no loop', () => {
