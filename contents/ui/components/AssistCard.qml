@@ -15,7 +15,7 @@ Item {
 
     // The KWin window this card offers.
     property var window: null
-    // Where it comes from ("Minimized", "Other screen", a desktop's name):
+    // Where it comes from ("Minimized", the other screen's name, a desktop's name):
     // chips over the picture's top-left corner, wrapping left to right.
     property list<string> badges
     // false for the drag copy: no mouse handling, no hover.

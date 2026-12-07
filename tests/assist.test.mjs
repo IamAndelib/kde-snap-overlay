@@ -11,7 +11,7 @@ const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, isKeyboardSnap,' +
-    ' isAssistCandidate, assistOrder, assistBadges, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
+    ' isAssistCandidate, assistOrder, assistBadges, screenLabel, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
     ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone }')()
 
 test('zonesOverlap: topology of the quick tiles', () => {
@@ -146,7 +146,7 @@ test('isAssistCandidate: a plain window on this output and desktop, nothing else
 
 // Windows for the wider scopes: two outputs, each with its own current desktop.
 const wide = () => {
-    const outA = { n: 'A' }, outB = { n: 'B' }
+    const outA = { n: 'A', name: 'DP-1' }, outB = { n: 'B', name: 'DP-2', manufacturer: 'Dell Inc.', model: 'DELL U2720Q' }
     const d1 = { name: 'One' }, d2 = { name: 'Two' }, d3 = { name: 'Three' }
     const cur = new Map([[outA, d1], [outB, d3]])
     const snapped = {}
@@ -215,18 +215,31 @@ test('assistOrder: windows here first, the rest after, MRU order kept in each gr
     assert.deepEqual(Logic.assistOrder([c, f], ctx()).map((w) => w.id), ['f', 'c'])
 })
 
-test('assistBadges: Minimized, Other screen, then the desktop name', () => {
+test('assistBadges: Minimized, the other screen\'s name, then the desktop name', () => {
     const { outB, d1, d2, d3, ctx, mk } = wide()
     const c = ctx()
     assert.deepEqual(Logic.assistBadges(mk({}), c), [])
     assert.deepEqual(Logic.assistBadges(mk({ minimized: true }), c), ['Minimized'])
     assert.deepEqual(Logic.assistBadges(mk({ desktops: [d2] }), c), ['Two'])
     assert.deepEqual(Logic.assistBadges(mk({ onAllDesktops: true, desktops: [] }), c), [])
-    assert.deepEqual(Logic.assistBadges(mk({ output: outB, desktops: [d3] }), c), ['Other screen'], 'on its screen\'s current desktop')
-    assert.deepEqual(Logic.assistBadges(mk({ output: outB, desktops: [d1] }), c), ['Other screen', 'One'])
+    assert.deepEqual(Logic.assistBadges(mk({ output: outB, desktops: [d3] }), c), ['DELL U2720Q'], 'on its screen\'s current desktop')
+    assert.deepEqual(Logic.assistBadges(mk({ output: outB, desktops: [d1] }), c), ['DELL U2720Q', 'One'])
     assert.deepEqual(Logic.assistBadges(mk({ minimized: true, output: outB, desktops: [d2] }), c),
-        ['Minimized', 'Other screen', 'Two'])
-    assert.deepEqual(Logic.assistBadges(mk({ output: outB, onAllDesktops: true, desktops: [] }), c), ['Other screen'])
+        ['Minimized', 'DELL U2720Q', 'Two'])
+    assert.deepEqual(Logic.assistBadges(mk({ output: outB, onAllDesktops: true, desktops: [] }), c), ['DELL U2720Q'])
+})
+
+test('screenLabel: make and model, the connector added for twins, the connector alone without either', () => {
+    const dell = (name) => ({ name, manufacturer: 'Dell Inc.', model: 'DELL U2720Q' })
+    const lg = { name: 'HDMI-A-1', manufacturer: 'LG Electronics', model: '27GL850' }
+    const bare = { name: 'Virtual-1', manufacturer: '', model: '' }
+    const a = dell('DP-1'), b = dell('DP-2')
+    assert.equal(Logic.screenLabel(lg, [a, lg]), 'LG Electronics 27GL850', 'make + model')
+    assert.equal(Logic.screenLabel(a, [lg, a]), 'DELL U2720Q', 'the brand once when the model starts with it')
+    assert.equal(Logic.screenLabel(b, [a, b, lg]), 'DELL U2720Q (DP-2)', 'two of the same model: the connector added')
+    assert.equal(Logic.screenLabel(bare, [a, bare]), 'Virtual-1', 'no make or model: the connector')
+    assert.equal(Logic.screenLabel({}, []), 'Other screen', 'nothing at all')
+    assert.equal(Logic.screenLabel(lg), 'LG Electronics 27GL850', 'no screen list')
 })
 
 test('assistCardGrid: largest uniform cards that fit, else scroll at the minimum', () => {
@@ -314,7 +327,7 @@ test('sameList and sameZone: an unchanged offer is told from a new one', () => {
     assert.equal(Logic.sameList([], []), true)
     // Badges: one list of strings per card.
     assert.equal(Logic.sameList([[], ['Minimized']], [[], ['Minimized']], Logic.sameList), true)
-    assert.equal(Logic.sameList([[], ['Minimized']], [[], ['Other screen']], Logic.sameList), false)
+    assert.equal(Logic.sameList([[], ['Minimized']], [[], ['DELL U2720Q']], Logic.sameList), false)
     assert.equal(Logic.sameList([['Minimized']], [['Minimized', 'Desktop 2']], Logic.sameList), false)
     // Zones by value: id, the tile's rect and the lit rect.
     const zone = (id, x, litX) => ({ id, rect: { x, y: 0, width: 960, height: 1080 },

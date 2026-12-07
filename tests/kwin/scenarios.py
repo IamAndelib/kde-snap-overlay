@@ -2725,7 +2725,7 @@ def s_assist_scope_all_desktops(sb_factory):
 def s_assist_scope_every_screen(sb_factory):
     """"This desktop on every screen", two monitors with per-output
     desktops (Virtual-0 shows desktop 1, Virtual-1 desktop 2): D, on
-    Virtual-1's desktop 2, is offered after C with "Other screen" alone (it
+    Virtual-1's desktop 2, is offered after C with its screen's name alone (it
     is on the desktop its monitor shows). Its card moves it to desktop 1 and
     this monitor and tiles it there, activating nothing until the end. (On
     one shared desktop Tile.manage alone would move it across monitors;
@@ -2742,7 +2742,7 @@ def s_assist_scope_every_screen(sb_factory):
         d = sb.window("D")
         check((d["output"], d["desktops"]) == ("Virtual-1", ["Desktop 2"]), "setup: D on %s, %s"
               % (d["output"], d["desktops"]))
-        offer_is(sb, [("C", []), ("D", ["Other screen"])], "on open")
+        offer_is(sb, [("C", []), ("D", ["Virtual-1"])], "on open")   # the screen's name: virtual outputs report no make or model
 
         def here(d):
             check((d["output"], d["desktops"]) == ("Virtual-0", ["Desktop 1"]),

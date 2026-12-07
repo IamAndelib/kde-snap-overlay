@@ -606,7 +606,9 @@ class Run:
                     or (scope == 1 and not here_screen)
                     or (scope == 2 and not on_desktop(w, a["desktop"] if here_screen else shows))):
                 out.append("%s (on %s, %s) is offered with scope %d" % (c, w["output"], w["desktops"], scope))
-            want = (["Minimized"] if w["minimized"] else []) + ([] if here_screen else ["Other screen"])
+            # Another screen's chip is its name: the virtual outputs report
+            # no make or model, so the connector (Virtual-1).
+            want = (["Minimized"] if w["minimized"] else []) + ([] if here_screen else [w["output"]])
             if not on_desktop(w, a["desktop"] if here_screen else shows) and w["desktops"]:
                 want.append(w["desktops"][0])
             if badges != want:
