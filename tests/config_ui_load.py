@@ -3,7 +3,8 @@
 kcfg_<name> widget and each of the seven card positions a kcfg_layoutSlot<N> drop-down with
 eight items (None and the seven cards), and that the form is no taller than
 MAX_HEIGHT, so System Settings opens it as a normal-size dialog rather than one
-as tall as the screen (the two-column layout is about 520 px). Container only
+as tall as the screen (the two-column layout is about 520 px), and that the
+Ko-fi line's link opens in the browser. Container only
 (needs PySide6):
 
     QT_QPA_PLATFORM=offscreen /opt/kso-tools/bin/python3 -I tests/config_ui_load.py
@@ -16,7 +17,7 @@ import sys
 
 from PySide6.QtCore import QFile, QIODevice
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QComboBox, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QWidget
 
 CARD_IDS = ["columns", "rows", "quadrants", "leftHalfRightQuarters",
             "rightHalfLeftQuarters", "topHalfBottomQuarters", "bottomHalfTopQuarters"]
@@ -73,6 +74,11 @@ def main():
                                 % (name, combo.currentIndex(), slot_defaults.get("layoutSlot%d" % n)))
             if combo.isEditable():
                 problems.append(name + " is editable (KConfigDialogManager would store its text)")
+        support = form.findChild(QLabel, "supportLabel")
+        if support is None:
+            problems.append("no supportLabel (the Ko-fi line)")
+        elif not support.openExternalLinks() or 'href="https://ko-fi.com/iamandelib"' not in support.text():
+            problems.append("supportLabel does not open https://ko-fi.com/iamandelib")
         height = form.sizeHint().height()
         if height > MAX_HEIGHT:
             problems.append("the form is %d px tall, more than %d (the dialog would fill the screen)"

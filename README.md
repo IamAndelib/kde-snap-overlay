@@ -4,6 +4,10 @@
   <img src="assets/icon.svg" width="120" alt="KDE Snap Overlay logo">
 </p>
 
+<p align="center">
+  <a href="https://ko-fi.com/iamandelib"><img src="https://storage.ko-fi.com/cdn/kofi2.png?v=6" alt="Buy Me a Coffee at ko-fi.com" height="40"></a>
+</p>
+
 A small [KWin script](https://develop.kde.org/docs/plasma/kwin/) for KDE Plasma 6 (Wayland) that shows Plasma's built-in tiling layouts — like Windows' Snap Layouts — in a popup at the top of the screen while you drag a window.
 
 When you drag a window into the top edge of the screen, a translucent panel appears near the top-center with layout cards (by default columns, rows and quadrants; four more are optional, and you choose the order) covering the 8 native quick-tile zones (left, right, top, bottom, and the four corners). Drop on a layout and KWin's **native quick-tiling** is applied via `Workspace.slotWindowQuickTile*()`, so window sticking and adjacent-resize-on-edge behavior work exactly as with KWin's own edge tiling.
@@ -236,6 +240,10 @@ python3 -I tests/kwin/scenarios.py  # multi-monitor scenarios in a real, headles
 ```
 
 With `debugLog` on (see Settings), `journalctl --user -f | grep kde-snap-overlay` shows the grid source per drag, overlay engage/switch, any skipped snap and, with Snap Assist, its offers (window titles included). Setup, testing, conventions and the release process are in [CONTRIBUTING.md](CONTRIBUTING.md); the architecture and behaviour contract in [docs/architecture.md](docs/architecture.md); the KWin internals the script relies on in [docs/kwin-notes.md](docs/kwin-notes.md). Releases publish automatically when `main` carries a new `metadata.json` version with a matching [CHANGELOG](CHANGELOG.md) section.
+
+## Support
+
+KDE Snap Overlay is free and stays that way. If it makes your windows easier to arrange, you can buy me a coffee on [Ko-fi](https://ko-fi.com/iamandelib); the settings page has the same link at the bottom.
 
 ## License
 

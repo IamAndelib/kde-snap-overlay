@@ -500,6 +500,15 @@
     <property name="sizeHint" stdset="0"><size><width>20</width><height>0</height></size></property>
    </spacer>
   </item>
+  <item>
+   <widget class="QLabel" name="supportLabel">
+    <property name="text"><string>☕ Like KDE Snap Overlay? &lt;a href=&quot;https://ko-fi.com/iamandelib&quot;&gt;Support it on Ko-fi&lt;/a&gt;</string></property>
+    <property name="textFormat"><enum>Qt::RichText</enum></property>
+    <property name="openExternalLinks"><bool>true</bool></property>
+    <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+    <property name="toolTip"><string>Opens ko-fi.com/iamandelib in your browser. KDE Snap Overlay is free and stays that way.</string></property>
+   </widget>
+  </item>
  </layout>
  </widget>
  <resources/>
