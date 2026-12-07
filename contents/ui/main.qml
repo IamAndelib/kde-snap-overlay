@@ -532,6 +532,14 @@ PlasmaCore.Dialog {
 
     function connectWindow(window) {
         try {
+            // Snap groups: a window KWin maps without activating it goes
+            // under the active window, which lifts that one's index just
+            // before KWin announces the new window (Workspace::
+            // addWaylandWindow, docs/kwin-notes.md). No raise: what that
+            // burst noted is dropped, before the deferred pass.
+            if (groupRaised.length > 0) {
+                groupRaised = []
+            }
             if (assistActive && window) {
                 keepOnAssistDesktop(window)
             }
