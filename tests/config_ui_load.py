@@ -17,11 +17,13 @@ import sys
 
 from PySide6.QtCore import QFile, QIODevice
 from PySide6.QtUiTools import QUiLoader
-from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QWidget
 
 CARD_IDS = ["columns", "rows", "quadrants", "leftHalfRightQuarters",
             "rightHalfLeftQuarters", "topHalfBottomQuarters", "bottomHalfTopQuarters"]
 SLOTS = 7
+# The options that only matter with Snap Assist on.
+DEPENDS_ON_SNAP_ASSIST = ["label_snapAssistScope", "kcfg_snapAssistScope", "kcfg_snapAssistMinimized"]
 MAX_HEIGHT = 700  # px, the form's size hint; one column of six groups was about 960
 ROOT = os.environ.get("KSO_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -79,6 +81,26 @@ def main():
             problems.append("no supportLabel (the Ko-fi line)")
         elif not support.openExternalLinks() or 'href="https://ko-fi.com/iamandelib"' not in support.text():
             problems.append("supportLabel does not open https://ko-fi.com/iamandelib")
+        # Snap Assist's own options are greyed out while it is off: saved
+        # disabled (its default is off), and the form's own connections
+        # follow the check box, which KConfigDialogManager sets from the
+        # stored value with the box's signals let through.
+        toggle = form.findChild(QCheckBox, "kcfg_snapAssist")
+        dependents = [form.findChild(QWidget, n) for n in DEPENDS_ON_SNAP_ASSIST]
+        if toggle is None or None in dependents:
+            problems.append("Snap Assist's check box or one of its options is missing")
+        else:
+            def enabled():
+                return [w.objectName() for w in dependents if w.isEnabled()]
+            if enabled():
+                problems.append("enabled while Snap Assist is off: " + ", ".join(enabled()))
+            toggle.setChecked(True)
+            if len(enabled()) != len(dependents):
+                problems.append("still greyed out with Snap Assist on: "
+                                + ", ".join(sorted(set(DEPENDS_ON_SNAP_ASSIST) - set(enabled()))))
+            toggle.setChecked(False)
+            if enabled():
+                problems.append("not greyed out again with Snap Assist off: " + ", ".join(enabled()))
         height = form.sizeHint().height()
         if height > MAX_HEIGHT:
             problems.append("the form is %d px tall, more than %d (the dialog would fill the screen)"

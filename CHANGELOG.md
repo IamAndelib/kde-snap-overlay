@@ -4,6 +4,9 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 ## [Unreleased]
 
+**Changes**
+- **Settings page:** while Snap Assist is off, its own options (*Windows offered*, *Include minimized windows*) are greyed out.
+
 ## [2.0.0] - 2026-12-07
 
 The biggest release yet: Snap Assist fills the rest of your layout after a snap, snapped windows come up together, seven layout cards in the order you choose, and a settings page for all of it.
