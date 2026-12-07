@@ -1095,8 +1095,8 @@ PlasmaCore.Dialog {
 
     // ---- Snap Assist ----
     // After a snap into a KWin quick tile, the empty zones of that monitor
-    // are offered to the other windows there (docs/superpowers/specs/
-    // 2026-12-06-snap-assist-3a-design.md). The decisions are Logic's; this
+    // are offered to the other windows there (see the Snap Assist contract
+    // in docs/architecture.md). The decisions are Logic's; this
     // part follows the snaps and KWin's tiles. Placing uses Tile.manage,
     // which neither activates nor raises; nothing is activated until the
     // assist ends by filling up, then the last window placed.
@@ -1704,7 +1704,7 @@ PlasmaCore.Dialog {
     // A quick-tiled window brought up (a click, its taskbar entry, Alt+Tab)
     // that is then on top of its screen's windows brings up the windows of
     // its visible top layer right behind it: raised, never activated
-    // (docs/superpowers/specs/2026-12-07-snap-groups-design.md). Brought up
+    // (see the snap groups contract in docs/architecture.md). Brought up
     // means its Window.stackingOrder index rose, which a window closing,
     // minimized or moved away above it, a new window and a hover focus
     // never do. Scripts have no workspace-wide stacking signal, so each

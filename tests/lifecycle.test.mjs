@@ -1239,7 +1239,7 @@ test('the band never extends above the work area (a top panel\'s strip)', () => 
 // ---- Snap Assist: snap detection, placement, ending ----
 // The fake KWin tiles for real here: the quick-tile slots and Tile.manage
 // put the window in its tile and emit requestedTileChanged synchronously,
-// as Window::requestTile does (.superpowers/stage3/research-3a.md).
+// as Window::requestTile does (docs/kwin-notes.md).
 
 const assistSetup = (opts = {}) => setup({ ...opts, config: { snapAssist: true, ...opts.config } })
 const call = (env, name, ...args) => env.rt.get(name)(...args)
