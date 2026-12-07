@@ -1657,6 +1657,46 @@ def s_assist_off_by_default(sb_factory):
         check("assist open" not in sb.log_text(), "the assist opened with the setting off")
 
 
+def s_assist_scroll_bar(sb_factory):
+    """With more windows than fit, the zone holding the cards shows Plasma's
+    scroll bar in its right padding, and dragging it scrolls: on a 1280x720
+    screen, A snapped top-left offers eight windows in the top-right
+    quarter, which scrolls at the minimum card size. A drag down the bar
+    keeps the assist open (without the bar the press is on the zone's
+    padding, which dismisses it), and a click where the last row now shows
+    places the window of that row's first card, not the one there before."""
+    caps = ["B", "C", "D", "E", "F", "G", "H", "I"]
+    zones = ["topRight", "bottomLeft", "bottomRight"]
+    geos = {c: (40 + 40 * i, 80 + 30 * i, 400, 280) for i, c in enumerate(caps + ["A"])}
+    with sb_factory(outputs=1, width=1280, height=720, script_config=ASSIST_ON) as sb:
+        g, aw = open_assist(sb, caps, "A", "topLeft", zones, geos=geos)
+        order = offered(sb, caps, ["A"])
+        x, y, w, h = rect(aw["topRight"]["geo"])
+        cols, rows, card_w, card_h, scroll = assist_card_grid(len(caps), w, h)
+        check(scroll, "setup: %d cards do not scroll in %dx%d" % (len(caps), w, h))
+        grid_w = cols * card_w + (cols - 1) * ASSIST_GAP
+        grid_h = rows * card_h + (rows - 1) * ASSIST_GAP
+        view_h = min(grid_h, h - 2 * ASSIST_PADDING)
+        fx, fy = x + round((w - grid_w) / 2), y + round((h - view_h) / 2)
+        bar_x = fx + grid_w + ASSIST_PADDING / 2
+        last_row = (rows - 1) * cols
+        spot = (fx + card_w / 2, fy + view_h - card_h / 2)
+        before_row = int((view_h - card_h / 2) // (card_h + ASSIST_GAP))
+        check(before_row * cols != last_row, "setup: the last row is already in view")
+        shot(sb, "assist-scroll-before")
+        sb.drag([(bar_x, fy + 4), (bar_x, fy + view_h / 2), (bar_x, fy + view_h + 120)], hold_ms=200)
+        time.sleep(0.3)
+        shot(sb, "assist-scroll-after")
+        check(assist_on(sb, zones) is not None,
+              "a drag down the scroll bar's place ended the assist (no scroll bar there?): %s" % sorted(assist_windows(sb)))
+        click(sb, *spot)
+        want = order[last_row]
+        check(wait_for(lambda: near(rect(sb.window(want)["geo"]), zone_rect(g, "topRight")), 3) is not None,
+              "after scrolling to the end, a click on the last row's first card did not place %s top-right "
+              "(cards offered %s; %s placed instead?)" % (want, order, order[before_row * cols]))
+        check(not script_warnings(sb), "script warnings: %s" % script_warnings(sb)[:3])
+
+
 def s_assist_drag_card_elsewhere(sb_factory):
     """A card dropped outside every lit zone (over the snapped window)
     places nothing: the card is back, the assist stays open on the same
@@ -4089,6 +4129,7 @@ SCENARIOS = [
     s_assist_click_empty_zone_ends,
     s_assist_off_by_default,
     s_assist_drag_card_elsewhere,
+    s_assist_scroll_bar,
     s_assist_escape_cancel_no_assist,
     s_assist_escape_cancel_crossed,
     s_assist_kwin_edge_snap,
