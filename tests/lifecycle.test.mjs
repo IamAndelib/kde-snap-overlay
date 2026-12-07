@@ -870,6 +870,11 @@ test('config: defaults, fallback for non-numbers, clamping to each range', () =>
     assert.equal(hi.get('highlightDelay'), 0)
     // topGap keeps the card row inside the band: at most activationDistance - (pad + cardH).
     assert.equal(runtime({ config: { activationDistance: 100, topGap: 90 } }).rt.get('topGap'), 16)
+    // Windows offered: 0-3 like its drop-down; a hand-typed value outside it clamps, a non-number is 0.
+    assert.equal(d.get('snapAssistScope'), 0)
+    assert.equal(runtime({ config: { snapAssistScope: 9 } }).rt.get('snapAssistScope'), 3)
+    assert.equal(runtime({ config: { snapAssistScope: -2 } }).rt.get('snapAssistScope'), 0)
+    assert.equal(runtime({ config: { snapAssistScope: 'abc' } }).rt.get('snapAssistScope'), 0)
 })
 
 test('the zone overlay fill is the fixed OVERLAY_FILL_ALPHA', () => {

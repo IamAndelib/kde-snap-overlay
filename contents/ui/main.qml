@@ -123,7 +123,7 @@ PlasmaCore.Dialog {
     // Snap Assist: after a snap, offer the other windows on this screen
     // for the remaining empty zones. Opt in, off by default.
     readonly property bool snapAssist: readSetting("snapAssist", false)
-    readonly property int snapAssistScope: readSetting("snapAssistScope", 0)
+    readonly property int snapAssistScope: Logic.clampNumber(readSetting("snapAssistScope", 0), 0, 0, 3)
     readonly property bool snapAssistMinimized: readSetting("snapAssistMinimized", false)
     // Snap groups: a snapped window brought up brings up the windows
     // snapped beside it on that screen, raised behind it. Opt in, off by
