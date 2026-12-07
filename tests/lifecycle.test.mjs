@@ -102,7 +102,7 @@ const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, heig
 
 // Snap Assist state the harness declares in the functions' scope: main.qml
 // must still declare each of them.
-const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'maximizedFromZones', 'windowsBeingAdded', 'assistActive', 'assistScreen',
+const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'maximizedFromZones', 'windowsBeingAdded', 'assistActive', 'assistEscapeHeld', 'assistScreen',
     'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistBadges', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
@@ -358,7 +358,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var dragging = false, fullZone = false, retracted = true, visible = false;
         var highlightedZone = "", highlightedLayout = -1, overlayZone = "", dwellCandidate = "", pendingZone = "", pendingWindow = null;
         var pendingScreen = null, pendingCardZones = [], kwinSnapWindow = null, lastQuickZones = {}, maximizedFromZones = {}, windowsBeingAdded = [];
-        var assistActive = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
+        var assistActive = false, assistEscapeHeld = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistBadges = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
         var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null;
@@ -2216,10 +2216,29 @@ test('main.qml: Escape ends the assist through a shortcut held only while it is 
     const m = qml.match(/\n(\s*)Instantiator \{\n([\s\S]*?)\n\1\}\n/)
     assert.ok(m, 'no Instantiator')
     const body = m[2]
-    assert.match(body, /active:\s*popup\.assistActive\s*\n/, 'the shortcut must exist only while the assist is open')
+    assert.match(body, /active:\s*popup\.assistEscapeHeld\s*\n/, 'the shortcut must exist only while the assist is open')
     assert.match(body, /ShortcutHandler \{/)
     assert.match(body, /sequence:\s*"Escape"/)
-    assert.match(body, /onActivated:[\s\S]*popup\.endAssist\("escape"\)/)
+    assert.match(body, /onActivated:\s*if \(popup\.assistActive\) popup\.endAssist\("escape"\)/)
+})
+
+// The Escape handler is held from the assist opening until a pass after it
+// ends: a new snap replacing an open assist (one call) keeps the same one,
+// since a destroyed handler's late removal would unregister the key under
+// a new one (docs/kwin-notes.md).
+test('Escape stays held while a new snap replaces the assist, and goes a pass after it ends', () => {
+    const { env, a } = openOnRight()
+    assert.equal(st(env, 'assistEscapeHeld'), true, 'held while open')
+    keySnap(env, a, 'topLeft')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup: a new assist replaced the old one')
+    assert.equal(st(env, 'assistEscapeHeld'), true, 'held through the replacement')
+    env.runLater()
+    assert.equal(st(env, 'assistEscapeHeld'), true, 'still held a pass later: the assist is open')
+    call(env, 'endAssist', 'escape')
+    assert.equal(st(env, 'assistEscapeHeld'), true, 'held until the next pass')
+    env.runLater()
+    assert.equal(st(env, 'assistEscapeHeld'), false, 'let go once ended')
 })
 
 test('an assist ended by Escape activates nothing', () => {
