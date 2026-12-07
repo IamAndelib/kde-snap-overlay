@@ -267,6 +267,10 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                             tile.windows = tile.windows.concat([w])
                             return true
                         }
+                        // Tile::manage lists the window, then
+                        // Window::requestTile unmaximizes it
+                        // (maximizedAboutToChange(0)) before the tile.
+                        unmaximizeIntoTile(w, tile)
                         placeInTile(w, tile)
                         if (!w.deferGeometry) applyTile(w)
                         return true
@@ -288,6 +292,15 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     }
     const desktopOf = (output) => (Workspace.currentDesktopForScreen
         ? Workspace.currentDesktopForScreen(output) : Workspace.currentDesktop)
+    // Tile::manage lists a maximized window, then Window::requestTile
+    // unmaximizes it (maximizedAboutToChange(0)) before tiling it.
+    function unmaximizeIntoTile(w, tile) {
+        if (!w.requestedMaximizeMode) return
+        tile.windows = tile.windows.concat([w])
+        w.requestedMaximizeMode = 0
+        w.maximizedAboutToChange.emit(0)
+        tile.windows = tile.windows.filter((x) => x !== w)
+    }
     // Window::requestTile: the window leaves its old tile for the new one
     // (null: untiled) and requestedTileChanged is emitted synchronously.
     function placeInTile(w, tile) {
@@ -310,7 +323,11 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         Workspace['slotWindowQuickTile' + z] = () => {
             const w = Workspace._active
             calls.push({ slot: z, window: w })
-            if (w && !w.unmanageable) placeInTile(w, tilesFor(w.output, desktopOf(w.output))[z[0].toLowerCase() + z.slice(1)])
+            if (w && !w.unmanageable) {
+                const tile = tilesFor(w.output, desktopOf(w.output))[z[0].toLowerCase() + z.slice(1)]
+                unmaximizeIntoTile(w, tile)
+                placeInTile(w, tile)
+            }
         }
     }
     // KWin's Options (a QML singleton, options.h): the focus policy and its
@@ -2744,16 +2761,19 @@ test('a desktop switch before a pick moves nothing', () => {
 // Qt.callLater re-tile does (docs/kwin-notes.md).
 const maximize = (env, w, mode = 3) => {
     w.maximizedAboutToChange.emit(mode)
+    w.requestedMaximizeMode = mode
     env.placeInTile(w, null)
     w.maximizeMode = mode
     w.maximizedChanged.emit()
 }
 const unmaximize = (env, w, between) => {
     w.maximizedAboutToChange.emit(0)
+    w.requestedMaximizeMode = 0
     if (between) between()
     w.maximizeMode = 0
     w.maximizedChanged.emit()
 }
+const fromZones = (env) => Object.values(st(env, 'maximizedFromZones')).map((e) => e.zone)
 
 test('a window put back in the zone it was maximized from is not a snap', () => {
     for (const mode of [3, 1, 2]) {
@@ -2774,6 +2794,7 @@ test('a window put back in the zone it was maximized from is not a snap', () => 
         assert.equal(env.timers.assist.running, false, 'mode ' + mode + ': no snap')
         settle(env)
         assert.equal(st(env, 'assistActive'), false, 'mode ' + mode + ': no assist')
+        env.runLater()
         assert.deepEqual(Object.keys(st(env, 'maximizedFromZones')), [], 'mode ' + mode + ': forgotten')
         // A real snap afterwards still counts.
         keySnap(env, a, 'right')
@@ -2840,16 +2861,89 @@ test('a window announced earlier and tiled after the announcement is a snap', ()
     assert.deepEqual(st(env, 'assistWindows'), [b])
 })
 
+// Meta+arrow (or a drag) on a maximized window: Tile::manage lists it in
+// the tile, then Window::requestTile unmaximizes it. That is the user's
+// snap, into the zone it was maximized from too, as in 2.0.0.
+test('Meta+arrow on a maximized window back into the zone it was maximized from is a snap', () => {
+    const env = assistSetup()
+    const [a, b] = [addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    settle(env)
+    maximize(env, a)
+    assert.deepEqual(fromZones(env), ['left'], 'setup: remembered')
+    keySnap(env, a, 'left')
+    assert.equal(a.tile, env.tilesOf(a.output).left, 'setup: tiled left')
+    assert.deepEqual(Object.keys(st(env, 'maximizedFromZones')), [], 'forgotten as KWin tiles it')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+})
+
+// The kept tile is the tile itself, not its zone's name: another
+// monitor's left half is a snap.
+test('a window maximized from a zone and put in that zone on another monitor is a snap', () => {
+    const env = assistSetup({ screens: twoScreens() })
+    const [A, B] = env.Workspace.screens
+    const b = addWindow(env, { output: B })
+    const a = addWindow(env, { output: A })
+    keySnap(env, a, 'left')
+    settle(env)
+    if (st(env, 'assistActive')) call(env, 'endAssist', 'click')
+    maximize(env, a)
+    // Restored on the other monitor and re-tiled there by another script.
+    unmaximize(env, a, () => env.tilesOf(B).left.manage(a))
+    a.output = B
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(st(env, 'assistWindows'), [b])
+})
+
+// An X11 window confirms within the maximize call (X11Window::maximize
+// emits maximizedChanged at its end): another script's Qt.callLater re-tile,
+// queued at maximizedAboutToChange(0), still runs before the forgetting.
+// A change between maximize modes restores on the way and keeps the zone.
+test('an X11 window put back in the zone it was maximized from is not a snap', () => {
+    const env = assistSetup()
+    const [a] = [addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    settle(env)
+    maximize(env, a, 2)
+    // Vertical to horizontal: X11 restores first, within the same call.
+    a.maximizedAboutToChange.emit(0)
+    a.maximizeMode = 0
+    a.maximizedChanged.emit()
+    a.maximizedAboutToChange.emit(1)
+    a.maximizeMode = 1
+    a.requestedMaximizeMode = 1
+    a.maximizedChanged.emit()
+    env.runLater()
+    assert.deepEqual(fromZones(env), ['left'], 'kept through the mode change')
+    // Restore, confirmed at once; the other script's re-tile comes next.
+    a.maximizedAboutToChange.emit(0)
+    a.requestedMaximizeMode = 0
+    a.maximizeMode = 0
+    a.maximizedChanged.emit()
+    env.tilesOf(a.output).left.manage(a)
+    env.runLater()
+    assert.equal(env.timers.assist.running, false, 'no snap')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
+    assert.deepEqual(Object.keys(st(env, 'maximizedFromZones')), [])
+})
+
 test('the zone a window was maximized from is forgotten once the restore is confirmed', () => {
     const env = assistSetup()
     const [a, b] = [addWindow(env), addWindow(env)]
     keySnap(env, a, 'left')
     settle(env)
     maximize(env, a)
-    assert.deepEqual(Object.values(st(env, 'maximizedFromZones')), ['left'], 'setup: remembered')
-    // Restored floating (nothing re-tiles it): the memory goes with the ack,
-    // so Meta+Left later is a snap like any other.
+    assert.deepEqual(fromZones(env), ['left'], 'setup: remembered')
+    // Restored floating (nothing re-tiles it): the memory goes after the
+    // ack (the next pass of the event loop), so Meta+Left later is a snap
+    // like any other.
     unmaximize(env, a)
+    assert.deepEqual(fromZones(env), ['left'], 'kept until the next pass')
+    env.runLater()
     assert.deepEqual(Object.keys(st(env, 'maximizedFromZones')), [])
     keySnap(env, a, 'left')
     settle(env)
@@ -2868,13 +2962,13 @@ test('the zone a window was maximized from: kept through a mode change, forgotte
     a.maximizedAboutToChange.emit(3)
     a.maximizeMode = 3
     a.maximizedChanged.emit()
-    assert.deepEqual(Object.values(st(env, 'maximizedFromZones')), ['left'])
+    assert.deepEqual(fromZones(env), ['left'])
     env.Workspace.windowRemoved.emit(a)
     assert.deepEqual(Object.keys(st(env, 'maximizedFromZones')), [], 'closed')
     // Snap Assist off: nothing is remembered, and turning it off forgets.
     keySnap(env, b, 'right')
     maximize(env, b)
-    assert.deepEqual(Object.values(st(env, 'maximizedFromZones')), ['right'], 'setup: remembered')
+    assert.deepEqual(fromZones(env), ['right'], 'setup: remembered')
     env.config.snapAssist = false
     env.rt.onSettingsChanged()
     assert.deepEqual(Object.keys(st(env, 'maximizedFromZones')), [], 'turned off')
