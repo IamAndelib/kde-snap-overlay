@@ -428,6 +428,7 @@
           <layout class="QFormLayout" name="snapAssistForm">
            <item row="0" column="0">
             <widget class="QLabel" name="label_snapAssistScope">
+             <property name="enabled"><bool>false</bool></property>
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Which windows Snap Assist suggests when it is on. This desktop on this screen is the default. Windows from elsewhere are brought here when you pick them, and their cards show where they come from.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
              <property name="text"><string>Windows offered:</string></property>
              <property name="buddy"><cstring>kcfg_snapAssistScope</cstring></property>
@@ -435,6 +436,7 @@
            </item>
            <item row="0" column="1">
             <widget class="QComboBox" name="kcfg_snapAssistScope">
+             <property name="enabled"><bool>false</bool></property>
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Which windows Snap Assist suggests when it is on. This desktop on this screen is the default. Windows from elsewhere are brought here when you pick them, and their cards show where they come from.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
              <property name="currentIndex"><number>0</number></property>
              <item>
@@ -455,6 +457,7 @@
          </item>
          <item>
           <widget class="QCheckBox" name="kcfg_snapAssistMinimized">
+           <property name="enabled"><bool>false</bool></property>
            <property name="text"><string>Include minimized windows</string></property>
            <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When Snap Assist is on, also suggest minimized windows. Picking one restores it into the zone.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
           </widget>
@@ -512,5 +515,27 @@
  </layout>
  </widget>
  <resources/>
- <connections/>
+ <!-- Snap Assist's own options are greyed out while it is off. They are
+      saved disabled (its default is off); KConfigDialogManager sets the
+      check box from the stored value without blocking its signals. -->
+ <connections>
+  <connection>
+   <sender>kcfg_snapAssist</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>label_snapAssistScope</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+  <connection>
+   <sender>kcfg_snapAssist</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>kcfg_snapAssistScope</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+  <connection>
+   <sender>kcfg_snapAssist</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>kcfg_snapAssistMinimized</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+ </connections>
 </ui>

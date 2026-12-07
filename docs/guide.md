@@ -6,7 +6,7 @@ Everything about using KDE Snap Overlay: every setting, how Snap Assist and snap
 
 ## Settings
 
-Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has six groups in two columns, so it fits a normal-size dialog: the layout cards, the popup, the zone overlay, Snap Assist, snapped windows and troubleshooting.
+Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has six groups in two columns, so it fits a normal-size dialog: the layout cards, the popup, the zone overlay, Snap Assist, snapped windows and troubleshooting. While Snap Assist is off, its own options (*Windows offered* and *Include minimized windows*) are greyed out.
 
 Changes take effect at your next login, or right away after reloading KWin's configuration:
 
