@@ -457,6 +457,19 @@
    </widget>
   </item>
   <item>
+   <widget class="QGroupBox" name="snapGroupsGroup">
+    <property name="title"><string>Snapped windows</string></property>
+    <layout class="QVBoxLayout" name="snapGroupsLayout">
+     <item>
+      <widget class="QCheckBox" name="kcfg_snapGroups">
+       <property name="text"><string>Bring up snapped windows together</string></property>
+       <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When you bring up a snapped window (a click, its taskbar entry or Alt+Tab), the windows snapped beside it on that screen come up behind it. Only the window you picked gets the focus.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+      </widget>
+     </item>
+    </layout>
+   </widget>
+  </item>
+  <item>
    <widget class="QGroupBox" name="debugGroup">
     <property name="title"><string>Troubleshooting</string></property>
     <layout class="QVBoxLayout" name="debugLayout">

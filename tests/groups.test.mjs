@@ -73,6 +73,15 @@ test('groupStack: a transient counts as its main window, once, at its highest po
     assert.deepEqual(Logic.groupStack([other, main, dialog], ctx), [main, other])
 })
 
+test('groupStack: a transient whose main window is excluded is dropped', () => {
+    const other = win('other')
+    const hidden = win('hidden', { minimized: true })
+    const away = win('away', { desktops: [OTHER_DESK] })
+    const onHidden = win('dialog of hidden', { transient: true, transientFor: hidden })
+    const onAway = win('dialog of away', { transient: true, transientFor: away })
+    assert.deepEqual(Logic.groupStack([hidden, away, other, onHidden, onAway], ctx), [other])
+})
+
 test('groupStack: a transient loop ends', () => {
     const a = win('a'), b = win('b')
     a.transientFor = b

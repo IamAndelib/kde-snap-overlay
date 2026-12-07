@@ -101,6 +101,10 @@
             <label>Snap Assist: include minimized windows</label>
             <default>false</default>
         </entry>
+        <entry name="snapGroups" type="Bool">
+            <label>Bring up snapped windows together</label>
+            <default>false</default>
+        </entry>
         <entry name="debugLog" type="Bool">
             <label>Log diagnostics to the journal</label>
             <default>false</default>

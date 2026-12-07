@@ -59,7 +59,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 18)
+    assert.equal(Object.keys(q).length, 19)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -144,7 +144,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 18)
+    assert.equal(checked, 19)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -202,6 +202,24 @@ test('the Snap Assist scope is a drop-down of the four scopes, the minimized opt
     const at = (n) => ui.indexOf(`name="${n}"`)
     assert.ok(at('kcfg_snapAssist') < at('kcfg_snapAssistScope') && at('kcfg_snapAssistScope') < at('kcfg_snapAssistMinimized')
         && at('kcfg_snapAssistMinimized') < at('debugGroup'), 'both sit in the Snap Assist group, after its check box')
+})
+
+test('snap groups: a check box in its own Snapped windows group, after Snap Assist', () => {
+    assert.equal(entries.snapGroups?.type, 'Bool')
+    assert.equal(entries.snapGroups.def, 'false')
+    const box = widgetBlock('kcfg_snapGroups')
+    assert.ok(box, 'kcfg_snapGroups')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), 'Bring up snapped windows together')
+    assert.equal(prop(box, 'toolTip'), '<table width="300"><tr><td>When you bring up a snapped window (a click, ' +
+        'its taskbar entry or Alt+Tab), the windows snapped beside it on that screen come up behind it. ' +
+        'Only the window you picked gets the focus.</td></tr></table>')
+    assert.equal(prop(widgetBlock('snapGroupsGroup'), 'title'), 'Snapped windows')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('kcfg_snapAssistMinimized') < at('snapGroupsGroup') && at('snapGroupsGroup') < at('kcfg_snapGroups')
+        && at('kcfg_snapGroups') < at('debugGroup'), 'after the Snap Assist group, before Troubleshooting')
+    assert.match(qml, /readonly property bool snapGroups: readSetting\("snapGroups", false\)/)
+    assert.match(readme, /Bring up snapped windows together/)
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {
