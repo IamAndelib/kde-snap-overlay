@@ -10,6 +10,7 @@ Usage: see tests/kwin/README.md (python3 -I tests/kwin/scenarios.py --help).
 import argparse
 import json
 import os
+import random
 import re
 import signal
 import subprocess
@@ -3887,6 +3888,74 @@ def s_group_covered_layer(sb_factory):
         check(group_raises(sb, since) == ["D + 1"], "group raise lines %s, expected D + 1" % group_raises(sb, since))
 
 
+
+def _visible_point(sb, caption, order):
+    """A point inside `caption` (clear of its edges and title bar) that no
+    window above it in `order` (bottom first) covers, or None."""
+    wins = {w["caption"]: rect(w["geo"]) for w in sb.state()["windows"] if w["caption"] in order}
+    x, y, w, h = wins[caption]
+    above = [wins[c] for c in order[order.index(caption) + 1:]]
+    for fy in (0.5, 0.3, 0.7, 0.15, 0.85):
+        for fx in (0.5, 0.3, 0.7, 0.15, 0.85):
+            px, py = x + 30 + fx * (w - 60), y + 50 + fy * (h - 80)
+            if not any(ax <= px < ax + aw and ay <= py < ay + ah for ax, ay, aw, ah in above):
+                return (px, py)
+    return None
+
+
+def s_group_precision_cycles(sb_factory):
+    """Snap groups, repeated: four windows in the quarters (one group) and
+    two floating windows over them; 30 seeded rounds, each a click on a
+    visible part of one of the six or its activation as a taskbar does.
+    After each the stacking is exactly as predicted (a quarter's raise:
+    the other three in their order right under it, over both floating
+    windows; a floating window's: it alone on top), only the chosen window
+    was activated, and the script logged exactly the group raises
+    predicted (one when the others were not already right under it)."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        quarters = {"Q1": "topLeft", "Q2": "topRight", "Q3": "bottomLeft", "Q4": "bottomRight"}
+        for caption, zone in quarters.items():
+            sb.open_window(caption, 300, 200, 700, 450)
+            quick_tile(sb, caption, zone)
+        sb.open_window("F1", *over(g, "right"))
+        sb.open_window("F2", *over(g, "bottomLeft", 500, 300))
+        names = list(quarters) + ["F1", "F2"]
+        order = stacking(sb, names)
+        check(order == ["Q1", "Q2", "Q3", "Q4", "F1", "F2"], "setup: stacking %s" % order)
+        check(not group_raises(sb), "setup: a group came up: %s" % group_raises(sb))
+        sb.watch_activations()
+        rng = random.Random(20261208)
+        for n in range(30):
+            target = rng.choice(names)
+            point = _visible_point(sb, target, order)
+            how = "click" if point and rng.random() < 0.6 else "activate"
+            expected = [c for c in order if c != target] + [target]
+            raises = []
+            if target in quarters and order[-1] != target:
+                members = [c for c in expected[:-1] if c in quarters]
+                rest = [c for c in expected[:-1] if c not in quarters]
+                if expected[-1 - len(members):-1] != members:
+                    raises = ["%s + %d" % (target, len(members))]
+                expected = rest + members + [target]
+            since = len(sb.log_text())
+            if how == "click":
+                click(sb, *point)
+            else:
+                sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(target))
+            step = "round %d, %s %s (stacking was %s)" % (n + 1, how, target, order)
+            check(wait_for(lambda: stacking(sb, names) == expected, 3.0),
+                  "%s: stacking %s, expected %s" % (step, stacking(sb, names), expected))
+            time.sleep(0.3)  # anything late would show here
+            order = stacking(sb, names)
+            check(order == expected, "%s: stacking changed late to %s, expected %s" % (step, order, expected))
+            check(active_caption(sb) == target, "%s: active %s" % (step, active_caption(sb)))
+            acts = [a for a in sb.activations(since) if a]
+            check(set(acts) <= {target}, "%s: activated %s, expected %s alone" % (step, acts, target))
+            check(group_raises(sb, since) == raises, "%s: group raise lines %s, expected %s"
+                  % (step, group_raises(sb, since), raises))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
 def _set_desktop(sb, screen, desktop):
     sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[%d], workspace.screens[%d]); return 1"
              % (desktop, screen))
@@ -4189,6 +4258,7 @@ SCENARIOS = [
     s_group_keep_above_stays,
     s_group_off_by_default,
     s_group_no_raise_on_side_effects,
+    s_group_precision_cycles,
 ]
 
 
