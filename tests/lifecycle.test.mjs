@@ -46,7 +46,7 @@ const fns = extract(qml)
 // QML binding yields.
 const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'peekHeight', 'shadowClearance',
-    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized']
+    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups']
 const BINDINGS = ['grid']
 function extractSettings(src) {
     const found = {}
@@ -86,7 +86,8 @@ for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'ref
 
 const signal = () => {
     const hs = []
-    return { connect: (f) => hs.push(f), emit: (...a) => hs.slice().forEach((f) => f(...a)), hs }
+    return { connect: (f) => hs.push(f), emit: (...a) => hs.slice().forEach((f) => f(...a)), hs,
+        disconnect: (f) => { if (hs.includes(f)) hs.splice(hs.indexOf(f), 1) } }
 }
 // Workspace::windowRemoved: KWin marks a closing window deleted first
 // (Window::markAsDeleted, in XdgSurfaceWindow::destroyWindow and
@@ -146,7 +147,14 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
             this._active = w
             this.windowActivated.emit(w)
         },
-        raiseWindow(w) { raises.push(w); order.push('raise ' + w.id) },
+        // Workspace::raiseWindow: a closed window is refused; a transient's
+        // main windows go up first (nogroup), then the window, above the
+        // rest (restack).
+        raiseWindow(w) {
+            raises.push(w)
+            order.push('raise ' + w.id)
+            if (!w.deleted) restack(w)
+        },
         clientArea(_area, screen, desktop) {
             this.clientAreaDesktops.push(desktop)
             return { ...screen.geometry }
@@ -184,6 +192,37 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                 }
             }
         },
+    }
+    // KWin restacking `w` to the top (layers.cpp): a transient's main
+    // windows first, then the window, each window's own transients kept
+    // right above it (constrainedStackingOrder), all under one
+    // StackingUpdatesBlocker, so updateStackingOrder runs once as it
+    // returns and reindexes every window: Window::setStackingOrder emits
+    // stackingOrderChanged for each window whose index changed, at once.
+    // (No layers here: every fake window is in the normal layer.)
+    function restack(w) {
+        const before = Workspace.stackingOrder.slice()
+        const chain = []
+        for (let p = w; p && chain.length < 8; p = p.transientFor) chain.unshift(p)
+        let next = before
+        for (const x of chain) {
+            const up = [x]
+            for (let i = 0; i < up.length; i++) up.push(...next.filter((t) => t.transientFor === up[i] && !up.includes(t)))
+            next = next.filter((t) => !up.includes(t)).concat(up)
+        }
+        Workspace.stackingOrder = next
+        next.forEach((x, i) => { if (before[i] !== x) x.stackingOrderChanged.emit() })
+    }
+    // Qt.callLater: each function once per turn of the event loop (queued
+    // here, run by runLater), however often it was asked for.
+    const later = []
+    const laterRuns = []
+    const runLater = () => {
+        while (later.length) {
+            const f = later.shift()
+            laterRuns.push(f.name)
+            f()
+        }
     }
     if (perOutputDesktops) {
         Workspace.currentDesktopForScreen = (screen) => perOutputDesktops[screen.name] || D1
@@ -307,6 +346,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false;
         var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null;
         var snapWindow = null, snapSource = "", snapCardZones = [], dragStartTile = null;
+        var groupHooks = {}, groupRaised = [], groupRaising = false;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
@@ -337,9 +377,11 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         arrive: Object.assign(timer(), { interval: 300 }) }
     const readConfig = (k, d) => (k in config ? config[k] : d)
     const rt = env.call({}, Workspace, { MaximizeArea: 2, readConfig },
-        { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }) },
+        { rect: (x, y, w, h) => ({ x, y, width: w, height: h }), point: (x, y) => ({ x, y }),
+            callLater: (f) => { if (!later.includes(f)) later.push(f) } },
         { info: (...a) => logs.push(a.join(' ')) }, timers, Options)
     return { rt, Workspace, Options, calls, logs, timers, config, manages, raises, order, placeInTile, applyTile,
+        restack, runLater, laterRuns,
         tilesOf: (output, desktop) => tilesFor(output, desktop || desktopOf(output)) }
 }
 
@@ -357,7 +399,9 @@ function mkWindow(W, { x = 300, y = 300, width = 800, height = 500, output, desk
     const log = (entry) => { if (W.order) W.order.push(entry) }
     const w = { id: ++windowIds, internalId: '{uuid-' + windowIds + '}', normalWindow: true, resizeable: true,
         fullScreen: false, skipTaskbar: false, skipSwitcher: false, move: false, x, y, width, height,
-        tile: null, onAllDesktops: !desktops, layer: 2, transientFor: null,
+        tile: null, onAllDesktops: !desktops, layer: 2, transientFor: null, transient: false, keepAbove: false,
+        // Window::stackingOrder: its index in Workspace.stackingOrder.
+        get stackingOrder() { return W.stackingOrder.indexOf(this) },
         get minimized() { return minimized },
         set minimized(v) {
             const next = this.keepMinimized ? true : !!v
@@ -1458,7 +1502,7 @@ test('a quick-tiled window closing leaves no remembered zone', () => {
     env.Workspace.windowRemoved.emit(a)
     assert.deepEqual(st(env, 'lastQuickZones'), { [b.internalId]: 'right' })
     const sizes = env.logs.filter((l) => l.includes('sizes removed')).at(-1)
-    assert.match(sizes, /lastQuickZones=1 assistWindows=\d+ assistBadges=\d+ assistPlaced=/)
+    assert.match(sizes, /lastQuickZones=1 groupHooks=0 assistWindows=\d+ assistBadges=\d+ assistPlaced=/)
 })
 
 test('no other window opens nothing', () => {
@@ -2799,4 +2843,275 @@ test('own placements and final activation open nothing', () => {
     // later is a snap again, keeping its zone (another monitor) is not.
     keySnap(env, b, 'topRight')
     assert.equal(env.timers.assist.running, false, 'same zone: not a snap')
+})
+
+// ---- Snap groups: bring up snapped windows together ----
+// A quick-tiled window brought up (its Window.stackingOrder index rose) and
+// now on top of its screen's windows brings up the windows snapped beside it
+// (its visible top layer, Logic.groupToRaise) right behind it, with
+// Workspace.raiseWindow only (never activates, docs/kwin-notes.md). The
+// fake's raiseWindow restacks as KWin does: every window whose index changed
+// emits stackingOrderChanged at once (layers.cpp, window.cpp:326).
+
+const groupSetup = (opts = {}) => setup({ ...opts, config: { snapGroups: true, ...opts.config } })
+// How many stackingOrderChanged handlers a window has.
+const hooks = (w) => w.stackingOrderChanged.hs.length
+// A click on `w`: KWin raises it and activates it.
+const click = (env, w) => {
+    env.restack(w)
+    env.Workspace.activeWindow = w
+}
+// KWin removing a window from the stacking order (a close, once its
+// animation ends): every window whose index changed is told.
+const unstack = (env, w) => {
+    const before = env.Workspace.stackingOrder.slice()
+    env.Workspace.stackingOrder = before.filter((x) => x !== w)
+    env.Workspace.stackingOrder.forEach((x, i) => { if (before[i] !== x) x.stackingOrderChanged.emit() })
+}
+// The stacking order from the top.
+const topDown = (env) => env.Workspace.stackingOrder.slice().reverse()
+// A left and B right (Meta+arrow), floating C above them: the stack is
+// A, B, C from the bottom; nothing raised yet.
+function groupOf(opts) {
+    const env = groupSetup(opts)
+    const [A, B, C] = [addWindow(env), addWindow(env), addWindow(env)]
+    A.caption = 'Editor'
+    keySnap(env, A, 'left')
+    keySnap(env, B, 'right')
+    env.runLater()
+    assert.deepEqual(env.raises, [], 'setup: snapping raises nothing')
+    return { env, A, B, C }
+}
+
+test('snap groups: main.qml declares the setting, the state and the functions', () => {
+    for (const n of ['groupHooks', 'groupRaised', 'groupRaising']) {
+        assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'main.qml declares ' + n)
+    }
+    for (const n of ['syncGroupHook', 'dropGroupHook', 'onGroupRestack', 'groupPass']) {
+        assert.ok(fns[n], 'main.qml defines ' + n)
+    }
+})
+
+test('snap groups: off by default, no stacking hookups', () => {
+    const env = setup()
+    const [A, B, C] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, A, 'left')
+    keySnap(env, B, 'right')
+    for (const w of [A, B, C]) assert.equal(hooks(w), 0, 'window ' + w.id)
+    click(env, A)
+    env.runLater()
+    assert.deepEqual(env.raises, [])
+    assert.deepEqual(Object.keys(st(env, 'groupHooks')), [])
+})
+
+test('snap groups: clicking A raises B behind it', () => {
+    const { env, A, B, C } = groupOf()
+    click(env, A)
+    env.runLater()
+    assert.deepEqual(topDown(env), [A, B, C], 'A, then B, with C below')
+    assert.equal(env.Workspace.activeWindow, A, 'only A has the focus')
+    assert.deepEqual(env.raises, [B, A], 'B raised, then A')
+    assert.deepEqual(env.order.filter((o) => o.startsWith('activate')), ['activate ' + A.id], 'nothing else activated')
+    assert.ok(env.logs.includes('[kde-snap-overlay] group raise Editor + 1'), 'the debug line')
+})
+
+test('snap groups: clicking a dialog of A brings A up with its group', () => {
+    const { env, A, B, C } = groupOf()
+    const dialog = addWindow(env)
+    dialog.transient = true
+    dialog.transientFor = A
+    click(env, C)
+    env.runLater()
+    assert.deepEqual(env.raises, [], 'setup: a floating window raised brings nothing up')
+    click(env, dialog)
+    env.runLater()
+    assert.deepEqual(env.raises, [B, A])
+    assert.deepEqual(topDown(env), [dialog, A, B, C], 'the dialog stays above A')
+})
+
+// A hover focus policy activates without raising (docs/kwin-notes.md).
+test('snap groups: activation alone raises nothing', () => {
+    const env = groupSetup()
+    const [B, C, A] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, A, 'left')
+    keySnap(env, B, 'right')
+    assert.deepEqual(topDown(env), [A, C, B], 'setup: A on top, C over B')
+    env.Workspace.activeWindow = B
+    env.Workspace.activeWindow = A
+    env.runLater()
+    assert.deepEqual(env.raises, [])
+    assert.deepEqual(topDown(env), [A, C, B])
+})
+
+test('snap groups: a window leaving from above raises nothing', () => {
+    const { env, A, B, C } = groupOf()
+    const D = mkWindow(env.Workspace)
+    env.Workspace.stackingOrder = [D].concat(env.Workspace.stackingOrder.filter((x) => x !== D))
+    env.Workspace.windowAdded.emit(D)
+    // C over B minimized (KWin keeps it in the stack), then closed: B is
+    // the top-most window now, without being raised.
+    C.minimized = true
+    env.runLater()
+    env.Workspace.windowRemoved.emit(C)
+    unstack(env, C)
+    env.runLater()
+    assert.deepEqual(env.raises, [])
+    // A window below them closing lowers their indices: no raise either.
+    env.Workspace.windowRemoved.emit(D)
+    unstack(env, D)
+    env.runLater()
+    assert.deepEqual(env.raises, [])
+    assert.deepEqual(topDown(env), [B, A])
+})
+
+// Idempotent: our own raises re-fire the signals, the group is found in
+// place and nothing more happens.
+test('snap groups: no loop', () => {
+    const { env, A, B, C } = groupOf()
+    click(env, A)
+    env.runLater()
+    assert.deepEqual(env.raises, [B, A], 'setup: the group raise')
+    env.runLater()
+    assert.deepEqual(env.raises, [B, A], 'the signals it caused raise nothing more')
+    // B clicked, with A right below it: the group is in place already.
+    click(env, B)
+    env.runLater()
+    assert.deepEqual(env.raises, [B, A], 'a group already in place is left alone')
+    assert.deepEqual(topDown(env), [B, A, C])
+})
+
+// Workspace::lowerWindow puts a window at the bottom: every window that was
+// below it moves up an index without being raised. Only one then on top of
+// its screen's windows could count (architecture: known limitations).
+test('snap groups: windows lifted by a window lowered under them stay put unless on top', () => {
+    const { env, A, B, C } = groupOf()
+    const W = addWindow(env)
+    env.runLater()
+    const before = env.Workspace.stackingOrder.slice()
+    env.Workspace.stackingOrder = [W].concat(before.filter((x) => x !== W))
+    env.Workspace.stackingOrder.forEach((x, i) => { if (before[i] !== x) x.stackingOrderChanged.emit() })
+    env.runLater()
+    assert.deepEqual(env.raises, [], 'A and B moved up, under C: nothing')
+    assert.deepEqual(topDown(env), [C, B, A, W])
+})
+
+test('group pass runs once per burst', () => {
+    // Nine tiled windows (the left side layered) and a floating one on top.
+    const env = groupSetup()
+    const zones = ['left', 'topLeft', 'bottomLeft', 'left', 'topLeft', 'bottomLeft', 'left', 'topLeft', 'right']
+    const wins = zones.map(() => addWindow(env))
+    addWindow(env)
+    zones.forEach((z, i) => keySnap(env, wins[i], z))
+    const pass = env.rt.get('groupPass')
+    let runs = 0
+    env.rt.set('groupPass', function groupPass() { runs++; return pass() })
+    click(env, wins[0])
+    assert.equal(runs, 0, 'deferred: nothing runs inside the burst')
+    env.runLater()
+    assert.equal(runs, 1, 'one pass for the ten windows reindexed')
+    assert.equal(env.laterRuns.filter((n) => n === 'groupPass').length, 1)
+    assert.deepEqual(env.raises, [wins[8], wins[0]], 'the right half, then the clicked window')
+})
+
+test('group pass survives a closed window', () => {
+    const { env, A, B } = groupOf()
+    click(env, A)
+    env.Workspace.windowRemoved.emit(A)
+    assert.doesNotThrow(() => env.runLater())
+    assert.deepEqual(env.raises, [], 'the closed trigger raises nothing')
+    // A member closed before the pass is never raised.
+    const m = groupOf()
+    click(m.env, m.A)
+    m.env.Workspace.windowRemoved.emit(m.B)
+    assert.doesNotThrow(() => m.env.runLater())
+    assert.ok(!m.env.raises.includes(m.B), 'the closed member is not raised')
+    assert.equal(hooks(m.B), 0, 'a closed window\'s hook is gone')
+})
+
+test('snap groups: suspended during an assist and a drag', () => {
+    for (const flag of ['assistActive', 'dragging']) {
+        const { env, A } = groupOf()
+        env.rt.set(flag, true)
+        click(env, A)
+        env.runLater()
+        assert.deepEqual(env.raises, [], flag)
+    }
+    // A raise while either was on counts not even once it is over.
+    const { env, A } = groupOf()
+    env.rt.set('dragging', true)
+    click(env, A)
+    env.rt.set('dragging', false)
+    env.runLater()
+    assert.deepEqual(env.raises, [], 'a raise during a drag')
+    // Snap Assist's own placement raises the placed window, and its last
+    // one ends the assist before the deferred pass: still no group raise.
+    const a = groupSetup({ config: { snapAssist: true } })
+    const [x, y, f] = [addWindow(a), addWindow(a), addWindow(a)]
+    keySnap(a, x, 'left')
+    settle(a)
+    assert.equal(st(a, 'assistActive'), true, 'setup: the assist is open')
+    call(a, 'placeInZone', y, 'right')
+    assert.equal(st(a, 'assistActive'), false, 'setup: the assist filled up')
+    a.runLater()
+    assert.deepEqual(a.raises, [y], 'only the placement\'s own raise')
+    assert.deepEqual(topDown(a), [y, f, x])
+})
+
+test('snap groups: a floating or maximized window raised does nothing', () => {
+    const { env, B, C } = groupOf()
+    click(env, C)
+    env.runLater()
+    assert.deepEqual(env.raises, [], 'floating C')
+    // B maximized by its app: KWin takes it out of its tile.
+    env.placeInTile(B, null)
+    click(env, B)
+    env.runLater()
+    assert.deepEqual(env.raises, [], 'maximized B')
+})
+
+test('snap groups: the other screen is untouched', () => {
+    const [SA, SB] = twoScreens()
+    const env = groupSetup({ screens: [SA, SB] })
+    const [L, R, F] = [addWindow(env), addWindow(env), addWindow(env)]
+    const [X, Y, G] = [0, 1, 2].map(() => addWindow(env, { output: SB, x: 2300 }))
+    keySnap(env, L, 'left')
+    keySnap(env, R, 'right')
+    keySnap(env, X, 'left')
+    keySnap(env, Y, 'right')
+    click(env, L)
+    env.runLater()
+    assert.deepEqual(env.raises, [R, L], 'only the screen\'s own group')
+    const onB = (env) => env.Workspace.stackingOrder.filter((w) => w.output === SB)
+    assert.deepEqual(onB(env), [X, Y, G], 'the other screen\'s windows keep their order')
+    click(env, X)
+    env.runLater()
+    assert.deepEqual(env.raises, [R, L, Y, X], 'its own group there, not screen A\'s windows')
+    assert.deepEqual(onB(env), [G, Y, X])
+    assert.deepEqual(env.Workspace.stackingOrder.filter((w) => w.output === SA), [F, R, L])
+})
+
+test('reconfigure connects and disconnects', () => {
+    const env = setup()
+    const [A, B, C] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, A, 'left')
+    keySnap(env, B, 'right')
+    env.config.snapGroups = true
+    env.rt.onSettingsChanged()
+    assert.deepEqual([A, B, C].map(hooks), [1, 1, 0], 'on: the tiled windows only')
+    env.rt.onSettingsChanged()
+    assert.deepEqual([A, B, C].map(hooks), [1, 1, 0], 'a reconfigure while on hooks nothing twice')
+    env.placeInTile(B, null)
+    assert.equal(hooks(B), 0, 'a window that floats is disconnected')
+    keySnap(env, C, 'right')
+    assert.equal(hooks(C), 1, 'one that tiles is connected')
+    click(env, B)
+    click(env, A)
+    env.runLater()
+    assert.deepEqual(env.raises, [C, A], 'and counts')
+    env.config.snapGroups = false
+    env.rt.onSettingsChanged()
+    assert.deepEqual([A, B, C].map(hooks), [0, 0, 0], 'off: every hook goes')
+    assert.deepEqual(Object.keys(st(env, 'groupHooks')), [])
+    keySnap(env, B, 'right')
+    assert.equal(hooks(B), 0, 'and none comes back while it is off')
 })

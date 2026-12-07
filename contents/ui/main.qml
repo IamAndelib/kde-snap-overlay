@@ -73,6 +73,19 @@ PlasmaCore.Dialog {
         } else {
             refreshAssist()
         }
+        // Snap groups turned off: every hookup goes. On: the quick-tiled
+        // windows are hooked (syncGroupHook adds none twice).
+        if (!snapGroups) {
+            Object.keys(groupHooks).forEach(dropGroupHook)
+            groupRaised = []
+        } else {
+            var order = Workspace.stackingOrder
+            for (var i = 0; i < order.length; i++) {
+                if (order[i] && order[i].normalWindow && !isAssistWindow(order[i])) {
+                    syncGroupHook(order[i])
+                }
+            }
+        }
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
     // topGap is the popup's resting offset below the top edge. Clamped so
@@ -112,6 +125,10 @@ PlasmaCore.Dialog {
     readonly property bool snapAssist: readSetting("snapAssist", false)
     readonly property int snapAssistScope: readSetting("snapAssistScope", 0)
     readonly property bool snapAssistMinimized: readSetting("snapAssistMinimized", false)
+    // Snap groups: a snapped window brought up brings up the windows
+    // snapped beside it on that screen, raised behind it. Opt in, off by
+    // default.
+    readonly property bool snapGroups: readSetting("snapGroups", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
     readonly property int cardW: 130
@@ -298,6 +315,16 @@ PlasmaCore.Dialog {
     // Assist is on (a window not listed has none): a tile change outside a
     // drag is a snap only when it changes the zone.
     property var lastQuickZones: ({})
+
+    // ---- Snap groups state ----
+    // While snapGroups is on, each quick-tiled window's stackingOrderChanged
+    // hookup, by windowKey: {window, handler, lastIndex}, lastIndex being its
+    // Window.stackingOrder when last seen (syncGroupHook). Empty while off.
+    property var groupHooks: ({})
+    // Hooked windows raised since the last group pass, waiting for it.
+    property var groupRaised: []
+    // Set while groupPass raises a group: those raises are its own.
+    property bool groupRaising: false
 
     // Current quick-tile grid splits (relative to the screen), read live
     // from KWin's own tiles. relativeGeometry notifies, so a split that
@@ -554,6 +581,7 @@ PlasmaCore.Dialog {
                 rememberQuickZone(window)
             }
             connectSignal(window, "requestedTileChanged", function() {
+                syncGroupHook(window)
                 onTileRequested(window)
             })
             // Snap Assist: a window it placed reaching its tile.
@@ -586,6 +614,11 @@ PlasmaCore.Dialog {
             connectSignal(window, "minimizedChanged", assistChanged)
             connectSignal(window, "desktopsChanged", assistChanged)
             connectSignal(window, "outputChanged", assistChanged)
+            // Snap groups: a quick-tiled window is watched while the
+            // setting is on, from now on and as it tiles or floats (the
+            // requestedTileChanged handler above). Last, after its other
+            // hookups.
+            syncGroupHook(window)
             // A window opening during the assist without taking the focus
             // (that would end it) is offered if the scope covers it.
             if (assistActive) {
@@ -936,6 +969,7 @@ PlasmaCore.Dialog {
         }
         try {
             delete lastQuickZones[windowKey(window)]
+            dropGroupHook(windowKey(window))
         } catch (e) {
             // Nothing remembered for it.
         }
@@ -984,7 +1018,8 @@ PlasmaCore.Dialog {
     function logSizes(reason) {
         if (debugLog) {
             console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
-                "lastQuickZones=" + Object.keys(lastQuickZones).length, "assistWindows=" + assistWindows.length,
+                "lastQuickZones=" + Object.keys(lastQuickZones).length,
+                "groupHooks=" + Object.keys(groupHooks).length, "assistWindows=" + assistWindows.length,
                 "assistBadges=" + assistBadges.length,
                 "assistPlaced=" + assistPlaced.length, "assistExcluded=" + assistExcluded.length,
                 "assistEmpty=" + assistEmpty.length)
@@ -1653,6 +1688,111 @@ PlasmaCore.Dialog {
             assistFocusTop = null
         } else if (top !== assistFocusTop) {
             endAssist("focus")
+        }
+    }
+
+    // ---- Snap groups ----
+    // A quick-tiled window brought up (a click, its taskbar entry, Alt+Tab)
+    // that is then on top of its screen's windows brings up the windows of
+    // its visible top layer right behind it: raised, never activated
+    // (docs/superpowers/specs/2026-12-07-snap-groups-design.md). Brought up
+    // means its Window.stackingOrder index rose, which a window closing,
+    // minimized or moved away above it, a new window and a hover focus
+    // never do. Scripts have no workspace-wide stacking signal, so each
+    // quick-tiled window is watched, only while the setting is on.
+
+    // Hook a window's stackingOrderChanged, or unhook it, to match the
+    // setting and whether it is quick-tiled now.
+    function syncGroupHook(window) {
+        var key = windowKey(window)
+        var entry = groupHooks[key]
+        var wanted = snapGroups && !window.deleted && quickZoneOf(window) !== ""
+        if (wanted && !entry) {
+            entry = { window: window, handler: null, lastIndex: window.stackingOrder }
+            entry.handler = function() { onGroupRestack(entry) }
+            if (connectSignal(window, "stackingOrderChanged", entry.handler)) {
+                groupHooks[key] = entry
+            }
+        } else if (!wanted && entry) {
+            dropGroupHook(key)
+        }
+    }
+
+    function dropGroupHook(key) {
+        var entry = groupHooks[key]
+        if (!entry) {
+            return
+        }
+        delete groupHooks[key]
+        try {
+            entry.window.stackingOrderChanged.disconnect(entry.handler)
+        } catch (e) {
+            // Gone already.
+        }
+    }
+
+    // A hooked window's index changed. KWin reindexes every window as a
+    // raise returns, so a burst of these comes at once: one deferred pass.
+    // Our own raises, and raises while the feature is suspended (Snap
+    // Assist open or placing, a drag), are noted but not counted.
+    function onGroupRestack(entry) {
+        var index = entry.window.stackingOrder
+        var raised = index > entry.lastIndex
+        entry.lastIndex = index
+        if (raised && !groupRaising && !assistActive && !assistOwnTileChange && !dragging
+            && groupRaised.indexOf(entry.window) < 0) {
+            groupRaised = groupRaised.concat([entry.window])
+            Qt.callLater(groupPass)
+        }
+    }
+
+    // Each window raised since the last pass that is still quick-tiled and
+    // now the top of its group stack (Logic.groupStack: its screen and
+    // desktop) brings up its top layer (Logic.groupToRaise), lowest first,
+    // then itself again, unless that layer already sits right below it
+    // (Logic.isGroupInPlace), which is what our own raises leave.
+    function groupPass() {
+        var raised = groupRaised
+        groupRaised = []
+        if (!snapGroups || groupRaising || assistActive || assistOwnTileChange || dragging
+            || !Workspace.raiseWindow) {
+            return
+        }
+        for (var i = 0; i < raised.length; i++) {
+            var trigger = raised[i]
+            // Closed or no longer quick-tiled since (its hookup went).
+            var zone = groupHooks[windowKey(trigger)] && !trigger.deleted ? quickZoneOf(trigger) : ""
+            if (zone === "") {
+                continue
+            }
+            var stack = Logic.groupStack(Workspace.stackingOrder,
+                { output: trigger.output, desktop: desktopFor(trigger.output), isOwn: isAssistWindow })
+            if (stack[0] !== trigger) {
+                continue
+            }
+            var tiled = []
+            for (var k = 1; k < stack.length; k++) {
+                var at = quickZoneOf(stack[k])
+                if (at !== "") {
+                    tiled.push({ window: stack[k], zone: at })
+                }
+            }
+            var members = Logic.groupToRaise(zone, tiled)
+            if (Logic.isGroupInPlace(stack, trigger, members)) {
+                continue
+            }
+            groupRaising = true
+            try {
+                for (var m = 0; m < members.length; m++) {
+                    Workspace.raiseWindow(members[m])
+                }
+                Workspace.raiseWindow(trigger)
+            } finally {
+                groupRaising = false
+            }
+            if (debugLog) {
+                console.info("[kde-snap-overlay] group raise " + trigger.caption + " + " + members.length)
+            }
         }
     }
 

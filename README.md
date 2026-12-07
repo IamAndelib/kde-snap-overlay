@@ -66,7 +66,7 @@ You can also install it from the **KDE Store** via **System Settings → Window 
 
 ## Settings
 
-Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has five groups: the layout cards, the popup, the zone overlay, Snap Assist and troubleshooting.
+Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has six groups: the layout cards, the popup, the zone overlay, Snap Assist, snapped windows and troubleshooting.
 
 Changes take effect at your next login, or right away after reloading KWin's configuration:
 
@@ -104,6 +104,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `snapAssist`         | false   | — | After a snap, light the other empty zones and offer your other windows for the next one (click a card, or drag it onto a lit zone); which ones: `snapAssistScope`, `snapAssistMinimized` |
 | `snapAssistScope`    | 0       | 0–3 | Which windows Snap Assist suggests: `0` this desktop on this screen, `1` all desktops on this screen, `2` this desktop on every screen, `3` everything. Windows from elsewhere are brought here when picked and their cards say where they come from |
 | `snapAssistMinimized` | false  | — | Also suggest minimized windows; picking one restores it into the zone |
+| `snapGroups`         | false   | — | Bring up snapped windows together: when you bring up a snapped window, the windows snapped beside it on that screen come up behind it (see Snap groups) |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps, and what Snap Assist offers, with window titles) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 
 ### Layout cards
@@ -147,6 +148,12 @@ After a window snaps into one of KWin's quick tiles, the other empty zones of th
   - KWin's custom tiles (Meta+T, Shift-drop) and layouts quick tiles can't express are not covered.
   - With a great many windows the cards shrink to a minimum and the panel scrolls; a click in a gap between cards doesn't end the assist, a click on the zone's padding does.
   - Overview (Meta+W) shows the lit zones and cards in the small picture of the desktop the assist is on, in its row of desktops at the top, just as they are on screen. They don't show on the other desktops' pictures, nor as windows of their own.
+
+## Snap groups
+
+Off by default. Tick *Bring up snapped windows together* in the *Snapped windows* group of the settings page (or set `snapGroups` to `true`), then reload KWin's configuration or log in again (see Settings).
+
+Say an editor is snapped to the left half and a browser to the right, and a floating window has ended up over the browser. When you bring up the editor (a click on it, its taskbar entry or Alt+Tab), the browser comes up right behind it, over the floating window, so the arrangement you built is back in one go. Only the editor gets the focus; the others are only raised. The windows that come up are the snapped windows you can see beside it on that screen and desktop (windows tiled over each other count as you see them, as in Snap Assist); minimized, floating, maximized and custom-tiled (Meta+T) windows never come up, and windows that stay above others (keep above) stay above. Nothing comes up when a window covering the group closes, is minimized or moved away, when a new window opens, when you snap a window, while Snap Assist is open or during a drag, nor when the pointer merely rests on a window with focus follows mouse (only a raise counts).
 
 ## Edge-tiling highlight
 
