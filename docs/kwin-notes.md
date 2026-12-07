@@ -81,6 +81,13 @@ Verified in `Plasma/6.7` and `Plasma/6.8` and in the real-KWin test bed (`tests/
 
 `PlasmaCore.Dialog` sizes itself from its mainItem only while shown (`DialogPrivate::syncToMainItemSize` returns early for a hidden dialog). Before its first show its `height` is 0, so any position computed from it changes when it maps; the script places that first map without the slide (`placeInstantly`).
 
+## Global shortcuts from a script
+
+Verified in `Plasma/6.8` (`scripting/shortcuthandler.cpp`) and KF6 `kglobalaccel.cpp`.
+- `ShortcutHandler` registers its key with `KGlobalAccel::setShortcut` when the component completes; name and sequence can't change afterwards. A global shortcut takes the key from every app while registered.
+- Destroying it only marks the shortcut inactive (`QObject::destroyed` → `remove(action, SetInactive)`): its entry stays in `kglobalshortcutsrc` and in System Settings' shortcut list.
+- Snap Assist's windows never take the keyboard focus, so a key such as Escape reaches the focused app, never the assist. Escape closing it is therefore a `ShortcutHandler` created only while the assist is open (an `Instantiator`). Measured in `tests/kwin` (KWin 6.8.2): the Escape that triggers it doesn't reach the app; after it goes, Escape reaches the app again (30 open/close cycles, no warnings); `kglobalshortcutsrc` keeps `KDE Snap Overlay: Close Snap Assist=Esc,none,...` (current, default, name: `setShortcut` sets no default), shown in the KWin shortcuts list and rebindable there.
+
 ## Script settings and reconfigure
 
 Verified in `Plasma/6.8`.

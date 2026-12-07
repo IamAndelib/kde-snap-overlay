@@ -1769,6 +1769,73 @@ def s_assist_escape_cancel_crossed(sb_factory):
     _escape_cancel(sb_factory, 2, away)
 
 
+def s_assist_escape_closes(sb_factory):
+    """Escape closes Snap Assist, nothing activated, nothing moved; that
+    Escape does not reach the app. Escape is the assist's only while it is
+    open: before, after it closes (Escape, a click on its zone, a card
+    placed) and between, it reaches the focused app. During a card drag it
+    ends the assist and the copy."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 150, 600, 400)
+        sb.open_window("C", 1150, 250, 600, 400)
+        sb.open_window("K", 200, 200, 700, 450, keys=True)
+        check(active_caption(sb) == "K", "setup: K is not the active window")
+
+        def escape_reaches_k(when):
+            before = sb.escapes("K")
+            sb.shortcut(KEY_ESC)
+            check(wait_for(lambda: sb.escapes("K") == before + 1),
+                  "Escape did not reach K %s (%d -> %d)" % (when, before, sb.escapes("K")))
+
+        def snap_k():
+            sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.3)
+            sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.4)
+            sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+            aw = assist_on(sb, ["right"])
+            check(aw is not None, "setup: Meta+Left on K opened no assist")
+            return aw
+
+        escape_reaches_k("before any assist")
+        snap_k()
+        before = {c: rect(sb.window(c)["geo"]) for c in ("B", "C", "K")}
+        got = sb.escapes("K")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: not assist_windows(sb)), "Escape left the assist open: %s" % sorted(assist_windows(sb)))
+        check("[kde-snap-overlay] assist end escape" in sb.log_text(), "the assist did not end by Escape")
+        time.sleep(0.3)
+        check(sb.escapes("K") == got, "the Escape that closed the assist reached K too")
+        check(active_caption(sb) == "K", "%s became active, expected K to keep the focus" % active_caption(sb))
+        after = {c: rect(sb.window(c)["geo"]) for c in ("B", "C", "K")}
+        check(after == before, "windows moved: %s -> %s" % (before, after))
+        escape_reaches_k("after Escape closed the assist")
+
+        snap_k()
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: a click on the empty zone left the assist open")
+        escape_reaches_k("after a click closed the assist")
+
+        aw = snap_k()
+        start = assist_card_centre(aw["right"], 2, 0)
+        sb.drag([start, (start[0] - 200, start[1] + 150)], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the card drag")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: not assist_windows(sb)),
+              "Escape during a card drag left %s up" % sorted(assist_windows(sb)))
+        sb.release()
+        time.sleep(0.3)
+        check(not assist_windows(sb), "the assist came back after the card drag's release")
+        check(sb.window("K")["tile"] is not None, "K left its tile")
+        check(active_caption(sb) == "K", "%s became active after the card drag" % active_caption(sb))
+        escape_reaches_k("after Escape during a card drag")
+
+        aw = snap_k()
+        pick_card(sb, ["B", "C"], ["K"], aw["right"], 2)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: placing a card left the assist open")
+        sb.place("K", *rect(sb.window("K")["geo"]))
+        escape_reaches_k("after the assist filled up")
+
+
 def s_assist_kwin_edge_snap(sb_factory):
     """KWin's own edge tiling opens the assist: A dragged to the left
     screen edge is quick-tiled there by KWin and the right half lights.
@@ -4132,6 +4199,7 @@ SCENARIOS = [
     s_assist_scroll_bar,
     s_assist_escape_cancel_no_assist,
     s_assist_escape_cancel_crossed,
+    s_assist_escape_closes,
     s_assist_kwin_edge_snap,
     s_assist_meta_arrow,
     s_assist_successive_snaps,
