@@ -19,7 +19,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sandbox import (HERE, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
+from sandbox import (HERE, KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
                      KEY_UP, QML, RGBA_BYTE_ORDER, Sandbox, missing_requirements)
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
@@ -1767,6 +1767,61 @@ def s_assist_escape_cancel_crossed(sb_factory):
         g1 = screen_of(sb, "Virtual-1")
         return (g1[0] + g1[2] / 2, g1[1] + 400)
     _escape_cancel(sb_factory, 2, away)
+
+
+def replaced(sb):
+    """The "assist end snap" lines: an open assist replaced by a new one."""
+    return [line for line in sb.log_text().splitlines() if line.rstrip().endswith("assist end snap")]
+
+
+def s_assist_escape_after_resnap(sb_factory):
+    """A new snap replacing an open Snap Assist keeps Escape working. K in
+    the top-left quarter, B placed top-right from its card, then a click
+    into B (the assist stays open) and Meta+Down on it: the new snap ends
+    the open assist and opens one for it in the same call. Escape then
+    closes the new assist without reaching B, and reaches B afterwards.
+    Repeated, since a lost key could show only now and then."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for n in range(3):
+            for c in ("B", "C", "K"):
+                if sb.probe("return !!win(%s)" % json.dumps(c))["result"]:
+                    continue
+                sb.open_window(c, 600 + 100 * "BCK".index(c), 300, 600, 400, keys=(c == "B"))
+            for c in ("B", "C", "K"):
+                sb.probe("var w = win(%s); if (w.tile) w.tile.unmanage(w); return 1" % json.dumps(c))
+                sb.place(c, 600 + 100 * "BCK".index(c), 300, 600, 400)
+            time.sleep(0.4)
+            quick_tile(sb, "K", "topLeft")
+            aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
+            check(aw is not None, "round %d, setup: K top-left opened no assist" % n)
+            order = offered(sb, ["B", "C"], [])
+            idx = order.index("B")
+            click(sb, *assist_card_centre(aw["topRight"], 2, idx))
+            check(wait_for(lambda: sb.window("B")["tile"] is not None
+                           and near(rect(sb.window("B")["geo"]), zone_rect(g, "topRight"))),
+                  "round %d, setup: B not placed top-right" % n)
+            check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+                  "round %d, setup: the assist did not stay open on the bottom quarters" % n)
+            click(sb, *zone_centre(g, "topRight"))
+            check(active_caption(sb) == "B", "round %d, setup: the click did not activate B (%s)" % (n, active_caption(sb)))
+            check(assist_windows(sb), "round %d, setup: the click into B closed the assist" % n)
+            opened = len(assist_opens(sb))
+            ends = len(replaced(sb))
+            sb.shortcut(KEY_LEFTMETA, KEY_DOWN)
+            check(wait_for(lambda: len(assist_opens(sb)) == opened + 1 and assist_windows(sb)),
+                  "round %d, setup: Meta+Down on B opened no new assist (%s)" % (n, assist_opens(sb)[opened:]))
+            check(len(replaced(sb)) == ends + 1, "round %d, setup: the new assist did not replace the open one" % n)
+            time.sleep(0.6)  # the replaced handler's removal has long run
+            got = sb.escapes("B")
+            sb.shortcut(KEY_ESC)
+            check(wait_for(lambda: not assist_windows(sb)),
+                  "round %d: Escape left the new assist open (it reached B: %s)" % (n, sb.escapes("B") > got))
+            time.sleep(0.3)
+            check(sb.escapes("B") == got, "round %d: the Escape that closed the assist reached B too" % n)
+            before = sb.escapes("B")
+            sb.shortcut(KEY_ESC)
+            check(wait_for(lambda: sb.escapes("B") == before + 1), "round %d: Escape did not reach B afterwards" % n)
 
 
 def s_assist_escape_closes(sb_factory):
@@ -4199,6 +4254,7 @@ SCENARIOS = [
     s_assist_scroll_bar,
     s_assist_escape_cancel_no_assist,
     s_assist_escape_cancel_crossed,
+    s_assist_escape_after_resnap,
     s_assist_escape_closes,
     s_assist_kwin_edge_snap,
     s_assist_meta_arrow,

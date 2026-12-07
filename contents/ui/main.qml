@@ -267,6 +267,9 @@ PlasmaCore.Dialog {
     // order, Logic.assistOrder) with each one's badges (Logic.assistBadges,
     // one list per window, same order), and those placed so far, in order.
     property bool assistActive: false
+    // Escape closes the assist (a global shortcut held only meanwhile; see
+    // releaseAssistEscape).
+    property bool assistEscapeHeld: false
     property var assistScreen: null
     property var assistDesktop: null
     property var assistSnapped: null
@@ -1350,6 +1353,7 @@ PlasmaCore.Dialog {
             assistWindows = offer.windows
             assistFocusTop = Workspace.activeWindow ? layerTop(Workspace.activeWindow) : null
             assistActive = true
+            assistEscapeHeld = true
             if (debugLog) {
                 console.info("[kde-snap-overlay] assist open", source, zone,
                     "zones=" + offer.empty.map(function (z) { return z.id }).join(","),
@@ -1570,6 +1574,18 @@ PlasmaCore.Dialog {
     // window placed that is still shown there (activating a minimized one
     // would unminimize it, one on another desktop switch to it). State is
     // cleared first, so that activation is no focus change to react to.
+    // Escape is let go a pass after the assist ends, unless one opened
+    // again meanwhile (a new snap replaces an open assist within one call,
+    // openAssist): the Escape handler then stays. Destroying it and making
+    // a new one in the same pass would let the old one's late removal
+    // (deleteLater, then KGlobalAccel's setInactive for the same name)
+    // unregister the key under the new one (docs/kwin-notes.md).
+    function releaseAssistEscape() {
+        if (!assistActive) {
+            assistEscapeHeld = false
+        }
+    }
+
     function endAssist(reason) {
         if (!assistActive) {
             return
@@ -1588,6 +1604,7 @@ PlasmaCore.Dialog {
         }) : []
         var last = shown.length > 0 ? shown[shown.length - 1] : null
         assistActive = false
+        Qt.callLater(releaseAssistEscape)
         assistScreen = null
         assistDesktop = null
         assistSnapped = null
@@ -1984,13 +2001,13 @@ PlasmaCore.Dialog {
         // reaches the apps. KGlobalAccel keeps the entry, inactive, once it
         // goes (docs/kwin-notes.md), so it can be rebound in System Settings.
         Instantiator {
-            active: popup.assistActive
+            active: popup.assistEscapeHeld
             model: 1
             delegate: ShortcutHandler {
                 name: "KDE Snap Overlay: Close Snap Assist"
                 text: "KDE Snap Overlay: Close Snap Assist"
                 sequence: "Escape"
-                onActivated: popup.endAssist("escape")
+                onActivated: if (popup.assistActive) popup.endAssist("escape")
             }
         }
 
