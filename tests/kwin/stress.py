@@ -1057,9 +1057,16 @@ class Run:
         if self.ffm and a is not None and cap not in a["placed"] and top and top[-1] != cap:
             self.expect.append(lambda w: None if any(e[0] is a for e in self.ended)
                                else "the click on %s (under %s) did not end the assist" % (cap, top[-1]))
+        # A click on the window that has the focus already changes nothing
+        # KWin reports, so a placement still on its way filling the last
+        # zone meanwhile completes the assist (done) and activates the
+        # window placed last (on_end checks that one).
+        arriving = (a is not None and world["active"] == cap
+                    and any(p["assist"] is a for p in self.pending))
         self.tap(*p, after=0.05 + u[1] * 0.4)
-        self.expect.append(lambda w: None if w["active"] == cap else "the click on %s did not activate it (%s is)"
-                           % (cap, w["active"]))
+        self.expect.append(lambda w: None if w["active"] == cap
+                           or (arriving and any(e[0] is a and e[1] == "done" for e in self.ended))
+                           else "the click on %s did not activate it (%s is)" % (cap, w["active"]))
         self.expect.append(lambda w: self.group_after_click(w, cap))
         return "click window %s at %s" % (cap, tuple(round(v) for v in p))
 
