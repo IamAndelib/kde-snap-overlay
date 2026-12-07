@@ -21,7 +21,9 @@
 // may end the assist in response, destroying these windows, and no mouse
 // handler of theirs may still be running then.
 import QtQuick
+import QtQuick.Templates as T
 import org.kde.kwin as KWin
+import org.kde.plasma.components as PlasmaComponents3
 
 import "../../code/main.js" as Logic
 
@@ -240,9 +242,25 @@ Item {
                     readonly property int gridW: grid.cols * grid.cardW + Math.max(grid.cols - 1, 0) * Logic.ASSIST_GAP
                     readonly property int gridH: grid.rows * grid.cardH + Math.max(grid.rows - 1, 0) * Logic.ASSIST_GAP
 
+                    // Plasma's own scroll bar, in the zone's right padding
+                    // (at least ASSIST_PADDING wide), so it never covers a
+                    // card. It shows only when the cards don't all fit
+                    // (Plasma's ScrollBar: AsNeeded and size < 1). It sits
+                    // above the zone's MouseArea, so a press on it scrolls
+                    // and doesn't dismiss the assist.
+                    PlasmaComponents3.ScrollBar {
+                        id: scrollBar
+                        x: flick.x + flick.width + Math.round((Logic.ASSIST_PADDING - width) / 2)
+                        y: flick.y
+                        height: flick.height
+                    }
+
                     // Centred in the zone; scrolls when the cards are at
-                    // their minimum and still don't fit.
+                    // their minimum and still don't fit, with Plasma's
+                    // scroll bar beside it to show that (and to drag).
                     Flickable {
+                        id: flick
+                        T.ScrollBar.vertical: scrollBar
                         x: Math.round((panel.width - width) / 2)
                         y: Math.round((panel.height - height) / 2)
                         width: panel.gridW
