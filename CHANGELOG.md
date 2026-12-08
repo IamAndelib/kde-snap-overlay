@@ -2,7 +2,9 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
-## [Unreleased]
+## [2.2.0] - 2026-12-08
+
+Snapped windows can swap places by themselves, and the swap offer is now simply part of Snap Assist.
 
 **Changes**
 - **Auto swap:** a new option, *Auto swap windows snapped into the same zone* (off by default, in the *Snapped windows* group). Move a snapped window onto another one of the same size and the two trade places at once, by the popup, KWin's edge tiling or Meta+arrow, with Snap Assist on or off. While it is on you can't stack snapped windows of the same size.
@@ -11,6 +13,10 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 **Under the hood**
 - The stress test's `--swap` mode is gone: every Snap Assist run now includes the swap offer.
 - New real-KWin tests for auto swap.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland. Works with Window Geometry Restore 1.5.0 (back into the tile after a maximize, reopen into a tile).
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
 
 ## [2.1.1] - 2026-12-08
 
