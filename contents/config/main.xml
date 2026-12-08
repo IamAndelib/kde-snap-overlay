@@ -101,6 +101,10 @@
             <label>Snap Assist: include minimized windows</label>
             <default>false</default>
         </entry>
+        <entry name="swapOffer" type="Bool">
+            <label>Snap Assist: offer to swap when you drop a snapped window onto another</label>
+            <default>false</default>
+        </entry>
         <entry name="snapGroups" type="Bool">
             <label>Bring up snapped windows together</label>
             <default>false</default>

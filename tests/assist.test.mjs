@@ -337,6 +337,22 @@ test('a card\'s pills use the accent colour with its paired text colour (legible
     assert.match(chip, /^\s*color: Kirigami\.Theme\.highlightedTextColor$/m, 'pill text')
 })
 
+test('the swap badge: drawn arrows in the pills\' colours, on the partner\'s card only', () => {
+    const card = readFileSync(ROOT + '/contents/ui/components/AssistCard.qml', 'utf8')
+    const badge = card.slice(card.indexOf('id: swapBadge'), card.indexOf('id: chips'))
+    assert.match(card, /^import QtQuick\.Shapes$/m)
+    assert.match(badge, /^\s*visible: card\.swap$/m)
+    assert.match(badge, /^\s*color: Kirigami\.Theme\.highlightColor$/m, 'badge fill')
+    assert.match(badge, /^\s*border\.color: colorHelper\.getBorderColor\(color\)$/m, 'the pills\' border')
+    const strokes = [...badge.matchAll(/^\s*strokeColor: (.*)$/gm)].map((m) => m[1])
+    assert.deepEqual(strokes, ['Kirigami.Theme.highlightedTextColor', 'Kirigami.Theme.highlightedTextColor'], 'two arrows')
+    const assist = readFileSync(ROOT + '/contents/ui/components/SnapAssist.qml', 'utf8')
+    assert.match(assist, /^\s*swap: modelData === assist\.partner$/m, 'the partner\'s card')
+    assert.match(assist, /^\s*swap: assist\.dragWindow !== null && assist\.dragWindow === assist\.partner$/m, 'its dragged copy')
+    const main = readFileSync(ROOT + '/contents/ui/main.qml', 'utf8')
+    assert.match(main, /^\s*partner: popup\.assistPartner$/m)
+})
+
 test('assistCardGrid: largest uniform cards that fit, else scroll at the minimum', () => {
     assert.deepEqual(Logic.assistCardGrid(0, 960, 1040), { cols: 0, rows: 0, cardW: 0, cardH: 0, scroll: false })
     const check = (count, w, h) => {

@@ -44,6 +44,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `snapAssist`         | false   | — | After a snap, light the other empty zones and offer your other windows for the next one (click a card, or drag it onto a lit zone); which ones: `snapAssistScope`, `snapAssistMinimized` |
 | `snapAssistScope`    | 0       | 0–3 | Which windows Snap Assist suggests: `0` this desktop on this screen, `1` all desktops on this screen, `2` this desktop on every screen, `3` everything. Windows from elsewhere are brought here when picked and their cards say where they come from |
 | `snapAssistMinimized` | false  | — | Also suggest minimized windows; picking one restores it into the zone |
+| `swapOffer`          | false   | — | Snap Assist: move a snapped window onto another of the same size (half onto half, quarter onto quarter) and the covered window is suggested first for the place you left; pick it to swap the two |
 | `snapGroups`         | false   | — | Bring up snapped windows together: when you bring up a snapped window, the windows snapped beside it on that screen come up behind it (see Snap groups) |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps, and what Snap Assist offers, with window titles) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 

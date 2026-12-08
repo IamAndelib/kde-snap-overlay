@@ -126,6 +126,9 @@ PlasmaCore.Dialog {
     readonly property bool snapAssist: readSetting("snapAssist", false)
     readonly property int snapAssistScope: Logic.clampNumber(readSetting("snapAssistScope", 0), 0, 0, 3)
     readonly property bool snapAssistMinimized: readSetting("snapAssistMinimized", false)
+    // Part of Snap Assist: a window snapped from one zone onto another of
+    // the same shape offers the window it covers for the zone it left.
+    readonly property bool swapOffer: readSetting("swapOffer", false)
     // Snap groups: a snapped window brought up brings up the windows
     // snapped beside it on that screen, raised behind it. Opt in, off by
     // default.
@@ -240,6 +243,8 @@ PlasmaCore.Dialog {
     property var pendingScreen: null
     // Zone ids of the card that drop was on: the zones Snap Assist offers.
     property var pendingCardZones: []
+    // The dropped window's tile when its drag started (the swap offer).
+    property var pendingFromTile: null
     // Set while a drop is being finished if KWin itself handled it (a
     // cancel restoring a tile or maximize, or KWin's own edge tiling), so
     // the popup never snaps on top of that.
@@ -287,6 +292,10 @@ PlasmaCore.Dialog {
     property string assistSource: ""
     property var assistCardZones: []
     property var assistExcluded: []
+    // The zone the snapped window left on this monitor and desktop ("" for
+    // none), and the window offered to swap with it (null for none).
+    property string assistFromZone: ""
+    property var assistPartner: null
     // Set while the assist itself places a window (bringHere, Tile.manage,
     // sendBack): the tile changes that causes are neither a snap nor the
     // snapped window leaving its tile, and its own minimized, desktop and
@@ -310,14 +319,15 @@ PlasmaCore.Dialog {
     property var snapWindow: null
     property string snapSource: ""
     property var snapCardZones: []
+    property var snapFromTile: null
     // The window KWin's own edge tiling snapped at the drop being finished.
     property var kwinSnapWindow: null
     // The dragged window's tile when the drag started (KWin untiles it only
     // on the first step): a drop back into it is a cancel, not a snap.
     property var dragStartTile: null
-    // Each quick-tiled window's quick zone, by internalId, while Snap
-    // Assist is on (a window not listed has none): a tile change outside a
-    // drag is a snap only when it changes the zone.
+    // Each quick-tiled window's quick zone and its tile ({zone, tile}), by
+    // internalId, while Snap Assist is on (a window not listed has none): a
+    // tile change outside a drag is a snap only when it changes the zone.
     property var lastQuickZones: ({})
     // The quick zone each window was maximized from, by internalId, while
     // it is maximized and until the app confirms the restore (Snap Assist
@@ -968,6 +978,7 @@ PlasmaCore.Dialog {
             pendingWindow = window
             pendingScreen = dragScreen
             pendingCardZones = chosenCard ? chosenCard.zones.map(function (z) { return z.id }) : []
+            pendingFromTile = dragStartTile
             // Delay so KWin has committed the drop before we snap the window.
             // restart(), not start(): start() is a no-op on a running timer,
             // which would fire a quick second drop early.
@@ -984,7 +995,7 @@ PlasmaCore.Dialog {
         kwinSnapWindow = null
         dragStartTile = null
         if (kwinSnapped === window && window.tile !== startTile && quickZoneOf(window) !== "") {
-            onSnap(window, "kwin", [])
+            onSnap(window, "kwin", [], startTile)
         }
     }
 
@@ -995,6 +1006,7 @@ PlasmaCore.Dialog {
         pendingWindow = null
         pendingScreen = null
         pendingCardZones = []
+        pendingFromTile = null
     }
 
     // A window going away: reset a drag it was the subject of (if its move
@@ -1074,6 +1086,7 @@ PlasmaCore.Dialog {
         var window = pendingWindow
         var screen = pendingScreen
         var cardZones = pendingCardZones
+        var fromTile = pendingFromTile
         clearPending()
         // A new drag started meanwhile: the intent is stale.
         if (dragging || !window) {
@@ -1106,7 +1119,7 @@ PlasmaCore.Dialog {
         // has quick-tiled the window. (The slot's tile change already counted
         // as a keyboard snap; this, the latest, replaces it.)
         if (quickZoneOf(window) !== "") {
-            onSnap(window, "card", cardZones)
+            onSnap(window, "card", cardZones, fromTile)
         }
     }
 
@@ -1147,7 +1160,7 @@ PlasmaCore.Dialog {
     function rememberQuickZone(window) {
         var zone = quickZoneOf(window)
         if (zone !== "") {
-            lastQuickZones[windowKey(window)] = zone
+            lastQuickZones[windowKey(window)] = { zone: zone, tile: window.tile }
         } else {
             delete lastQuickZones[windowKey(window)]
         }
@@ -1207,7 +1220,8 @@ PlasmaCore.Dialog {
         if (!snapAssist) {
             return
         }
-        var previous = lastQuickZones[windowKey(window)] || ""
+        var last = lastQuickZones[windowKey(window)]
+        var previous = last ? last.zone : ""
         var zone = rememberQuickZone(window)
         // Back in the very tile it was maximized from (same monitor and
         // desktop), not just a zone of the same name.
@@ -1228,7 +1242,7 @@ PlasmaCore.Dialog {
         }
         var opening = windowsBeingAdded.indexOf(window) >= 0
         if (!dragging && !opening && Logic.isKeyboardSnap(previous, zone, maximizedFrom)) {
-            onSnap(window, "kwin", [])
+            onSnap(window, "kwin", [], last ? last.tile : null)
         } else if (!dragging && zone !== "" && zone !== previous && debugLog) {
             console.info("[kde-snap-overlay] " + (opening ? "tiled as it opened"
                 : "back in the zone it was maximized from") + ", not a snap")
@@ -1295,18 +1309,20 @@ PlasmaCore.Dialog {
     }
 
     // A snap into a quick tile ("card": dropped on the popup, with the
-    // card's zone ids; "kwin": KWin's edge tiling or the keyboard). The
+    // card's zone ids; "kwin": KWin's edge tiling or the keyboard), from
+    // `fromTile`, the tile the window was in before (null for none). The
     // new assist opens once KWin has applied the tile (assistTimer), for
     // the latest snap only; an open assist gives way then (openAssist), so
     // a snap cancelled meanwhile (KWin re-tiling on a desktop switch, see
     // onDesktopChanged) leaves it alone.
-    function onSnap(window, source, cardZones) {
+    function onSnap(window, source, cardZones, fromTile) {
         if (!snapAssist || !window) {
             return
         }
         snapWindow = window
         snapSource = source
         snapCardZones = cardZones || []
+        snapFromTile = fromTile || null
         assistTimer.restart()
     }
 
@@ -1316,6 +1332,7 @@ PlasmaCore.Dialog {
         snapWindow = null
         snapSource = ""
         snapCardZones = []
+        snapFromTile = null
     }
 
     // The empty zones ({id, rect: the tile's, lit: what the assist lights},
@@ -1324,8 +1341,10 @@ PlasmaCore.Dialog {
     // KWin's quick tiles now. Only the visible top layer occupies its zone
     // (Logic.topLayer): the snapped window, then each quick-tiled window on
     // the desktop and not minimized that no window above it overlaps. A
-    // covered window is offered like any other.
-    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop) {
+    // covered window is offered like any other. With the swap offer on, a
+    // snap from `fromZone` ("" for none) puts that zone and the window to
+    // swap first (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
+    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone) {
         // The tiled windows, each with the zone of its own tile, else the
         // first tile listing it (defensive: KWin lists a window in one tile
         // per desktop at most, Tile::manage, see docs/kwin-notes.md).
@@ -1367,8 +1386,21 @@ PlasmaCore.Dialog {
         var layer = Logic.topLayer(snappedZone, tiled)
         var occupiedZones = layer.zones
         var occupiedWindows = [snapped].concat(layer.windows)
+        var offered = []
+        var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows,
+            scope: snapAssistScope, includeMinimized: snapAssistMinimized, desktopOf: desktopFor,
+            screens: Workspace.screens }
+        for (var n = order.length - 1; n >= 0; n--) {
+            if (assistExcluded.indexOf(order[n]) < 0 && Logic.isAssistCandidate(order[n], ctx)) {
+                offered.push(order[n])
+            }
+        }
+        var partner = swapOffer && fromZone ? Logic.swapPartner(fromZone, snappedZone, tiled, occupiedZones) : null
+        var swap = Logic.swapFirst(Logic.assistZones(source, snappedZone, cardZones, occupiedZones),
+            Logic.assistOrder(offered, ctx), fromZone, partner)
+        var zones = swap.zones
+        var windows = swap.windows
         var empty = []
-        var zones = Logic.assistZones(source, snappedZone, cardZones, occupiedZones)
         for (var j = 0; j < zones.length; j++) {
             var g = tiles[zones[j]] ? tiles[zones[j]].absoluteGeometry : null
             if (g && g.width > 0 && g.height > 0) {
@@ -1380,18 +1412,8 @@ PlasmaCore.Dialog {
                 empty.push({ id: zones[j], rect: rect, lit: Logic.insetZoneRect(rect, area, Logic.ASSIST_ZONE_GAP) })
             }
         }
-        var offered = []
-        var ctx = { output: screen, desktop: desktop, snapped: snapped, occupied: occupiedWindows,
-            scope: snapAssistScope, includeMinimized: snapAssistMinimized, desktopOf: desktopFor,
-            screens: Workspace.screens }
-        for (var n = order.length - 1; n >= 0; n--) {
-            if (assistExcluded.indexOf(order[n]) < 0 && Logic.isAssistCandidate(order[n], ctx)) {
-                offered.push(order[n])
-            }
-        }
-        var windows = Logic.assistOrder(offered, ctx)
         var badges = windows.map(function (w) { return Logic.assistBadges(w, ctx) })
-        return { empty: empty, windows: windows, badges: badges }
+        return { empty: empty, windows: windows, badges: badges, partner: swap.partner }
     }
 
     // debugLog: the cards an offer shows, in order, each [caption, badges].
@@ -1405,11 +1427,13 @@ PlasmaCore.Dialog {
 
     // assistTimer ran out: open the assist for the latest snap, if the
     // setting is on, no drag runs, the window is still in that quick tile,
-    // and there is an empty zone and a window to offer.
+    // and there is an empty zone and a window to offer. The zone it came
+    // from counts only in the same tile tree (monitor and desktop).
     function openAssist() {
         var window = snapWindow
         var source = snapSource
         var cardZones = snapCardZones
+        var fromTile = snapFromTile
         cancelSnap()
         if (!snapAssist || dragging || !window) {
             return
@@ -1434,7 +1458,13 @@ PlasmaCore.Dialog {
             }
             endAssist("snap")
             assistExcluded = []
-            var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop)
+            var fromZone = ""
+            for (var i = 0; fromTile && i < Logic.ZONE_IDS.length; i++) {
+                if (tiles[Logic.ZONE_IDS[i]] === fromTile && Logic.ZONE_IDS[i] !== zone) {
+                    fromZone = Logic.ZONE_IDS[i]
+                }
+            }
+            var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop, fromZone)
             if (offer.empty.length === 0 || offer.windows.length === 0) {
                 if (debugLog) {
                     console.info("[kde-snap-overlay] assist skipped,", offer.empty.length, "empty zones,",
@@ -1449,9 +1479,11 @@ PlasmaCore.Dialog {
             assistSnappedZone = zone
             assistSource = source
             assistCardZones = cardZones
+            assistFromZone = fromZone
             assistPlaced = []
             assistEmpty = offer.empty
             assistBadges = offer.badges
+            assistPartner = offer.partner
             assistWindows = offer.windows
             assistFocusTop = Workspace.activeWindow ? layerTop(Workspace.activeWindow) : null
             assistActive = true
@@ -1459,7 +1491,8 @@ PlasmaCore.Dialog {
             if (debugLog) {
                 console.info("[kde-snap-overlay] assist open", source, zone,
                     "zones=" + offer.empty.map(function (z) { return z.id }).join(","),
-                    "windows=" + offer.windows.length, "screen=" + (screen ? screen.name : "?"))
+                    "windows=" + offer.windows.length, "screen=" + (screen ? screen.name : "?")
+                    + (offer.partner ? " swap=" + fromZone : ""))
             }
             logOffer(offer)
         } catch (e) {
@@ -1480,10 +1513,10 @@ PlasmaCore.Dialog {
         var offer = null
         try {
             offer = assistOffer(assistTiles, assistSnapped, assistSnappedZone, assistSource,
-                assistCardZones, assistScreen, assistDesktop)
+                assistCardZones, assistScreen, assistDesktop, assistFromZone)
         } catch (e) {
             // Tile tree gone (its output removed): nothing to offer.
-            offer = { empty: [], windows: [], badges: [] }
+            offer = { empty: [], windows: [], badges: [], partner: null }
         }
         if (offer.empty.length === 0 || offer.windows.length === 0) {
             endAssist(assistPlaced.length > 0 ? "done" : "empty")
@@ -1499,6 +1532,9 @@ PlasmaCore.Dialog {
         }
         if (!Logic.sameList(assistBadges, offer.badges, Logic.sameList)) {
             assistBadges = offer.badges
+        }
+        if (assistPartner !== offer.partner) {
+            assistPartner = offer.partner
         }
         if (!Logic.sameList(assistWindows, offer.windows)) {
             assistWindows = offer.windows
@@ -1718,6 +1754,8 @@ PlasmaCore.Dialog {
         assistSnappedZone = ""
         assistSource = ""
         assistCardZones = []
+        assistFromZone = ""
+        assistPartner = null
         assistExcluded = []
         assistArriving = null
         assistArrivingZone = ""
@@ -2092,6 +2130,7 @@ PlasmaCore.Dialog {
                 zones: popup.assistEmpty
                 windows: popup.assistWindows
                 badges: popup.assistBadges
+                partner: popup.assistPartner
                 onPicked: function (window, zoneId) { popup.placeInZone(window, zoneId) }
                 onDismissed: popup.endAssist("click")
             }
