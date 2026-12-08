@@ -560,6 +560,56 @@ function topLayer(snappedZone, tiled) {
     return { zones: zones, windows: windows };
 }
 
+// The swap offer. X left quick tile `from` and snapped into `to`, the same
+// shape (two halves split the same way, or two quarters). Its partner is the
+// window right under X, when that sits in exactly `to`: the first of `tiled`
+// (as for topLayer, from the top of the stack) whose zone overlaps `to`. Not
+// a keep-above window (it stays above X), and only while `from` is empty:
+// no zone of `occupied` (topLayer's zones) overlaps it. null for none.
+/**
+ * @param {string} from
+ * @param {string} to
+ * @param {{window: AssistWindow, zone: string}[]} tiled
+ * @param {string[]} occupied
+ * @returns {AssistWindow | null}
+ */
+function swapPartner(from, to, tiled, occupied) {
+    var quarters = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
+    var sameShape = OPPOSITE_HALF[from] === to ||
+        (from !== to && quarters.indexOf(from) >= 0 && quarters.indexOf(to) >= 0);
+    if (!sameShape || occupied.some(function (z) { return zonesOverlap(z, from); })) return null;
+    for (var i = 0; i < tiled.length; i++) {
+        if (zonesOverlap(tiled[i].zone, to)) {
+            return tiled[i].zone === to && !tiled[i].window.keepAbove ? tiled[i].window : null;
+        }
+    }
+    return null;
+}
+
+// An offer with a swap partner (one of `windows`, else none): `from`, the
+// zone X left, comes first and the zones overlapping it are left out, and
+// the partner is the first window. Otherwise all as given.
+/**
+ * @template W
+ * @param {string[]} zones
+ * @param {W[]} windows
+ * @param {string} from
+ * @param {W | null} partner
+ * @returns {{zones: string[], windows: W[], partner: W | null}}
+ */
+function swapFirst(zones, windows, from, partner) {
+    if (!partner || windows.indexOf(partner) < 0) {
+        return { zones: zones, windows: windows, partner: null };
+    }
+    var others = windows.filter(function (w) { return w !== partner; });
+    others.unshift(partner);
+    return {
+        zones: [from].concat(zones.filter(function (z) { return !zonesOverlap(z, from); })),
+        windows: others,
+        partner: partner
+    };
+}
+
 // Snap groups. The windows that count when deciding whether a snapped window
 // is on top: on the trigger's output and desktop (all-desktops windows
 // included), not minimized, normal, not keep-above, not skip-switcher, not
