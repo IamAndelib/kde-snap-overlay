@@ -50,9 +50,11 @@ Snap one window and the rest of the layout lights up, with a card for each of yo
 
 It can also offer windows from other desktops, other monitors and minimized ones. A pill in your accent colour says where each comes from. With many windows the cards shrink and the zone scrolls.
 
-Move a snapped window onto another of the same size and it can offer to swap them: the covered window comes first for the place you left, marked with two arrows (an option, off by default).
-
 <p align="center"><img src="screenshots/snap-assist-pills.png" width="640" alt="Snap Assist cards with accent pills reading Minimized and Desktop 2"></p>
+
+Move a snapped window onto another of the same size and it can offer to swap them: the covered window comes first for the place you left, marked with two arrows; pick it and the two trade places (an option, off by default).
+
+<p align="center"><img src="screenshots/snap-assist-swap.png" width="640" alt="Snap Assist cards after Kate was moved onto Dolphin: Dolphin's card comes first with a round accent badge of two arrows, then Konsole's"></p>
 
 ### Snap groups <sup>opt in</sup>
 
@@ -69,6 +71,8 @@ Every option in System Settings, in two tidy columns, each with a sensible range
 ## Install
 
 Needs **Plasma 6** (tested on 6.8) on **Wayland**.
+
+Works with [Window Geometry Restore](https://github.com/IamAndelib/window-geometry-restore) 1.5.0 or newer: a window it puts back into its tile, after a maximize or as an app reopens, doesn't open Snap Assist.
 
 **From the KDE Store:** System Settings → Window Management → KWin Scripts → **Get New Scripts…**, search for *KDE Snap Overlay*, install, tick it and press **Apply**.
 

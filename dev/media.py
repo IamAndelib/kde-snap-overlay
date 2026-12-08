@@ -295,6 +295,31 @@ def scene_pills():
         still(sb, "snap-assist-pills", crop=(760, 340, 1060, 350), width=760)
 
 
+def scene_swap():
+    """The swap offer: Kate moved onto Dolphin's half, the half it left lit
+    with Dolphin's card first, marked with the swap badge."""
+    with MediaSandbox({"snapAssist": "true", "swapOffer": "true"}) as sb:
+        dress(sb)
+        desk(sb)
+        activate(sb, "dolphin")
+        sb.shortcut(S.KEY_LEFTMETA, S.KEY_RIGHT)
+        activate(sb, "konsole")
+        activate(sb, "kate")
+        sb.shortcut(S.KEY_LEFTMETA, S.KEY_LEFT)
+        sb.settle(1.0)
+        sb.shortcut(S.KEY_LEFTMETA, S.KEY_RIGHT)
+        host = S.wait_for(lambda: S.assist_windows(sb).get("left"), 4)
+        time.sleep(1.5)
+        sb.pointer.move(1500, 1000)
+        time.sleep(0.3)
+        x0, y0, w0, h0 = S.assist_card_rect(host, 2, 0)
+        x1, y1, w1, h1 = S.assist_card_rect(host, 2, 1)
+        pad = 40
+        x, y = int(x0) - pad, int(y0) - pad
+        w, h = int(x1 + w1) + pad - x, int(max(y0 + h0, y1 + h1)) + pad - y
+        still(sb, "snap-assist-swap", crop=(w, h, x, y), width=w)
+
+
 def scene_groups():
     """Snapped windows come up together over a floating one: a click on
     Kate brings Dolphin up too; Alt+Tab to Konsole, then a click on Dolphin
@@ -348,7 +373,7 @@ def scene_settings():
 
 
 SCENES = {"popup": scene_popup, "layouts": scene_layouts, "snap-assist": scene_assist,
-          "pills": scene_pills, "snap-groups": scene_groups, "settings": scene_settings}
+          "pills": scene_pills, "swap": scene_swap, "snap-groups": scene_groups, "settings": scene_settings}
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
