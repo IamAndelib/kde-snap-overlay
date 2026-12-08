@@ -4483,6 +4483,288 @@ def s_group_no_raise_on_side_effects(sb_factory):
         check(active_caption(sb) == "E", "setup: the assist finish activated %s, expected E" % active_caption(sb))
 
 
+# ---- the swap offer ---------------------------------------------------------------
+
+SWAP_ON = {"snapAssist": "true", "swapOffer": "true"}
+
+
+def _swap_setup(sb, g, x_zone="left", y_zone="right", config=SWAP_ON, x_tiled=True):
+    """On the screen `g`, with the script's settings at their defaults: Y
+    quick-tiled into `y_zone`, a floating C clear of the zones' centres,
+    then X (quick-tiled into `x_zone` unless `x_tiled` is false), on top
+    and active. Then `config` is applied."""
+    sb.open_window("Y", g[0] + 900, g[1] + 150, 700, 450)
+    quick_tile(sb, "Y", y_zone)
+    sb.open_window("C", g[0] + 700, g[1] + 720, 500, 300)
+    sb.open_window("X", g[0] + 200, g[1] + 150, 700, 450)
+    if x_tiled:
+        quick_tile(sb, "X", x_zone)
+    sb.set_script_config(**config)
+    sb.reconfigure()
+    check(stacking(sb, "XYC") == ["Y", "C", "X"], "setup: stacking %s, expected Y, C, X" % stacking(sb, "XYC"))
+    check(active_caption(sb) == "X", "setup: X is not the active window (%s)" % active_caption(sb))
+    check(not assist_opens(sb), "setup: an assist opened: %s" % assist_opens(sb))
+
+
+def _swap_offered(sb, g, zones, cards, what):
+    """The assist open on exactly `zones` (lit where they belong), its cards
+    `cards` in order, opened as a swap from zones[0]; returns its windows."""
+    aw = assist_on(sb, zones)
+    check(aw is not None, "%s: assist windows %s, expected %s" % (what, sorted(assist_windows(sb)), zones))
+    for z in zones:
+        check(near(rect(aw[z]["geo"]), lit_rect(g, z)), "%s: assist window %s at %s, expected %s"
+              % (what, z, aw[z]["geo"], lit_rect(g, z)))
+    offer_is(sb, [(c, []) for c in cards], what)
+    check(assist_opens(sb)[-1].endswith(" swap=" + zones[0]), "%s: not opened as a swap from %s: %s"
+          % (what, zones[0], assist_opens(sb)[-1]))
+    return aw
+
+
+def _no_swap(sb, zones, cards, what):
+    """The assist open on `zones` with its cards in plain order, no swap."""
+    aw = assist_on(sb, zones)
+    check(aw is not None, "%s: assist windows %s, expected %s" % (what, sorted(assist_windows(sb)), zones))
+    offer_is(sb, [(c, []) for c in cards], what)
+    check("swap=" not in assist_opens(sb)[-1], "%s: opened as a swap: %s" % (what, assist_opens(sb)[-1]))
+    return aw
+
+
+def _swapped(sb, g, picked, picked_zone, other, other_zone, ends=True):
+    """`picked` tiled into `picked_zone` in KWin's tile, `other` still in
+    `other_zone`; with `ends`, the assist over and `picked` active."""
+    w = wait_for(lambda: (lambda x: x if x["tile"] is not None and near(rect(x["geo"]), zone_rect(g, picked_zone))
+                          else None)(sb.window(picked)))
+    check(w is not None and near(rect(w["tile"]), zone_rect(g, picked_zone)),
+          "%s at %s (tile %s), expected KWin's %s tile" % (picked, sb.window(picked)["geo"],
+                                                           sb.window(picked)["tile"], picked_zone))
+    o = sb.window(other)
+    check(o["tile"] is not None and near(rect(o["geo"]), zone_rect(g, other_zone)),
+          "%s at %s, expected still %s" % (other, o["geo"], other_zone))
+    if ends:
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after the swap")
+        check(active_caption(sb) == picked, "active %s, expected the picked %s" % (active_caption(sb), picked))
+    warnings = script_warnings(sb)
+    check(not warnings, "Qt warnings from the script: %s" % warnings)
+
+
+def _badge_on(sb, host, count, index):
+    """Whether card `index` (of `count`) in `host` shows the swap badge: a
+    point on the badge's disc beside its arrows is not the window's own
+    picture (WINDOW_FILL), as it is on a card without one."""
+    x, y, w, h = assist_card_rect(host, count, index)
+    ph = h - ASSIST_CAPTION_H - 8
+    diameter = round(min(48, ph * 0.5))
+    px, py = x + w / 2 - diameter * 4.5 / 12, y + 8 + ph / 2
+    return not same_colour(rgba_at(sb.capture(), round(px), round(py))[:3], WINDOW_FILL, tol=12)
+
+
+def s_swap_offer_halves_popup(sb_factory):
+    """Swap offer, the user story: X left, Y right; X dropped on the
+    popup's right half lands on Y, and the left half lights with Y's card
+    first (badged), then C's; a click on Y's card puts Y in the left half:
+    the two have traded places, and Y is active."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g)
+        snap_via_popup(sb, "X", titlebar(sb, "X"), (g[0] + g[2] / 2, 40), "right", "swap-popup")
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: X not snapped right")
+        aw = _swap_offered(sb, g, ["left"], ["Y", "C"], "popup drop")
+        shot(sb, "swap-badge")
+        check(_badge_on(sb, aw["left"], 2, 0) and not _badge_on(sb, aw["left"], 2, 1),
+              "the swap badge is not on Y's card alone")
+        pick_offered(sb, aw["left"], "Y")
+        _swapped(sb, g, "Y", "left", "X", "right")
+
+
+def s_swap_offer_halves_kwin_edge(sb_factory):
+    """Swap offer through KWin's own edge tiling: X dragged from the left
+    half to the right screen edge lands on Y; Y is offered first for the
+    left half and a click swaps them."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g)
+        sb.drag([titlebar(sb, "X"), (g[0] + g[2] - 400, g[1] + 540), (g[0] + g[2] - 1, g[1] + 540)], hold_ms=600)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: KWin did not tile X right (%s)"
+              % sb.window("X")["geo"])
+        aw = _swap_offered(sb, g, ["left"], ["Y", "C"], "edge snap")
+        pick_offered(sb, aw["left"], "Y")
+        _swapped(sb, g, "Y", "left", "X", "right")
+
+
+def s_swap_offer_keyboard(sb_factory):
+    """Swap offer through Meta+Right: X moves from the left half onto Y in
+    the right half; Y is offered first for the left half and a click swaps
+    them."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile X right")
+        aw = _swap_offered(sb, g, ["left"], ["Y", "C"], "Meta+Right")
+        pick_offered(sb, aw["left"], "Y")
+        _swapped(sb, g, "Y", "left", "X", "right")
+
+
+def s_swap_offer_quarters(sb_factory):
+    """Swap offer between quarters: X from the bottom-left quarter onto Y in
+    the top-right one. The quarter X left lights first, then the other
+    empty ones; Y's card comes first. Picking Y swaps the two, and the
+    assist goes on with C for the rest."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, "bottomLeft", "topRight")
+        quick_tile(sb, "X", "topRight")
+        aw = _swap_offered(sb, g, ["bottomLeft", "topLeft", "bottomRight"], ["Y", "C"], "quarters")
+        pick_offered(sb, aw["bottomLeft"], "Y")
+        _swapped(sb, g, "Y", "bottomLeft", "X", "topRight", ends=False)
+        check(assist_on(sb, ["topLeft", "bottomRight"]) is not None, "after the swap: assist windows %s, expected"
+              " the other two quarters" % sorted(assist_windows(sb)))
+        offer_is(sb, [("C", [])], "after the swap")
+        check(active_caption(sb) == "X", "%s became active before the assist ended" % active_caption(sb))
+
+
+def s_swap_offer_ignored_keeps_stack(sb_factory):
+    """An ignored swap offer changes nothing: a click on the lit half
+    outside the cards ends the assist, X stays over Y in the right half and
+    nothing else moved."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        _swap_offered(sb, g, ["left"], ["Y", "C"], "Meta+Right")
+        x, y, w, h = lit_rect(g, "left")
+        click(sb, x + 40, y + 40)
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after a click outside the cards")
+        for c, z in (("X", "right"), ("Y", "right")):
+            win = sb.window(c)
+            check(win["tile"] is not None and near(rect(win["geo"]), zone_rect(g, z)), "%s at %s, expected %s"
+                  % (c, win["geo"], z))
+        check(stacking(sb, "XY") == ["Y", "X"], "stacking %s, expected X over Y" % stacking(sb, "XY"))
+        check(active_caption(sb) == "X", "active %s, expected X" % active_caption(sb))
+
+
+def s_swap_offer_other_cards_follow(sb_factory):
+    """With more windows, only Y moves to the front: X left, Y right, C and
+    D floating (D the more recent); Meta+Right offers Y, then D and C as
+    ever, most recently used first."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("Y", g[0] + 900, g[1] + 150, 700, 450)
+        quick_tile(sb, "Y", "right")
+        sb.open_window("C", g[0] + 700, g[1] + 720, 500, 300)
+        sb.open_window("D", g[0] + 760, g[1] + 760, 500, 300)
+        sb.open_window("X", g[0] + 200, g[1] + 150, 700, 450)
+        quick_tile(sb, "X", "left")
+        sb.set_script_config(**SWAP_ON)
+        sb.reconfigure()
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        aw = _swap_offered(sb, g, ["left"], ["Y", "D", "C"], "Meta+Right")
+        check(_badge_on(sb, aw["left"], 3, 0) and not _badge_on(sb, aw["left"], 3, 1)
+              and not _badge_on(sb, aw["left"], 3, 2), "the swap badge is not on Y's card alone")
+
+
+def s_swap_offer_needs_snap_assist(sb_factory):
+    """The swap offer is part of Snap Assist: with it on and Snap Assist
+    off, Meta+Right puts X over Y and nothing lights."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config={"swapOffer": "true"})
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile X right")
+        time.sleep(0.8)
+        check(not assist_windows(sb) and not assist_opens(sb), "an assist opened with Snap Assist off: %s"
+              % assist_opens(sb))
+
+
+def s_swap_offer_card_without_t(sb_factory):
+    """The zone left wins over the card's own zones: X in the left half
+    dropped on the right half of the 'right half + left quarters' card
+    lights the left half for the swap, not the card's two left quarters."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=dict(SWAP_ON, layoutSlot4="4"))
+        snap_via_popup(sb, "X", titlebar(sb, "X"), (g[0] + g[2] / 2, 40), "right", "swap-card-without-t",
+                       layout_index=3, cards=4)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: X not snapped right")
+        aw = _swap_offered(sb, g, ["left"], ["Y", "C"], "card drop")
+        pick_offered(sb, aw["left"], "Y")
+        _swapped(sb, g, "Y", "left", "X", "right")
+
+
+def s_swap_offer_none_half_to_quarter(sb_factory):
+    """No swap between shapes: X from the left half onto Y in the top-right
+    quarter opens the plain assist (the other quarters, C first)."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, "left", "topRight")
+        quick_tile(sb, "X", "topRight")
+        _no_swap(sb, ["topLeft", "bottomLeft", "bottomRight"], ["C", "Y"], "half onto a quarter")
+
+
+def s_swap_offer_none_from_floating(sb_factory):
+    """No swap for a floating window: X snapped from no zone onto Y in the
+    right half opens the plain assist on the left half, C first."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, x_tiled=False)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile X right")
+        _no_swap(sb, ["left"], ["C", "Y"], "floating X")
+
+
+def s_swap_offer_none_across_monitors(sb_factory):
+    """No swap across monitors: X in Virtual-0's right half, sent on to
+    Virtual-1's left half by Meta+Right, lands on Y there. The right half
+    it left is another monitor's: the plain assist opens on Virtual-1."""
+    with sb_factory(outputs=2) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.open_window("Y", g1[0] + 200, g1[1] + 150, 700, 450)
+        quick_tile(sb, "Y", "left")
+        sb.open_window("X", g0[0] + 200, g0[1] + 150, 700, 450)
+        quick_tile(sb, "X", "right")
+        sb.set_script_config(**SWAP_ON)
+        sb.reconfigure()
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        w = sb.window("X")
+        check(w["output"] == "Virtual-1" and near(rect(w["geo"]), zone_rect(g1, "left")),
+              "setup: Meta+Right did not send X to Virtual-1's left half (%s on %s)" % (w["geo"], w["output"]))
+        aw = _no_swap(sb, ["right"], ["Y"], "across monitors")
+        check(near(rect(aw["right"]["geo"]), lit_rect(g1, "right")), "assist window at %s, expected Virtual-1's"
+              " right half" % aw["right"]["geo"])
+        check(not _badge_on(sb, aw["right"], 1, 0), "Y's card has the swap badge")
+
+
+def s_swap_offer_off_by_default(sb_factory):
+    """The swap offer is off by default: with Snap Assist alone on,
+    Meta+Right onto Y opens the plain assist, C first, no badge."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=ASSIST_ON)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        aw = _no_swap(sb, ["left"], ["C", "Y"], "swapOffer unset")
+        check(not _badge_on(sb, aw["left"], 2, 0) and not _badge_on(sb, aw["left"], 2, 1), "a card has the swap badge")
+
+
+def s_swap_offer_groups_on(sb_factory):
+    """With snap groups on too: the swap works, and afterwards the swapped
+    pair is a normal group (clicking X brings Y up behind it)."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=dict(SWAP_ON, snapGroups="true"))
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        aw = _swap_offered(sb, g, ["left"], ["Y", "C"], "Meta+Right")
+        pick_offered(sb, aw["left"], "Y")
+        _swapped(sb, g, "Y", "left", "X", "right")
+        sb.probe("workspace.raiseWindow(win('C')); return 1")
+        check(stacking(sb, "XYC")[-1] == "C", "setup: C is not on top (%s)" % stacking(sb, "XYC"))
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g, "right"))
+        check(wait_for(lambda: stacking(sb, "XYC")[-2:] == ["Y", "X"]),
+              "clicking X did not bring Y up behind it: stacking %s" % stacking(sb, "XYC"))
+        check(group_raises(sb, since), "no group raise logged")
+        check(active_caption(sb) == "X", "active %s, expected X" % active_caption(sb))
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -4597,6 +4879,19 @@ SCENARIOS = [
     s_group_off_by_default,
     s_group_no_raise_on_side_effects,
     s_group_precision_cycles,
+    s_swap_offer_halves_popup,
+    s_swap_offer_halves_kwin_edge,
+    s_swap_offer_keyboard,
+    s_swap_offer_quarters,
+    s_swap_offer_ignored_keeps_stack,
+    s_swap_offer_other_cards_follow,
+    s_swap_offer_needs_snap_assist,
+    s_swap_offer_card_without_t,
+    s_swap_offer_none_half_to_quarter,
+    s_swap_offer_none_from_floating,
+    s_swap_offer_none_across_monitors,
+    s_swap_offer_off_by_default,
+    s_swap_offer_groups_on,
 ]
 
 

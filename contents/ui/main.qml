@@ -1416,9 +1416,11 @@ PlasmaCore.Dialog {
         return { empty: empty, windows: windows, badges: badges, partner: swap.partner }
     }
 
-    // debugLog: the cards an offer shows, in order, each [caption, badges].
+    // debugLog: the empty zones an offer lights, the first holding the
+    // cards, then the cards it shows, in order, each [caption, badges].
     function logOffer(offer) {
         if (debugLog) {
+            console.info("[kde-snap-overlay] assist zones", offer.empty.map(function (z) { return z.id }).join(","))
             console.info("[kde-snap-overlay] assist offer", JSON.stringify(offer.windows.map(function (w, i) {
                 return [w.caption, offer.badges[i]]
             })))

@@ -4,6 +4,9 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 ## [Unreleased]
 
+**Changes**
+- **Snap Assist:** a new option, *Offer to swap when you drop a snapped window onto another* (off by default). Move a snapped window onto another one of the same size (half onto half, quarter onto quarter) and Snap Assist offers that window first for the place you left, marked with two arrows: pick it and the two trade places, or ignore it and they stay stacked.
+
 ## [2.1.0] - 2026-12-08
 
 Escape closes Snap Assist, and Snap Assist works hand in hand with Window Geometry Restore: putting a window back where it was is no longer taken for a new snap.
