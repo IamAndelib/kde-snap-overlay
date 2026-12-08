@@ -28,7 +28,9 @@ DEVBOX="${KSO_DEVBOX:-dev}"
 
 # The install has to reach the host's KWin over the host session bus, and the
 # point of the split is that the container never installs anything itself.
-if [ -e /run/.containerenv ] || [ -e /.dockerenv ]; then
+# KSO_ALLOW_CONTAINER=1 is for tests/preview.test.mjs only, which runs this
+# script with stubbed KDE tools in a temporary HOME.
+if [ "${KSO_ALLOW_CONTAINER:-}" != 1 ] && { [ -e /run/.containerenv ] || [ -e /.dockerenv ]; }; then
     echo "Error: run this on the host, not inside a container." >&2
     exit 1
 fi
@@ -42,10 +44,15 @@ in_devbox() {
 
 # kpackagetool6 --show prints no version, so read it from the installed
 # package's metadata.json (sed, to need no jq on the host).
+# The installed package's folder, empty when it is not installed.
+package_path() {
+    "$KPACKAGE" --type KWin/Script --show "$PKG_ID" 2>/dev/null \
+        | sed -n 's/^[[:space:]]*Path[[:space:]]*:[[:space:]]*//p' || true
+}
+
 installed_version() {
     local path
-    path="$("$KPACKAGE" --type KWin/Script --show "$PKG_ID" 2>/dev/null \
-        | sed -n 's/^[[:space:]]*Path[[:space:]]*:[[:space:]]*//p')"
+    path="$(package_path)"
     if [ -n "$path" ] && [ -f "$path/metadata.json" ]; then
         sed -n 's/^[[:space:]]*"Version":[[:space:]]*"\(.*\)".*/\1/p' "$path/metadata.json"
     else
@@ -109,15 +116,21 @@ do_restore() {
     fi
     kwriteconfig6 --file kwinrc --group Plugins --key "${PKG_ID}Enabled" true
     [ -n "$QDBUS" ] && "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
-    # The release has no edge-tiling highlight: remove ours, never a foreign file.
-    # Same rule as install.sh: ours is a regular file with the marker; any symlink
-    # there is foreign, even one to a marked file.
-    local outline="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/outline/plasma/outline.qml"
-    if [ ! -L "$outline" ] && [ -f "$outline" ] && grep -qF -- 'kde-snap-overlay outline' "$outline"; then
-        rm -f "$outline"
-        echo ">>> Removed the preview's edge-tiling highlight ($outline)."
-    elif [ -e "$outline" ] || [ -L "$outline" ]; then
+    # The release ships the edge-tiling highlight (since 2.0.0): place its copy from
+    # the package just installed, as install.sh does. Same rule: ours is a regular
+    # file with the marker; anything else there, any symlink included (even one to a
+    # marked file), is foreign and never touched.
+    local outline src
+    outline="${XDG_DATA_HOME:-$HOME/.local/share}/kwin/outline/plasma/outline.qml"
+    src="$(package_path)"
+    src="${src%/}/contents/outline/outline.qml"
+    if { [ -e "$outline" ] || [ -L "$outline" ]; } \
+        && ! { [ ! -L "$outline" ] && [ -f "$outline" ] && grep -qF -- 'kde-snap-overlay outline' "$outline"; }; then
         echo ">>> $outline is not ours; leaving it untouched."
+    elif [ -f "$src" ] && mkdir -p "$(dirname "$outline")" && cp "$src" "$outline"; then
+        echo ">>> Placed the release's edge-tiling highlight ($outline)."
+    else
+        echo "Warning: could not place the release's edge-tiling highlight at $outline." >&2
     fi
     echo ">>> Installed: $(installed_version)"
     relog_note
