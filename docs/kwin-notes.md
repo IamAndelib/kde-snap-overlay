@@ -66,6 +66,8 @@ X11 moves are synchronous too.
 
 Verified in `Plasma/6.7` and `Plasma/6.8` and in the real-KWin test bed (`tests/kwin`).
 
+**Meta+arrow from a tiled window** (`Window::handleQuickTileShortcut`, `combineQuickTileMode`, `src/window.cpp`, Plasma/6.8): from a half, the opposite side's arrow tiles it into the opposite half on the same screen (left, Meta+Right: right; the swap offer's keyboard path), and the same side's arrow sends it to the next screen with the sides swapped (right, Meta+Right: the next screen's left half). From a quarter, an arrow combines with the old mode (top-left, Meta+Right: the top half; Meta+Down: the left half), so the keyboard reaches another quarter only through the corner slots (`slotWindowQuickTileTopRight` and the like, which take the mode as given).
+
 **Which output a snap lands on:** `Window::handleQuickTileShortcut` tiles at `moveResizeGeometry().center()`, and `Window::setMoveResizeGeometry` sets the move output to `outputAt(geometry centre)`. So a quick-tile slot tiles on the output under the **window's centre**, not the cursor's. A wide window grabbed far off-centre can have its centre on another monitor than the cursor (and our popup). `onCommit` therefore calls `Workspace.sendClientToScreen` first (`Window::sendToOutput`: `moveToArea` keeps the relative position, so the centre lands on the new output, and `moveResizeGeometry` updates synchronously).
 
 **Per-output virtual desktops** (new in 6.7, `[Windows] PerOutputVirtualDesktops`):

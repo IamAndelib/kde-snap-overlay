@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, isKeyboardSnap,' +
+    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, swapPartner, swapFirst, isKeyboardSnap,' +
     ' isAssistCandidate, assistOrder, assistBadges, screenLabel, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
     ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone }')()
 
@@ -109,6 +109,90 @@ test('topLayer: without overlaps every tiled window is kept (3a unchanged)', () 
         assert.deepEqual(layer.zones, zones, snapped)
         assert.deepEqual(layer.windows, windows, snapped)
     }
+})
+
+// The swap offer: X left `from` and snapped into `to`; `tiled` are the other
+// quick-tiled windows from the top of the stack, `occupied` the zones of the
+// top layer (topLayer(to, tiled).zones).
+const partner = (from, to, tiled) => Logic.swapPartner(from, to, tiled, Logic.topLayer(to, tiled).zones)
+
+test('swapPartner: the window under X in exactly its zone, for two halves split the same way', () => {
+    const Y = { name: 'Y' }
+    for (const [from, to] of [['left', 'right'], ['right', 'left'], ['top', 'bottom'], ['bottom', 'top']]) {
+        assert.equal(partner(from, to, [{ window: Y, zone: to }]), Y, from + ' -> ' + to)
+    }
+})
+
+test('swapPartner: every pair of quarters', () => {
+    const Y = { name: 'Y' }
+    const quarters = ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']
+    for (const from of quarters) {
+        for (const to of quarters) {
+            if (from !== to) assert.equal(partner(from, to, [{ window: Y, zone: to }]), Y, from + ' -> ' + to)
+        }
+    }
+})
+
+test('swapPartner: none between shapes that differ, nor into the same zone', () => {
+    const Y = { name: 'Y' }
+    const cases = [['left', 'top'], ['top', 'right'], ['left', 'topRight'], ['topLeft', 'right'],
+        ['right', 'right'], ['topLeft', 'topLeft'], ['', 'right'], ['nope', 'right']]
+    for (const [from, to] of cases) {
+        assert.equal(partner(from, to, [{ window: Y, zone: to }]), null, from + ' -> ' + to)
+    }
+})
+
+test('swapPartner: none for an empty zone', () => {
+    assert.equal(partner('left', 'right', []), null)
+    assert.equal(partner('topLeft', 'bottomRight', [{ window: { name: 'B' }, zone: 'bottomLeft' }]), null)
+})
+
+test('swapPartner: of two windows under X, the higher one', () => {
+    const Y = { name: 'Y' }, Z = { name: 'Z' }
+    assert.equal(partner('left', 'right', [{ window: Y, zone: 'right' }, { window: Z, zone: 'right' }]), Y)
+    assert.equal(partner('left', 'right', [{ window: Z, zone: 'right' }, { window: Y, zone: 'right' }]), Z)
+})
+
+test('swapPartner: none when the window right under X sits in a part of its zone', () => {
+    const Q = { name: 'Q' }, Y = { name: 'Y' }
+    assert.equal(partner('left', 'right', [{ window: Q, zone: 'topRight' }]), null)
+    assert.equal(partner('left', 'right', [{ window: Q, zone: 'topRight' }, { window: Y, zone: 'right' }]), null)
+    // A window in the zone, with a quarter's window lower down: still it.
+    assert.equal(partner('left', 'right', [{ window: Y, zone: 'right' }, { window: Q, zone: 'topRight' }]), Y)
+})
+
+test('swapPartner: none for a keep-above window (it stays above X)', () => {
+    const Y = { name: 'Y', keepAbove: true }, Z = { name: 'Z' }
+    assert.equal(partner('left', 'right', [{ window: Y, zone: 'right' }]), null)
+    assert.equal(partner('left', 'right', [{ window: Y, zone: 'right' }, { window: Z, zone: 'right' }]), null)
+})
+
+test('swapPartner: none when the zone X left is not empty', () => {
+    const Y = { name: 'Y' }, W = { name: 'W' }, Q = { name: 'Q' }
+    // W was under X in the left half and shows there now.
+    assert.equal(partner('left', 'right', [{ window: Y, zone: 'right' }, { window: W, zone: 'left' }]), null)
+    assert.equal(partner('left', 'right', [{ window: Y, zone: 'right' }, { window: Q, zone: 'bottomLeft' }]), null)
+    // Windows elsewhere are no matter.
+    assert.equal(partner('topLeft', 'topRight', [{ window: Y, zone: 'topRight' }, { window: W, zone: 'bottom' }]), Y)
+})
+
+test('swapFirst: the zone X left first, the zones overlapping it out, the partner first', () => {
+    const A = { name: 'A' }, Y = { name: 'Y' }, B = { name: 'B' }
+    // Dropped on the right half of a card whose other zones are the left quarters.
+    assert.deepEqual(Logic.swapFirst(['topLeft', 'bottomLeft'], [A, Y, B], 'left', Y),
+        { zones: ['left'], windows: [Y, A, B], partner: Y })
+    // KWin's quarters: the zone X left comes first, the others in reading order after it.
+    assert.deepEqual(Logic.swapFirst(['topLeft', 'topRight', 'bottomLeft'], [A, B, Y], 'bottomLeft', Y),
+        { zones: ['bottomLeft', 'topLeft', 'topRight'], windows: [Y, A, B], partner: Y })
+    assert.deepEqual(Logic.swapFirst(['right'], [Y], 'right', Y), { zones: ['right'], windows: [Y], partner: Y })
+})
+
+test('swapFirst: without a partner, or one not offered, all stays as it was', () => {
+    const A = { name: 'A' }, Y = { name: 'Y' }
+    assert.deepEqual(Logic.swapFirst(['topRight', 'bottomLeft'], [A, Y], 'bottomLeft', null),
+        { zones: ['topRight', 'bottomLeft'], windows: [A, Y], partner: null })
+    assert.deepEqual(Logic.swapFirst(['topRight', 'bottomLeft'], [A], 'bottomLeft', Y),
+        { zones: ['topRight', 'bottomLeft'], windows: [A], partner: null })
 })
 
 test('isKeyboardSnap: a zone change to a real zone', () => {
@@ -251,6 +335,22 @@ test('a card\'s pills use the accent colour with its paired text colour (legible
     const chip = card.slice(card.indexOf('id: chip'), card.indexOf('maximumLineCount', card.indexOf('id: chip')) + 200)
     assert.match(chip, /^\s*color: Kirigami\.Theme\.highlightColor$/m, 'pill fill')
     assert.match(chip, /^\s*color: Kirigami\.Theme\.highlightedTextColor$/m, 'pill text')
+})
+
+test('the swap badge: drawn arrows in the pills\' colours, on the partner\'s card only', () => {
+    const card = readFileSync(ROOT + '/contents/ui/components/AssistCard.qml', 'utf8')
+    const badge = card.slice(card.indexOf('id: swapBadge'), card.indexOf('id: chips'))
+    assert.match(card, /^import QtQuick\.Shapes$/m)
+    assert.match(badge, /^\s*visible: card\.swap$/m)
+    assert.match(badge, /^\s*color: Kirigami\.Theme\.highlightColor$/m, 'badge fill')
+    assert.match(badge, /^\s*border\.color: colorHelper\.getBorderColor\(color\)$/m, 'the pills\' border')
+    const strokes = [...badge.matchAll(/^\s*strokeColor: (.*)$/gm)].map((m) => m[1])
+    assert.deepEqual(strokes, ['Kirigami.Theme.highlightedTextColor'], 'the arrows\' stroke')
+    const assist = readFileSync(ROOT + '/contents/ui/components/SnapAssist.qml', 'utf8')
+    assert.match(assist, /^\s*swap: modelData === assist\.partner$/m, 'the partner\'s card')
+    assert.match(assist, /^\s*swap: assist\.dragWindow !== null && assist\.dragWindow === assist\.partner$/m, 'its dragged copy')
+    const main = readFileSync(ROOT + '/contents/ui/main.qml', 'utf8')
+    assert.match(main, /^\s*partner: popup\.assistPartner$/m)
 })
 
 test('assistCardGrid: largest uniform cards that fit, else scroll at the minimum', () => {
