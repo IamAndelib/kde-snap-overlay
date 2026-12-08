@@ -4,8 +4,19 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-08
+
+Snap Assist can offer to swap two snapped windows.
+
 **Changes**
 - **Snap Assist:** a new option, *Offer to swap when you drop a snapped window onto another* (off by default). Move a snapped window onto another one of the same size (half onto half, quarter onto quarter) and Snap Assist offers that window first for the place you left, marked with two arrows: pick it and the two trade places, or ignore it and they stay stacked.
+
+**Under the hood**
+- New real-KWin tests for the swap offer (the popup, KWin's edge tiling, Meta+arrow, quarters, several monitors, snap groups) and a `--swap` mode for the stress test.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland. Works with Window Geometry Restore 1.5.0 (back into the tile after a maximize, reopen into a tile).
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
 
 ## [2.1.0] - 2026-12-08
 
