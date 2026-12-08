@@ -10,6 +10,7 @@ Usage: see tests/kwin/README.md (python3 -I tests/kwin/scenarios.py --help).
 import argparse
 import json
 import os
+import random
 import re
 import signal
 import subprocess
@@ -19,7 +20,7 @@ import traceback
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from sandbox import (HERE, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
+from sandbox import (HERE, PKG_ID, KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KEY_LEFTSHIFT, KEY_PAGEUP, KEY_RIGHT,  # noqa: E402
                      KEY_UP, QML, RGBA_BYTE_ORDER, Sandbox, missing_requirements)
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
@@ -1769,6 +1770,128 @@ def s_assist_escape_cancel_crossed(sb_factory):
     _escape_cancel(sb_factory, 2, away)
 
 
+def replaced(sb):
+    """The "assist end snap" lines: an open assist replaced by a new one."""
+    return [line for line in sb.log_text().splitlines() if line.rstrip().endswith("assist end snap")]
+
+
+def s_assist_escape_after_resnap(sb_factory):
+    """A new snap replacing an open Snap Assist keeps Escape working. K in
+    the top-left quarter, B placed top-right from its card, then a click
+    into B (the assist stays open) and Meta+Down on it: the new snap ends
+    the open assist and opens one for it in the same call. Escape then
+    closes the new assist without reaching B, and reaches B afterwards.
+    Repeated, since a lost key could show only now and then."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for n in range(3):
+            for c in ("B", "C", "K"):
+                if sb.probe("return !!win(%s)" % json.dumps(c))["result"]:
+                    continue
+                sb.open_window(c, 600 + 100 * "BCK".index(c), 300, 600, 400, keys=(c == "B"))
+            for c in ("B", "C", "K"):
+                sb.probe("var w = win(%s); if (w.tile) w.tile.unmanage(w); return 1" % json.dumps(c))
+                sb.place(c, 600 + 100 * "BCK".index(c), 300, 600, 400)
+            time.sleep(0.4)
+            quick_tile(sb, "K", "topLeft")
+            aw = assist_on(sb, ["topRight", "bottomLeft", "bottomRight"])
+            check(aw is not None, "round %d, setup: K top-left opened no assist" % n)
+            order = offered(sb, ["B", "C"], [])
+            idx = order.index("B")
+            click(sb, *assist_card_centre(aw["topRight"], 2, idx))
+            check(wait_for(lambda: sb.window("B")["tile"] is not None
+                           and near(rect(sb.window("B")["geo"]), zone_rect(g, "topRight"))),
+                  "round %d, setup: B not placed top-right" % n)
+            check(assist_on(sb, ["bottomLeft", "bottomRight"]) is not None,
+                  "round %d, setup: the assist did not stay open on the bottom quarters" % n)
+            click(sb, *zone_centre(g, "topRight"))
+            check(active_caption(sb) == "B", "round %d, setup: the click did not activate B (%s)" % (n, active_caption(sb)))
+            check(assist_windows(sb), "round %d, setup: the click into B closed the assist" % n)
+            opened = len(assist_opens(sb))
+            ends = len(replaced(sb))
+            sb.shortcut(KEY_LEFTMETA, KEY_DOWN)
+            check(wait_for(lambda: len(assist_opens(sb)) == opened + 1 and assist_windows(sb)),
+                  "round %d, setup: Meta+Down on B opened no new assist (%s)" % (n, assist_opens(sb)[opened:]))
+            check(len(replaced(sb)) == ends + 1, "round %d, setup: the new assist did not replace the open one" % n)
+            time.sleep(0.6)  # the replaced handler's removal has long run
+            got = sb.escapes("B")
+            sb.shortcut(KEY_ESC)
+            check(wait_for(lambda: not assist_windows(sb)),
+                  "round %d: Escape left the new assist open (it reached B: %s)" % (n, sb.escapes("B") > got))
+            time.sleep(0.3)
+            check(sb.escapes("B") == got, "round %d: the Escape that closed the assist reached B too" % n)
+            before = sb.escapes("B")
+            sb.shortcut(KEY_ESC)
+            check(wait_for(lambda: sb.escapes("B") == before + 1), "round %d: Escape did not reach B afterwards" % n)
+
+
+def s_assist_escape_closes(sb_factory):
+    """Escape closes Snap Assist, nothing activated, nothing moved; that
+    Escape does not reach the app. Escape is the assist's only while it is
+    open: before, after it closes (Escape, a click on its zone, a card
+    placed) and between, it reaches the focused app. During a card drag it
+    ends the assist and the copy."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 150, 600, 400)
+        sb.open_window("C", 1150, 250, 600, 400)
+        sb.open_window("K", 200, 200, 700, 450, keys=True)
+        check(active_caption(sb) == "K", "setup: K is not the active window")
+
+        def escape_reaches_k(when):
+            before = sb.escapes("K")
+            sb.shortcut(KEY_ESC)
+            check(wait_for(lambda: sb.escapes("K") == before + 1),
+                  "Escape did not reach K %s (%d -> %d)" % (when, before, sb.escapes("K")))
+
+        def snap_k():
+            sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.3)
+            sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.4)
+            sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+            aw = assist_on(sb, ["right"])
+            check(aw is not None, "setup: Meta+Left on K opened no assist")
+            return aw
+
+        escape_reaches_k("before any assist")
+        snap_k()
+        before = {c: rect(sb.window(c)["geo"]) for c in ("B", "C", "K")}
+        got = sb.escapes("K")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: not assist_windows(sb)), "Escape left the assist open: %s" % sorted(assist_windows(sb)))
+        check("[kde-snap-overlay] assist end escape" in sb.log_text(), "the assist did not end by Escape")
+        time.sleep(0.3)
+        check(sb.escapes("K") == got, "the Escape that closed the assist reached K too")
+        check(active_caption(sb) == "K", "%s became active, expected K to keep the focus" % active_caption(sb))
+        after = {c: rect(sb.window(c)["geo"]) for c in ("B", "C", "K")}
+        check(after == before, "windows moved: %s -> %s" % (before, after))
+        escape_reaches_k("after Escape closed the assist")
+
+        snap_k()
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: a click on the empty zone left the assist open")
+        escape_reaches_k("after a click closed the assist")
+
+        aw = snap_k()
+        start = assist_card_centre(aw["right"], 2, 0)
+        sb.drag([start, (start[0] - 200, start[1] + 150)], release=False, hold_ms=300)
+        check("drag" in assist_windows(sb), "setup: no drag copy during the card drag")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: not assist_windows(sb)),
+              "Escape during a card drag left %s up" % sorted(assist_windows(sb)))
+        sb.release()
+        time.sleep(0.3)
+        check(not assist_windows(sb), "the assist came back after the card drag's release")
+        check(sb.window("K")["tile"] is not None, "K left its tile")
+        check(active_caption(sb) == "K", "%s became active after the card drag" % active_caption(sb))
+        escape_reaches_k("after Escape during a card drag")
+
+        aw = snap_k()
+        pick_card(sb, ["B", "C"], ["K"], aw["right"], 2)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: placing a card left the assist open")
+        sb.place("K", *rect(sb.window("K")["geo"]))
+        escape_reaches_k("after the assist filled up")
+
+
 def s_assist_kwin_edge_snap(sb_factory):
     """KWin's own edge tiling opens the assist: A dragged to the left
     screen edge is quick-tiled there by KWin and the right half lights.
@@ -1825,6 +1948,137 @@ def s_assist_meta_arrow(sb_factory):
         time.sleep(0.8)
         check(not assist_windows(sb) and len(assist_opens(sb)) == opened,
               "a move keeping the zone opened an assist: %s" % assist_opens(sb)[opened:])
+
+
+# A stand-in for Window Geometry Restore's "back into its tile on restore":
+# window A, maximized from a tile, is put back in it when it is restored,
+# with Qt.callLater from maximizedAboutToChange(0) (a synchronous
+# Tile.manage there would re-enter KWin's maximize, docs/kwin-notes.md).
+RETILE_ON_RESTORE = """
+import QtQuick
+import org.kde.kwin
+Item {
+    function hook(w) {
+        if (!w.normalWindow || w.caption !== "A") return
+        var from = null
+        w.maximizedAboutToChange.connect(function (mode) {
+            if (mode !== 0) {
+                if (w.tile) from = w.tile
+            } else if (from) {
+                var t = from
+                from = null
+                Qt.callLater(function () { t.manage(w); console.info("KSORETILE " + w.caption) })
+            }
+        })
+    }
+    Component.onCompleted: { Workspace.stackingOrder.forEach(hook); Workspace.windowAdded.connect(hook) }
+}
+"""
+
+
+def s_assist_restore_into_zone_not_a_snap(sb_factory):
+    """Another script putting a window back in the zone it was maximized
+    from, as the window is restored, opens no assist (a restore, not a
+    snap), for Meta+PgUp and for a title-bar double-click (KWin queues the
+    decoration's request). The zone is forgotten once the app confirms the
+    restore: B, restored floating, and Meta+Left back there is a snap again.
+    Meta+Left on B while it is maximized from the left half is a snap too
+    (KWin tiles it: the user's own snap, as in 2.0.0)."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.load_qml_script("kso-retile", RETILE_ON_RESTORE)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left opened no assist on the right half")
+
+        def double_click_title():
+            w = sb.window("A")
+            sb.pointer.move(w["geo"]["x"] + w["geo"]["w"] // 2, w["geo"]["y"] + 12)
+            time.sleep(0.05)
+            for _ in range(2):
+                sb.pointer.button(True)
+                time.sleep(0.03)
+                sb.pointer.button(False)
+                time.sleep(0.06)
+            time.sleep(0.6)
+
+        for how, toggle in (("Meta+PgUp", lambda: sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)),
+                            ("title-bar double-click", double_click_title)):
+            retiles = sb.log_text().count("KSORETILE A")
+            toggle()
+            check(near(rect(sb.window("A")["geo"]), (g[0], g[1], g[2], g[3])),
+                  "setup: %s did not maximize A (at %s)" % (how, sb.window("A")["geo"]))
+            # Maximized, A left its tile: the open assist ends.
+            check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open after %s" % how)
+            opened = len(assist_opens(sb))
+            toggle()
+            check(wait_for(lambda: sb.log_text().count("KSORETILE A") == retiles + 1),
+                  "setup: the stand-in did not re-tile A after %s" % how)
+            w = sb.window("A")
+            check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "left")),
+                  "setup: A not back in the left half after %s (at %s)" % (how, w["geo"]))
+            time.sleep(0.8)
+            check(not assist_windows(sb) and len(assist_opens(sb)) == opened,
+                  "restoring A into its zone (%s) opened an assist: %s" % (how, assist_opens(sb)[opened:]))
+
+        # B (the stand-in leaves it alone), snapped left over A, maximized
+        # and restored floating: Meta+Left back into the left half is a
+        # snap, A offered for the right half.
+        click(sb, 1400, 400)
+        check(active_caption(sb) == "B", "setup: B is not the active window")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left on B opened no assist")
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open after B was maximized")
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(sb.window("B")["tile"] is None, "setup: B was re-tiled on restore")
+        opened = len(assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None and len(assist_opens(sb)) == opened + 1,
+              "Meta+Left after a floating restore opened no assist: %s" % assist_opens(sb)[opened:])
+
+        # B maximized from the left half and Meta+Left while maximized:
+        # KWin tiles it (the user's snap, as in 2.0.0), so the assist opens.
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open after B was maximized again")
+        check(near(rect(sb.window("B")["geo"]), (g[0], g[1], g[2], g[3])), "setup: B not maximized")
+        opened = len(assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None and len(assist_opens(sb)) == opened + 1,
+              "Meta+Left on the maximized B, back into the left half, opened no assist: %s"
+              % assist_opens(sb)[opened:])
+
+
+def s_assist_tiled_as_it_opens_not_a_snap(sb_factory):
+    """Another script quick-tiling a window as KWin announces it (Window
+    Geometry Restore reopening an app into its tile), heard after our
+    script: no assist (a restore, not a snap). A Meta+arrow on it later is
+    a snap. (The other load order is s_joint_wgr_reopen_into_tile's.)"""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400)
+        sb.load_qml_script("kso-tile-on-open", """
+import QtQuick
+import org.kde.kwin
+Item {
+    Component.onCompleted: Workspace.windowAdded.connect(function (w) {
+        if (w.caption !== "A") return
+        console.info("KSOTILEONOPEN active=" + (Workspace.activeWindow === w))
+        Workspace.slotWindowQuickTileLeft()
+    })
+}
+""")
+        sb.open_window("A", 0, 0, 0, 0, place=False)
+        check(wait_for(lambda: sb.window("A")["tile"] is not None
+                       and near(rect(sb.window("A")["geo"]), zone_rect(g, "left"))),
+              "setup: the stand-in did not tile A left as it opened (%s; %s)"
+              % (sb.window("A")["geo"], [l for l in sb.log_text().splitlines() if "KSOTILEONOPEN" in l]))
+        time.sleep(1.0)
+        check(not assist_windows(sb) and not assist_opens(sb),
+              "A tiled as it opened opened Snap Assist: %s" % assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(assist_on(sb, ["left"]) is not None, "Meta+Right on A later opened no assist on the left half")
 
 
 def s_assist_successive_snaps(sb_factory):
@@ -3887,6 +4141,74 @@ def s_group_covered_layer(sb_factory):
         check(group_raises(sb, since) == ["D + 1"], "group raise lines %s, expected D + 1" % group_raises(sb, since))
 
 
+
+def _visible_point(sb, caption, order):
+    """A point inside `caption` (clear of its edges and title bar) that no
+    window above it in `order` (bottom first) covers, or None."""
+    wins = {w["caption"]: rect(w["geo"]) for w in sb.state()["windows"] if w["caption"] in order}
+    x, y, w, h = wins[caption]
+    above = [wins[c] for c in order[order.index(caption) + 1:]]
+    for fy in (0.5, 0.3, 0.7, 0.15, 0.85):
+        for fx in (0.5, 0.3, 0.7, 0.15, 0.85):
+            px, py = x + 30 + fx * (w - 60), y + 50 + fy * (h - 80)
+            if not any(ax <= px < ax + aw and ay <= py < ay + ah for ax, ay, aw, ah in above):
+                return (px, py)
+    return None
+
+
+def s_group_precision_cycles(sb_factory):
+    """Snap groups, repeated: four windows in the quarters (one group) and
+    two floating windows over them; 30 seeded rounds, each a click on a
+    visible part of one of the six or its activation as a taskbar does.
+    After each the stacking is exactly as predicted (a quarter's raise:
+    the other three in their order right under it, over both floating
+    windows; a floating window's: it alone on top), only the chosen window
+    was activated, and the script logged exactly the group raises
+    predicted (one when the others were not already right under it)."""
+    with sb_factory(outputs=1, script_config=GROUPS_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        quarters = {"Q1": "topLeft", "Q2": "topRight", "Q3": "bottomLeft", "Q4": "bottomRight"}
+        for caption, zone in quarters.items():
+            sb.open_window(caption, 300, 200, 700, 450)
+            quick_tile(sb, caption, zone)
+        sb.open_window("F1", *over(g, "right"))
+        sb.open_window("F2", *over(g, "bottomLeft", 500, 300))
+        names = list(quarters) + ["F1", "F2"]
+        order = stacking(sb, names)
+        check(order == ["Q1", "Q2", "Q3", "Q4", "F1", "F2"], "setup: stacking %s" % order)
+        check(not group_raises(sb), "setup: a group came up: %s" % group_raises(sb))
+        sb.watch_activations()
+        rng = random.Random(20261208)
+        for n in range(30):
+            target = rng.choice(names)
+            point = _visible_point(sb, target, order)
+            how = "click" if point and rng.random() < 0.6 else "activate"
+            expected = [c for c in order if c != target] + [target]
+            raises = []
+            if target in quarters and order[-1] != target:
+                members = [c for c in expected[:-1] if c in quarters]
+                rest = [c for c in expected[:-1] if c not in quarters]
+                if expected[-1 - len(members):-1] != members:
+                    raises = ["%s + %d" % (target, len(members))]
+                expected = rest + members + [target]
+            since = len(sb.log_text())
+            if how == "click":
+                click(sb, *point)
+            else:
+                sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(target))
+            step = "round %d, %s %s (stacking was %s)" % (n + 1, how, target, order)
+            check(wait_for(lambda: stacking(sb, names) == expected, 3.0),
+                  "%s: stacking %s, expected %s" % (step, stacking(sb, names), expected))
+            time.sleep(0.3)  # anything late would show here
+            order = stacking(sb, names)
+            check(order == expected, "%s: stacking changed late to %s, expected %s" % (step, order, expected))
+            check(active_caption(sb) == target, "%s: active %s" % (step, active_caption(sb)))
+            acts = [a for a in sb.activations(since) if a]
+            check(set(acts) <= {target}, "%s: activated %s, expected %s alone" % (step, acts, target))
+            check(group_raises(sb, since) == raises, "%s: group raise lines %s, expected %s"
+                  % (step, group_raises(sb, since), raises))
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
 def _set_desktop(sb, screen, desktop):
     sb.probe("workspace.setCurrentDesktopForScreen(workspace.desktops[%d], workspace.screens[%d]); return 1"
              % (desktop, screen))
@@ -3987,6 +4309,86 @@ def s_group_keep_above_stays(sb_factory):
         check(stacking(sb, "ABCK") == ["C", "B", "A", "K"], "the keep-above K did not stay on top: %s"
               % stacking(sb, "ABCK"))
         check(group_raises(sb, since) == ["A + 1"], "group raise lines %s, expected A + 1" % group_raises(sb, since))
+
+
+def _unload_and_reload(sb, state):
+    """Unload the script (as unticking it in System Settings does) in
+    `state`, check KWin lives on, then load it again."""
+    kwin = sb.procs[1]
+    sb.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", PKG_ID)
+    time.sleep(1.0)
+    check(kwin.poll() is None, "KWin died unloading the script with %s (exit %s)" % (state, kwin.poll()))
+    loaded = lambda: sb.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.isScriptLoaded",
+                              PKG_ID).strip() == "true"
+    check(not loaded(), "the script is still loaded after unloading it with %s" % state)
+    sb.qdbus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.start")
+    check(wait_for(loaded, 5.0), "the script did not load again after %s" % state)
+    time.sleep(1.0)
+    check(kwin.poll() is None, "KWin died loading the script again after %s" % state)
+
+
+def s_unload_survives(sb_factory):
+    """Unloading the script (unticked in System Settings, a reinstall)
+    and loading it again never takes KWin down, in each state that holds
+    something: a window maximized from a tile (its record), Snap Assist
+    open (its windows and its Escape shortcut), mid-drag with the popup
+    shown, snap groups hooked up. Afterwards Escape reaches the app again
+    and the reloaded script works: a snap opens Snap Assist. (KWin's
+    crash with Window Geometry Restore came from KWin queries made while
+    unloading; this script makes none: it has no destruction handler.)"""
+    with sb_factory(outputs=1, script_config=dict(ASSIST_ON, **GROUPS_ON)) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400)
+        sb.open_window("K", 300, 250, 700, 450, keys=True)
+
+        def snap_k_left():
+            sb.probe("workspace.activeWindow = win('K'); return 1")
+            sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+            return assist_on(sb, ["right"]) is not None
+
+        def float_k():
+            sb.probe("var w = win('K'); if (w.tile) w.tile.unmanage(w); w.setMaximize(false, false); return 1")
+            sb.place("K", 300, 250, 700, 450)
+            time.sleep(0.4)
+
+        # The unloaded script's hooks on windows stay connected (KWin
+        # undoes none of them) and throw, caught and logged, when they fire
+        # (the same in 2.0.0, see kwin-notes): warnings count until then.
+        warnings_before = []
+
+        # 1. Maximized from a tile (and snap groups hooked up on K).
+        check(snap_k_left(), "setup: Meta+Left on K opened no assist")
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(near(rect(sb.window("K")["geo"]), g), "setup: K not maximized")
+        warnings_before = script_warnings(sb)
+        _unload_and_reload(sb, "a window maximized from a tile")
+        float_k()
+
+        # 2. Snap Assist open, holding Escape.
+        check(snap_k_left(), "setup: Meta+Left on K opened no assist (after a reload)")
+        _unload_and_reload(sb, "Snap Assist open")
+        check(wait_for(lambda: not assist_windows(sb)), "Snap Assist's windows stayed after the unload: %s"
+              % assist_windows(sb))
+        before = sb.escapes("K")
+        sb.probe("workspace.activeWindow = win('K'); return 1")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: sb.escapes("K") == before + 1), "Escape did not reach K after unloading with Snap Assist open")
+        float_k()
+
+        # 3. Mid-drag, the popup shown.
+        w = sb.window("K")
+        x, y = w["geo"]["x"] + w["geo"]["w"] // 2, w["geo"]["y"] + 12
+        sb.drag([(x, y), (g[0] + g[2] // 2, g[1] + 6)], release=False, hold_ms=500)
+        _unload_and_reload(sb, "a drag under way")
+        sb.release()
+        time.sleep(0.6)
+        float_k()
+
+        # The reloaded script works.
+        check(snap_k_left(), "after the unloads, Meta+Left on K opened no assist")
+        check(not warnings_before, "warnings in kwin.log before the unloads: %s" % warnings_before[:5])
 
 
 def s_group_off_by_default(sb_factory):
@@ -4132,8 +4534,12 @@ SCENARIOS = [
     s_assist_scroll_bar,
     s_assist_escape_cancel_no_assist,
     s_assist_escape_cancel_crossed,
+    s_assist_escape_after_resnap,
+    s_assist_escape_closes,
     s_assist_kwin_edge_snap,
     s_assist_meta_arrow,
+    s_assist_restore_into_zone_not_a_snap,
+    s_assist_tiled_as_it_opens_not_a_snap,
     s_assist_successive_snaps,
     s_assist_other_monitor_windows_not_offered,
     s_assist_per_output_desktops,
@@ -4187,22 +4593,195 @@ SCENARIOS = [
     s_group_other_desktop_untouched,
     s_group_other_screen_untouched,
     s_group_keep_above_stays,
+    s_unload_survives,
     s_group_off_by_default,
     s_group_no_raise_on_side_effects,
+    s_group_precision_cycles,
 ]
 
 
+# ---- Joint tests with Window Geometry Restore ----
+# Run with --with-wgr PATH (WGR's package: metadata.json and contents/, e.g.
+# ~/Projects/window-geometry-restore/src). Each test window gets its own app
+# id, which is what WGR remembers a window by. Not part of the default run:
+# KDE Snap Overlay never depends on WGR.
+WGR = None
+
+
+def joint_sandbox(sb_factory, **wgr_config):
+    return sb_factory(outputs=1, script_config=ASSIST_ON,
+                      extra_scripts=[(WGR, {"debug": "true", **wgr_config})])
+
+
+def wait_tile(sb, caption, zone_geo, timeout=6.0):
+    def there():
+        w = sb.window(caption)
+        return w["tile"] is not None and near(rect(w["geo"]), zone_geo)
+    return wait_for(there, timeout)
+
+
+def no_new_assist(sb, opened, wait=1.0):
+    time.sleep(wait)
+    return not assist_windows(sb) and len(assist_opens(sb)) == opened
+
+
+def s_joint_wgr_reopen_into_tile(sb_factory):
+    """WGR reopening an app into the quick tile it was closed in (with a
+    zone left empty): it lands there, and Snap Assist does not open (a
+    restore, not a snap)."""
+    with joint_sandbox(sb_factory) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400, app_id="kso.beta")
+        sb.open_window("A", 300, 250, 700, 450, app_id="kso.alpha")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left on A opened no assist")
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)  # WGR notes the tile
+        sb.close_window("A")
+        time.sleep(0.5)
+        opened = len(assist_opens(sb))
+        sb.open_window("A", 0, 0, 0, 0, app_id="kso.alpha", place=False)
+        check(wait_tile(sb, "A", zone_rect(g, "left")),
+              "setup: WGR did not reopen A in the left half (A at %s, tile %s)"
+              % (sb.window("A")["geo"], sb.window("A")["tile"]))
+        check(no_new_assist(sb, opened), "WGR reopening A into its tile opened Snap Assist: %s"
+              % assist_opens(sb)[opened:])
+
+
+def s_joint_wgr_maximize_round_trip(sb_factory):
+    """WGR's "back into its tile after a maximize" (restoreMaximizedTile):
+    restored by Meta+PgUp and by a title-bar double-click, A is back in the
+    left half with no Snap Assist; a fast Meta+drag off the top while
+    maximized brings it out floating, not maximized again; Meta+Left on the
+    maximized A is the user's snap and opens Snap Assist; closed maximized
+    and reopened, restoring it puts it back with no Snap Assist either."""
+    with joint_sandbox(sb_factory) as sb:
+        g = screen_of(sb, "Virtual-0")
+        left = zone_rect(g, "left")
+        sb.open_window("B", 1100, 200, 600, 400, app_id="kso.beta")
+        sb.open_window("A", 300, 250, 700, 450, app_id="kso.alpha")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left on A opened no assist")
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+
+        def double_click_title():
+            w = sb.window("A")
+            sb.pointer.move(w["geo"]["x"] + w["geo"]["w"] // 2, w["geo"]["y"] + 12)
+            time.sleep(0.05)
+            for _ in range(2):
+                sb.pointer.button(True)
+                time.sleep(0.03)
+                sb.pointer.button(False)
+                time.sleep(0.06)
+            time.sleep(0.6)
+
+        for how, toggle in (("Meta+PgUp", lambda: sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)),
+                            ("title-bar double-click", double_click_title)):
+            toggle()
+            check(near(rect(sb.window("A")["geo"]), g), "setup: %s did not maximize A" % how)
+            opened = len(assist_opens(sb))
+            toggle()
+            check(wait_tile(sb, "A", left), "A not back in the left half after %s (needs WGR's "
+                  "restoreMaximizedTile; A at %s)" % (how, sb.window("A")["geo"]))
+            check(no_new_assist(sb, opened), "restoring A (%s) opened Snap Assist: %s"
+                  % (how, assist_opens(sb)[opened:]))
+
+        # A fast Meta+drag off the top (one big jump) while maximized: out
+        # floating at 700x450, not tile-sized and not maximized again.
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.8)
+        check(near(rect(sb.window("A")["geo"]), g), "setup: A not maximized for the drag")
+        sb.drag([(960, 300), (960, 700)], steps=1, hold_ms=500, meta=True)
+        time.sleep(0.5)
+        w = sb.window("A")
+        check(not near(rect(w["geo"]), g), "a fast Meta+drag left A maximized (%s)" % w["geo"])
+        check((w["geo"]["w"], w["geo"]["h"]) == (700, 450),
+              "a fast Meta+drag brought A out at %dx%d, expected its floating 700x450"
+              % (w["geo"]["w"], w["geo"]["h"]))
+        quick_tile(sb, "A", "left")
+        if assist_on(sb, ["right"]) is not None:
+            click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+            check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)
+
+        # Meta+Left on the maximized A, back into the left half: the
+        # user's own snap, so Snap Assist opens (as in 2.0.0).
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.8)
+        check(near(rect(sb.window("A")["geo"]), g), "setup: A not maximized for Meta+Left")
+        opened = len(assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(wait_tile(sb, "A", left), "Meta+Left on the maximized A did not tile it left (%s)" % sb.window("A")["geo"])
+        check(assist_on(sb, ["right"]) is not None and len(assist_opens(sb)) == opened + 1,
+              "Meta+Left on the maximized A opened no Snap Assist: %s" % assist_opens(sb)[opened:])
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)
+
+        # Closed while maximized, reopened maximized; restoring it returns it.
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=1.0)
+        sb.close_window("A")
+        time.sleep(0.5)
+        opened = len(assist_opens(sb))
+        sb.open_window("A", 0, 0, 0, 0, app_id="kso.alpha", place=False)
+        check(wait_for(lambda: near(rect(sb.window("A")["geo"]), g), 6.0),
+              "reopened A is not maximized (at %s)" % sb.window("A")["geo"])
+        check(no_new_assist(sb, opened), "reopening A maximized opened Snap Assist: %s" % assist_opens(sb)[opened:])
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(wait_tile(sb, "A", left), "reopened A not back in the left half on restore (at %s)"
+              % sb.window("A")["geo"])
+        check(no_new_assist(sb, opened), "restoring the reopened A opened Snap Assist: %s" % assist_opens(sb)[opened:])
+
+
+def s_joint_wgr_reopen_on_other_monitor(sb_factory):
+    """Two monitors: A closed in the left half of the second one, reopened
+    while the first is active (KWin opens it there). WGR moves it to the
+    second monitor and tiles it once its frame arrives, after KWin has
+    announced it: still a restore, so no Snap Assist."""
+    with sb_factory(outputs=2, script_config=ASSIST_ON,
+                    extra_scripts=[(WGR, {"debug": "true"})]) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.open_window("C", g0[0] + 300, g0[1] + 200, 600, 400, app_id="kso.gamma")
+        sb.open_window("B", g1[0] + 1100, g1[1] + 200, 600, 400, app_id="kso.beta")
+        sb.open_window("A", g1[0] + 300, g1[1] + 250, 700, 450, app_id="kso.alpha")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(wait_tile(sb, "A", zone_rect(g1, "left")), "setup: Meta+Left did not tile A on the second monitor (%s)"
+              % sb.window("A")["geo"])
+        if assist_on(sb, ["right"]) is not None:
+            click(sb, g1[0] + g1[2] - 40, g1[1] + g1[3] - 40)
+            check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)
+        sb.close_window("A")
+        click(sb, *centre(sb.window("C")))
+        check(active_caption(sb) == "C" and sb.state()["active"] == "Virtual-0",
+              "setup: C on the first monitor is not active (%s, %s)" % (active_caption(sb), sb.state()["active"]))
+        time.sleep(0.5)
+        opened = len(assist_opens(sb))
+        sb.open_window("A", 0, 0, 0, 0, app_id="kso.alpha", place=False)
+        check(wait_tile(sb, "A", zone_rect(g1, "left")),
+              "setup: WGR did not reopen A in the second monitor's left half (A at %s, tile %s)"
+              % (sb.window("A")["geo"], sb.window("A")["tile"]))
+        check(no_new_assist(sb, opened), "WGR reopening A into its tile on the other monitor opened Snap Assist: %s"
+              % assist_opens(sb)[opened:])
+
+
+JOINT_SCENARIOS = [s_joint_wgr_reopen_into_tile, s_joint_wgr_maximize_round_trip, s_joint_wgr_reopen_on_other_monitor]
+
+
 def main():
-    global SHOTS
+    global SHOTS, WGR
     ap = argparse.ArgumentParser(description="Multi-monitor scenarios against a real, headless KWin.")
     ap.add_argument("-k", default="", metavar="TEXT", help="run only scenarios whose name contains TEXT")
     ap.add_argument("--list", action="store_true", help="list the scenarios and exit")
     ap.add_argument("--shots", metavar="DIR", help="save screenshots of key moments into DIR")
     ap.add_argument("--keep", action="store_true", help="keep each sandbox folder (logs, probes)")
+    ap.add_argument("--with-wgr", metavar="PATH",
+                    help="run only the joint tests with Window Geometry Restore's package at PATH")
     a = ap.parse_args()
     SHOTS = Path(a.shots) if a.shots else None
 
-    selected = [s for s in SCENARIOS if a.k in s.__name__]
+    WGR = Path(a.with_wgr).expanduser() if a.with_wgr else None
+    selected = [s for s in (JOINT_SCENARIOS if WGR else SCENARIOS) if a.k in s.__name__]
     if a.list:
         for s in selected:
             summary = " ".join((s.__doc__ or "").split()).split(". ")[0]

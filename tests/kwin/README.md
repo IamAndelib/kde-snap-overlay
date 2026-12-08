@@ -15,6 +15,14 @@ python3 -I tests/kwin/scenarios.py --shots DIR  # also save screenshots of key m
 
 `--keep` keeps each sandbox folder (`kwin.log` with the script's `debugLog` output, probe scripts). From the host: `distrobox enter dev -- bash -c 'cd ~/Projects/kde-snap-overlay && python3 -I tests/kwin/scenarios.py'`.
 
+### With Window Geometry Restore
+
+```sh
+python3 -I tests/kwin/scenarios.py --with-wgr ~/Projects/window-geometry-restore/src
+```
+
+Runs only the joint scenarios (`s_joint_wgr_*`): Window Geometry Restore's package (the folder holding its `metadata.json` and `contents/`) is installed and enabled beside ours (`Sandbox(extra_scripts=...)`, with its `debug` on), and each test window gets its own app id, which is what it remembers a window by. They check that its restores open no Snap Assist: reopening an app into its tile (on the same or the other monitor), and putting a window back into its tile after a maximize (shortcut, title-bar double-click, reopened maximized), and that a fast Meta+drag off a maximized window brings it out floating. Not part of the default run: KDE Snap Overlay never depends on it. To test an unpushed branch without touching its checkout, export it first: `git -C ~/Projects/window-geometry-restore archive BRANCH src | tar -x -C DIR`.
+
 ## Stress
 
 `stress.py` drives Snap Assist at random and checks its contract after every step, in one sandbox per seed; with `--groups` it also turns snap groups on and checks theirs:
@@ -56,6 +64,7 @@ On one 1920x1080 monitor with 8 windows open: 200 scripted window moves and resi
 | `sandbox.py` | `Sandbox`: one `kwin_wayland --virtual --output-count N` with its own D-Bus bus and HOME/XDG dirs, the script installed and enabled with `debugLog`. Drives the pointer through `org_kde_kwin_fake_input` (pywayland), reads KWin's state by loading small JS probe scripts over D-Bus, and captures screenshots through ScreenShot2. |
 | `outputctl.c` | Moves, rescales and disables outputs through `kde_output_management_v2`. It is C because KWin (6.7 and later) announces output devices with a server-created object, which pywayland can't receive. Built on the fly. |
 | `window.qml` | A plain test window (Breeze-decorated by KWin, so drags start on a real titlebar); `open_window(..., dialog=True)` also opens a non-modal dialog transient for it, `<caption> dialog`. |
+| `app.py` | Runs `window.qml` with its own Wayland app id (`open_window(..., app_id=...)`, PySide6): Qt's `qml` tool always reports `org.qt-project.qml`. For the joint scenarios. |
 | `panel.qml` | A layer-shell top panel with an exclusive zone, standing in for a Plasma panel. |
 | `scenarios.py` | The scenarios and the runner. |
 | `stress.py` | The seeded random stress for Snap Assist and, with `--groups`, snap groups (see Stress); imports the sandbox and the scenarios' helpers. |

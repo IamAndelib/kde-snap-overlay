@@ -28,7 +28,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
 | ✨ **Two optional extras** | Snap Assist fills the rest of your layout; snap groups bring snapped windows up together. |
-| 🛡️ **Built to be safe** | 237 unit tests and 107 scenarios in a real KWin, plus stress and endurance runs. |
+| 🛡️ **Built to be safe** | 249 unit tests and 113 scenarios in a real KWin, plus stress and endurance runs. |
 
 ## Features
 
@@ -44,7 +44,7 @@ Columns, rows and quadrants by default, plus four layouts of one half and two qu
 
 ### Snap Assist <sup>opt in</sup>
 
-Snap one window and the rest of the layout lights up, with a card for each of your other windows. Click a card, or drag it onto a zone, and it fills that zone. The next empty zone is offered until the layout is full.
+Snap one window and the rest of the layout lights up, with a card for each of your other windows. Click a card, or drag it onto a zone, and it fills that zone. The next empty zone is offered until the layout is full. Escape closes it.
 
 <p align="center"><img src="screenshots/snap-assist.gif" width="900" alt="Kate snaps to the left half; the right half lights up with cards of Dolphin and Konsole; a click on Dolphin tiles it there"></p>
 
@@ -70,7 +70,7 @@ Needs **Plasma 6** (tested on 6.8) on **Wayland**.
 
 **From the KDE Store:** System Settings → Window Management → KWin Scripts → **Get New Scripts…**, search for *KDE Snap Overlay*, install, tick it and press **Apply**.
 
-**From a file:** download `kde-snap-overlay-2.0.0.kwinscript` from the [latest release](https://github.com/IamAndelib/kde-snap-overlay/releases/latest), then KWin Scripts → **Install from File…**, tick *KDE Snap Overlay* and press **Apply**.
+**From a file:** download `kde-snap-overlay-2.1.0.kwinscript` from the [latest release](https://github.com/IamAndelib/kde-snap-overlay/releases/latest), then KWin Scripts → **Install from File…**, tick *KDE Snap Overlay* and press **Apply**.
 
 **With the installer** (also sets up the matching edge-tiling highlight):
 

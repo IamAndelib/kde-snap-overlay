@@ -116,6 +116,10 @@ test('isKeyboardSnap: a zone change to a real zone', () => {
     assert.equal(Logic.isKeyboardSnap('left', 'left'), false)
     assert.equal(Logic.isKeyboardSnap('left', ''), false)
     assert.equal(Logic.isKeyboardSnap('left', 'topLeft'), true)
+    // Back in the zone it was maximized from: a restore, not a snap.
+    assert.equal(Logic.isKeyboardSnap('', 'left', 'left'), false)
+    assert.equal(Logic.isKeyboardSnap('', 'right', 'left'), true)
+    assert.equal(Logic.isKeyboardSnap('', 'left', ''), true)
 })
 
 test('isAssistCandidate: a plain window on this output and desktop, nothing else', () => {

@@ -612,14 +612,18 @@ function isGroupInPlace(stack, trigger, members) {
     return next.length === members.length && members.every(function (m) { return next.indexOf(m) >= 0; });
 }
 
-// A zone change not made by a drag drop: a keyboard quick-tile.
+// A zone change not made by a drag drop: a keyboard quick-tile. Not the
+// return to the zone the window was maximized from (`maximizedFrom`, "" for
+// none): another script putting it back as it is restored (Window Geometry
+// Restore) is a restore, not a snap.
 /**
  * @param {string} prevZone
  * @param {string} newZone
+ * @param {string} [maximizedFrom]
  * @returns {boolean}
  */
-function isKeyboardSnap(prevZone, newZone) {
-    return newZone !== "" && newZone !== prevZone;
+function isKeyboardSnap(prevZone, newZone, maximizedFrom) {
+    return newZone !== "" && newZone !== prevZone && newZone !== (maximizedFrom || "");
 }
 
 // Whether `w` is on `desktop` (or on all of them); desktops by identity.

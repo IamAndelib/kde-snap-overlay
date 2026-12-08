@@ -4,6 +4,25 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-08
+
+Escape closes Snap Assist, and Snap Assist works hand in hand with Window Geometry Restore: putting a window back where it was is no longer taken for a new snap.
+
+**Changes**
+- **Settings page:** while Snap Assist is off, its own options (*Windows offered*, *Include minimized windows*) are greyed out.
+- **Snap Assist:** Escape closes it. The key is Snap Assist's only while it is open, so it reaches your apps the rest of the time; you can rebind it in System Settings → Keyboard → Shortcuts → KWin.
+
+**Fixes**
+- **Snap Assist:** a window put back into the zone it was maximized from as you restore it (for example by Window Geometry Restore) no longer opens Snap Assist. Snapping it anywhere else still does.
+- **Snap Assist:** a window another script puts into a tile as it opens (for example Window Geometry Restore reopening an app where you closed it) no longer opens Snap Assist. Before, that depended on which script KWin happened to load first.
+
+**Under the hood**
+- New real-KWin tests: snap groups across 30 rounds of clicks and activations, unloading the script in any state (KWin keeps running), Escape after one Snap Assist replaces another, and joint scenarios with Window Geometry Restore (`scenarios.py --with-wgr`).
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland. Works with Window Geometry Restore 1.5.0 (back into the tile after a maximize, reopen into a tile).
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
+
 ## [2.0.0] - 2026-12-07
 
 The biggest release yet: Snap Assist fills the rest of your layout after a snap, snapped windows come up together, seven layout cards in the order you choose, and a settings page for all of it.
