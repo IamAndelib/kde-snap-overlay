@@ -60,7 +60,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 19)
+    assert.equal(Object.keys(q).length, 20)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -145,7 +145,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 19)
+    assert.equal(checked, 20)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -203,6 +203,19 @@ test('the Snap Assist scope is a drop-down of the four scopes, the minimized opt
     const at = (n) => ui.indexOf(`name="${n}"`)
     assert.ok(at('kcfg_snapAssist') < at('kcfg_snapAssistScope') && at('kcfg_snapAssistScope') < at('kcfg_snapAssistMinimized')
         && at('kcfg_snapAssistMinimized') < at('debugGroup'), 'both sit in the Snap Assist group, after its check box')
+})
+
+test('the swap offer: a check box in the Snap Assist group, after the minimized option, off by default', () => {
+    assert.equal(entries.swapOffer?.type, 'Bool')
+    assert.equal(entries.swapOffer.def, 'false')
+    const box = widgetBlock('kcfg_swapOffer')
+    assert.ok(box, 'kcfg_swapOffer')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), 'Offer to swap when you drop a snapped window onto another')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('kcfg_snapAssistMinimized') < at('kcfg_swapOffer') && at('kcfg_swapOffer') < at('snapGroupsGroup'),
+        'in the Snap Assist group, under Include minimized windows')
+    assert.match(qml, /readonly property bool swapOffer: readSetting\("swapOffer", false\)/)
 })
 
 test('snap groups: a check box in its own Snapped windows group, after Snap Assist', () => {

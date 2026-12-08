@@ -1,10 +1,12 @@
 // One Snap Assist card: a window's live picture over its icon, its
-// caption, and badges for a window from elsewhere. A click picks it; a
+// caption, badges for a window from elsewhere, and the swap badge (two
+// arrows, ⇄) for the window offered to swap places. A click picks it; a
 // press moved past the drag threshold drags it instead (the owner,
 // SnapAssist, follows the cursor and drops it).
 // KWin's WindowThumbnail needs OpenGL compositing: without it nothing is
 // drawn over the icon, so the card still shows the icon and the caption.
 import QtQuick
+import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import org.kde.kwin as KWin
 
@@ -18,6 +20,9 @@ Item {
     // Where it comes from ("Minimized", the other screen's name, a desktop's name):
     // chips over the picture's top-left corner, wrapping left to right.
     property list<string> badges
+    // The window offered to swap places with the snapped one: the swap
+    // badge in the middle of the picture.
+    property bool swap: false
     // false for the drag copy: no mouse handling, no hover.
     property bool interactive: true
     // How far (px) a press must move before it becomes a drag.
@@ -62,6 +67,51 @@ Item {
             width: picture.width
             height: picture.height
             client: card.window
+        }
+
+        // The swap badge: on a round accent badge with the pills' border,
+        // two arrows in its paired text colour, the upper one pointing
+        // right and the lower one left. Theme bindings, like the pills, so
+        // it follows the accent colour and colour scheme live.
+        Rectangle {
+            id: swapBadge
+
+            readonly property real u: width / 12
+
+            visible: card.swap
+            anchors.centerIn: parent
+            width: Math.round(Math.min(48, picture.height * 0.5))
+            height: width
+            radius: width / 2
+            color: Kirigami.Theme.highlightColor
+            border.width: 1
+            border.color: colorHelper.getBorderColor(color)
+
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+
+                ShapePath {
+                    strokeColor: Kirigami.Theme.highlightedTextColor
+                    strokeWidth: Math.max(1.5, swapBadge.u * 0.9)
+                    fillColor: "transparent"
+                    capStyle: ShapePath.RoundCap
+                    joinStyle: ShapePath.RoundJoin
+
+                    // Upper arrow, pointing right.
+                    startX: swapBadge.u * 3; startY: swapBadge.u * 4.5
+                    PathLine { x: swapBadge.u * 9; y: swapBadge.u * 4.5 }
+                    PathMove { x: swapBadge.u * 7; y: swapBadge.u * 2.5 }
+                    PathLine { x: swapBadge.u * 9; y: swapBadge.u * 4.5 }
+                    PathLine { x: swapBadge.u * 7; y: swapBadge.u * 6.5 }
+                    // Lower arrow, pointing left.
+                    PathMove { x: swapBadge.u * 9; y: swapBadge.u * 7.5 }
+                    PathLine { x: swapBadge.u * 3; y: swapBadge.u * 7.5 }
+                    PathMove { x: swapBadge.u * 5; y: swapBadge.u * 5.5 }
+                    PathLine { x: swapBadge.u * 3; y: swapBadge.u * 7.5 }
+                    PathLine { x: swapBadge.u * 5; y: swapBadge.u * 9.5 }
+                }
+            }
         }
 
         Flow {

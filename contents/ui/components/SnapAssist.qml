@@ -40,6 +40,9 @@ Item {
     // badges (one list of strings per window, same order).
     property var windows: []
     property var badges: []
+    // The window offered to swap places with the snapped one (null for
+    // none): its card has the swap badge.
+    property var partner: null
 
     // A card chose a zone for its window: a click (the zone holding the
     // cards) or a drop on an empty zone.
@@ -298,6 +301,7 @@ Item {
                                     height: panel.grid.cardH
                                     window: modelData
                                     badges: assist.badges[index] || []
+                                    swap: modelData === assist.partner
                                     onChosen: assist.pick(modelData, zoneWindow.zoneId)
                                     onDragStarted: assist.dragMove(modelData, width, height)
                                     onDragMoved: assist.dragMove(modelData, width, height)
@@ -339,6 +343,7 @@ Item {
             sourceComponent: AssistCard {
                 window: assist.dragWindow
                 badges: assist.badgesOf(assist.dragWindow)
+                swap: assist.dragWindow !== null && assist.dragWindow === assist.partner
                 interactive: false
             }
         }
