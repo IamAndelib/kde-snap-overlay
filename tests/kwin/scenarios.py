@@ -4600,17 +4600,188 @@ SCENARIOS = [
 ]
 
 
+# ---- Joint tests with Window Geometry Restore ----
+# Run with --with-wgr PATH (WGR's package: metadata.json and contents/, e.g.
+# ~/Projects/window-geometry-restore/src). Each test window gets its own app
+# id, which is what WGR remembers a window by. Not part of the default run:
+# KDE Snap Overlay never depends on WGR.
+WGR = None
+
+
+def joint_sandbox(sb_factory, **wgr_config):
+    return sb_factory(outputs=1, script_config=ASSIST_ON,
+                      extra_scripts=[(WGR, {"debug": "true", **wgr_config})])
+
+
+def wait_tile(sb, caption, zone_geo, timeout=6.0):
+    def there():
+        w = sb.window(caption)
+        return w["tile"] is not None and near(rect(w["geo"]), zone_geo)
+    return wait_for(there, timeout)
+
+
+def no_new_assist(sb, opened, wait=1.0):
+    time.sleep(wait)
+    return not assist_windows(sb) and len(assist_opens(sb)) == opened
+
+
+def s_joint_wgr_reopen_into_tile(sb_factory):
+    """WGR reopening an app into the quick tile it was closed in (with a
+    zone left empty): it lands there, and Snap Assist does not open (a
+    restore, not a snap)."""
+    with joint_sandbox(sb_factory) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 1100, 200, 600, 400, app_id="kso.beta")
+        sb.open_window("A", 300, 250, 700, 450, app_id="kso.alpha")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left on A opened no assist")
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)  # WGR notes the tile
+        sb.close_window("A")
+        time.sleep(0.5)
+        opened = len(assist_opens(sb))
+        sb.open_window("A", 0, 0, 0, 0, app_id="kso.alpha", place=False)
+        check(wait_tile(sb, "A", zone_rect(g, "left")),
+              "setup: WGR did not reopen A in the left half (A at %s, tile %s)"
+              % (sb.window("A")["geo"], sb.window("A")["tile"]))
+        check(no_new_assist(sb, opened), "WGR reopening A into its tile opened Snap Assist: %s"
+              % assist_opens(sb)[opened:])
+
+
+def s_joint_wgr_maximize_round_trip(sb_factory):
+    """WGR's "back into its tile after a maximize" (restoreMaximizedTile):
+    restored by Meta+PgUp and by a title-bar double-click, A is back in the
+    left half with no Snap Assist; a fast Meta+drag off the top while
+    maximized brings it out floating, not maximized again; Meta+Left on the
+    maximized A is the user's snap and opens Snap Assist; closed maximized
+    and reopened, restoring it puts it back with no Snap Assist either."""
+    with joint_sandbox(sb_factory) as sb:
+        g = screen_of(sb, "Virtual-0")
+        left = zone_rect(g, "left")
+        sb.open_window("B", 1100, 200, 600, 400, app_id="kso.beta")
+        sb.open_window("A", 300, 250, 700, 450, app_id="kso.alpha")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(assist_on(sb, ["right"]) is not None, "setup: Meta+Left on A opened no assist")
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+
+        def double_click_title():
+            w = sb.window("A")
+            sb.pointer.move(w["geo"]["x"] + w["geo"]["w"] // 2, w["geo"]["y"] + 12)
+            time.sleep(0.05)
+            for _ in range(2):
+                sb.pointer.button(True)
+                time.sleep(0.03)
+                sb.pointer.button(False)
+                time.sleep(0.06)
+            time.sleep(0.6)
+
+        for how, toggle in (("Meta+PgUp", lambda: sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)),
+                            ("title-bar double-click", double_click_title)):
+            toggle()
+            check(near(rect(sb.window("A")["geo"]), g), "setup: %s did not maximize A" % how)
+            opened = len(assist_opens(sb))
+            toggle()
+            check(wait_tile(sb, "A", left), "A not back in the left half after %s (needs WGR's "
+                  "restoreMaximizedTile; A at %s)" % (how, sb.window("A")["geo"]))
+            check(no_new_assist(sb, opened), "restoring A (%s) opened Snap Assist: %s"
+                  % (how, assist_opens(sb)[opened:]))
+
+        # A fast Meta+drag off the top (one big jump) while maximized: out
+        # floating at 700x450, not tile-sized and not maximized again.
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.8)
+        check(near(rect(sb.window("A")["geo"]), g), "setup: A not maximized for the drag")
+        sb.drag([(960, 300), (960, 700)], steps=1, hold_ms=500, meta=True)
+        time.sleep(0.5)
+        w = sb.window("A")
+        check(not near(rect(w["geo"]), g), "a fast Meta+drag left A maximized (%s)" % w["geo"])
+        check((w["geo"]["w"], w["geo"]["h"]) == (700, 450),
+              "a fast Meta+drag brought A out at %dx%d, expected its floating 700x450"
+              % (w["geo"]["w"], w["geo"]["h"]))
+        quick_tile(sb, "A", "left")
+        if assist_on(sb, ["right"]) is not None:
+            click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+            check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)
+
+        # Meta+Left on the maximized A, back into the left half: the
+        # user's own snap, so Snap Assist opens (as in 2.0.0).
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.8)
+        check(near(rect(sb.window("A")["geo"]), g), "setup: A not maximized for Meta+Left")
+        opened = len(assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(wait_tile(sb, "A", left), "Meta+Left on the maximized A did not tile it left (%s)" % sb.window("A")["geo"])
+        check(assist_on(sb, ["right"]) is not None and len(assist_opens(sb)) == opened + 1,
+              "Meta+Left on the maximized A opened no Snap Assist: %s" % assist_opens(sb)[opened:])
+        click(sb, g[0] + g[2] - 40, g[1] + g[3] - 40)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)
+
+        # Closed while maximized, reopened maximized; restoring it returns it.
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=1.0)
+        sb.close_window("A")
+        time.sleep(0.5)
+        opened = len(assist_opens(sb))
+        sb.open_window("A", 0, 0, 0, 0, app_id="kso.alpha", place=False)
+        check(wait_for(lambda: near(rect(sb.window("A")["geo"]), g), 6.0),
+              "reopened A is not maximized (at %s)" % sb.window("A")["geo"])
+        check(no_new_assist(sb, opened), "reopening A maximized opened Snap Assist: %s" % assist_opens(sb)[opened:])
+        sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP, settle=0.6)
+        check(wait_tile(sb, "A", left), "reopened A not back in the left half on restore (at %s)"
+              % sb.window("A")["geo"])
+        check(no_new_assist(sb, opened), "restoring the reopened A opened Snap Assist: %s" % assist_opens(sb)[opened:])
+
+
+def s_joint_wgr_reopen_on_other_monitor(sb_factory):
+    """Two monitors: A closed in the left half of the second one, reopened
+    while the first is active (KWin opens it there). WGR moves it to the
+    second monitor and tiles it once its frame arrives, after KWin has
+    announced it: still a restore, so no Snap Assist."""
+    with sb_factory(outputs=2, script_config=ASSIST_ON,
+                    extra_scripts=[(WGR, {"debug": "true"})]) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.open_window("C", g0[0] + 300, g0[1] + 200, 600, 400, app_id="kso.gamma")
+        sb.open_window("B", g1[0] + 1100, g1[1] + 200, 600, 400, app_id="kso.beta")
+        sb.open_window("A", g1[0] + 300, g1[1] + 250, 700, 450, app_id="kso.alpha")
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(wait_tile(sb, "A", zone_rect(g1, "left")), "setup: Meta+Left did not tile A on the second monitor (%s)"
+              % sb.window("A")["geo"])
+        if assist_on(sb, ["right"]) is not None:
+            click(sb, g1[0] + g1[2] - 40, g1[1] + g1[3] - 40)
+            check(wait_for(lambda: not assist_windows(sb)), "setup: the click left the assist open")
+        time.sleep(1.0)
+        sb.close_window("A")
+        click(sb, *centre(sb.window("C")))
+        check(active_caption(sb) == "C" and sb.state()["active"] == "Virtual-0",
+              "setup: C on the first monitor is not active (%s, %s)" % (active_caption(sb), sb.state()["active"]))
+        time.sleep(0.5)
+        opened = len(assist_opens(sb))
+        sb.open_window("A", 0, 0, 0, 0, app_id="kso.alpha", place=False)
+        check(wait_tile(sb, "A", zone_rect(g1, "left")),
+              "setup: WGR did not reopen A in the second monitor's left half (A at %s, tile %s)"
+              % (sb.window("A")["geo"], sb.window("A")["tile"]))
+        check(no_new_assist(sb, opened), "WGR reopening A into its tile on the other monitor opened Snap Assist: %s"
+              % assist_opens(sb)[opened:])
+
+
+JOINT_SCENARIOS = [s_joint_wgr_reopen_into_tile, s_joint_wgr_maximize_round_trip, s_joint_wgr_reopen_on_other_monitor]
+
+
 def main():
-    global SHOTS
+    global SHOTS, WGR
     ap = argparse.ArgumentParser(description="Multi-monitor scenarios against a real, headless KWin.")
     ap.add_argument("-k", default="", metavar="TEXT", help="run only scenarios whose name contains TEXT")
     ap.add_argument("--list", action="store_true", help="list the scenarios and exit")
     ap.add_argument("--shots", metavar="DIR", help="save screenshots of key moments into DIR")
     ap.add_argument("--keep", action="store_true", help="keep each sandbox folder (logs, probes)")
+    ap.add_argument("--with-wgr", metavar="PATH",
+                    help="run only the joint tests with Window Geometry Restore's package at PATH")
     a = ap.parse_args()
     SHOTS = Path(a.shots) if a.shots else None
 
-    selected = [s for s in SCENARIOS if a.k in s.__name__]
+    WGR = Path(a.with_wgr).expanduser() if a.with_wgr else None
+    selected = [s for s in (JOINT_SCENARIOS if WGR else SCENARIOS) if a.k in s.__name__]
     if a.list:
         for s in selected:
             summary = " ".join((s.__doc__ or "").split()).split(". ")[0]

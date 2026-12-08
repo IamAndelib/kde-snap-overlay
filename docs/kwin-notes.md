@@ -106,6 +106,8 @@ Verified in `Plasma/6.8` (`scripting/shortcuthandler.cpp`) and KF6 `kglobalaccel
 Verified in `Plasma/6.8` (`workspace.cpp` `Workspace::addWaylandWindow`, `scripting/scripting.cpp` `queryScriptsToLoad`) and measured in `tests/kwin`.
 - KWin places a new window, raises it, activates it if it should, and only then emits `windowAdded`. Every script's handler runs inside that one emit, in the order the scripts were loaded, before any input event.
 - Scripts load in the order `KPackage::PackageLoader::listPackages` returns them, which no script controls: in the test bed Window Geometry Restore (`windowgeometryrestore`) loaded before KDE Snap Overlay. A script that tiles the window in its handler may therefore run before or after ours.
+- A tile made later (after the event loop's next pass) can't be told from Meta+arrow. Window Geometry Restore reopening a window into a tile on another monitor did so about 25 ms after `windowAdded` (measured 23 to 31 ms): its geometry write changed the size, so on Wayland `output` followed only on the client's ack, and it tiled on that frame change. A move that keeps the size updates `output` at once (`WaylandWindow::updateGeometry`), so it can tile inside its handler instead.
+- Qt sets a window's Wayland app id (KWin's `resourceClass`) from `QGuiApplication::desktopFileName`, falling back to the program's name; Qt's `qml` tool always reports `org.qt-project.qml`. The joint test bed runs test windows through `tests/kwin/app.py` to give each its own.
 
 ## Unloading a script
 
