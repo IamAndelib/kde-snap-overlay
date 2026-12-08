@@ -477,6 +477,12 @@
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When you bring up a snapped window (a click, its taskbar entry or Alt+Tab), the windows snapped beside it on that screen come up behind it. Only the window you picked gets the focus.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
             </widget>
            </item>
+           <item>
+            <widget class="QCheckBox" name="kcfg_autoSwap">
+             <property name="text"><string>Swap when you drop a snapped window onto another</string></property>
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When you move a snapped window onto another snapped window of the same size (half onto half, quarter onto quarter), that window moves into the place you left at once: the two trade places. With this on you can't stack them that way. Works with Snap Assist on or off.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+            </widget>
+           </item>
           </layout>
          </widget>
         </item>

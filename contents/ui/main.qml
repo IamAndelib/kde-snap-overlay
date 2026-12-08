@@ -57,21 +57,25 @@ PlasmaCore.Dialog {
     // row below the band would slide to the peek and then retract.
     function onSettingsChanged() {
         var assistWasOn = snapAssist
+        var trackedBefore = tracksSnaps
         configRevision++
         clearSelection()
-        // Snap Assist turned off: close an open assist, forget a snap and
-        // the windows' zones (kept only while it is on, onTileRequested).
+        // Snap Assist turned off: close an open assist. Snap tracking
+        // (Snap Assist or auto swap) turned off: forget a snap and the
+        // windows' zones (kept only while it is on, onTileRequested).
         // Turned on: every window's zone at once, so the first tile change
-        // is judged against it. Still on: an open assist offers what the
-        // scope and minimized settings cover now.
+        // is judged against it. Snap Assist still on: an open assist offers
+        // what the scope and minimized settings cover now.
         if (!snapAssist) {
-            cancelSnap()
             endAssist("setting")
+        }
+        if (!tracksSnaps) {
+            cancelSnap()
             lastQuickZones = ({})
             maximizedFromZones = ({})
-        } else if (!assistWasOn) {
+        } else if (!trackedBefore) {
             rememberQuickZones()
-        } else {
+        } else if (assistWasOn && snapAssist) {
             refreshAssist()
         }
         // Snap groups turned off: every hookup goes. On: the quick-tiled
@@ -130,6 +134,13 @@ PlasmaCore.Dialog {
     // snapped beside it on that screen, raised behind it. Opt in, off by
     // default.
     readonly property bool snapGroups: readSetting("snapGroups", false)
+    // Auto swap: a snapped window moved onto another of the same shape
+    // trades places with it at once (Logic.swapPartner), Snap Assist on or
+    // off. Opt in, off by default.
+    readonly property bool autoSwap: readSetting("autoSwap", false)
+    // Snap tracking (the windows' zones, telling snaps from moves) runs
+    // while Snap Assist or auto swap uses it, and not at all otherwise.
+    readonly property bool tracksSnaps: snapAssist || autoSwap
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
     readonly property int cardW: 130
@@ -294,9 +305,10 @@ PlasmaCore.Dialog {
     property string assistFromZone: ""
     property var assistPartner: null
     // Set while the assist itself places a window (bringHere, Tile.manage,
-    // sendBack): the tile changes that causes are neither a snap nor the
-    // snapped window leaving its tile, and its own minimized, desktop and
-    // monitor changes are nothing to work the assist out again for.
+    // sendBack), or an auto swap moves one (autoSwapInto): the tile changes
+    // that causes are neither a snap nor the snapped window leaving its
+    // tile, its own minimized, desktop and monitor changes are nothing to
+    // work the assist out again for, and its raise brings up no group.
     property bool assistOwnTileChange: false
     // A window just placed, and its zone, until KWin has applied the tile
     // (on Wayland the geometry follows the client's ack): the zone stays
@@ -616,10 +628,10 @@ PlasmaCore.Dialog {
             }
             connectSignal(window, "requestedTileChanged", handledByKWin)
             connectSignal(window, "maximizedAboutToChange", handledByKWin)
-            // Snap Assist: keyboard snaps and the snapped window leaving
-            // its tile. While it is on, the window's zone is remembered
-            // from the start.
-            if (snapAssist) {
+            // Snap Assist and auto swap: keyboard snaps and the snapped
+            // window leaving its tile. While either is on, the window's zone
+            // is remembered from the start.
+            if (tracksSnaps) {
                 rememberQuickZone(window)
             }
             connectSignal(window, "requestedTileChanged", function() {
@@ -1210,11 +1222,12 @@ PlasmaCore.Dialog {
     // Outside a drag, a change of its quick zone is a snap (Meta+arrow, or
     // a repeat sending it on to the next monitor); keeping the zone is a
     // move (Meta+Shift+arrow, KWin re-homing windows). The assist's own
-    // placements are neither a snap nor the snapped window leaving. With
-    // the setting off none of this applies (turning it off ends the assist
-    // and forgets a snap and the zones): it returns at once.
+    // placements (and an auto swap's) are neither a snap nor the snapped
+    // window leaving. With Snap Assist and auto swap off none of this
+    // applies (turning them off forgets a snap and the zones): it returns
+    // at once.
     function onTileRequested(window) {
-        if (!snapAssist) {
+        if (!tracksSnaps) {
             return
         }
         var last = lastQuickZones[windowKey(window)]
@@ -1256,7 +1269,7 @@ PlasmaCore.Dialog {
     // tile, then Window::requestTile unmaximizes it) is the user's snap, so
     // the kept tile goes: Meta+arrow back into it opens the assist as ever.
     function onMaximizeRequested(window, mode) {
-        if (!snapAssist) {
+        if (!tracksSnaps) {
             return
         }
         var key = windowKey(window)
@@ -1313,7 +1326,7 @@ PlasmaCore.Dialog {
     // a snap cancelled meanwhile (KWin re-tiling on a desktop switch, see
     // onDesktopChanged) leaves it alone.
     function onSnap(window, source, cardZones, fromTile) {
-        if (!snapAssist || !window) {
+        if (!tracksSnaps || !window) {
             return
         }
         snapWindow = window
@@ -1332,18 +1345,13 @@ PlasmaCore.Dialog {
         snapFromTile = null
     }
 
-    // The empty zones ({id, rect: the tile's, lit: what the assist lights},
-    // reading order), the windows to offer for them (Logic.assistOrder) and
-    // each one's badges (where it comes from, Logic.assistBadges), from
-    // KWin's quick tiles now. Only the visible top layer occupies its zone
-    // (Logic.topLayer): the snapped window, then each quick-tiled window on
-    // the desktop and not minimized that no window above it overlaps. A
-    // covered window is offered like any other. A snap from `fromZone` ("" for
-    // none) puts that zone and the window to swap first (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
-    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone) {
-        // The tiled windows, each with the zone of its own tile, else the
-        // first tile listing it (defensive: KWin lists a window in one tile
-        // per desktop at most, Tile::manage, see docs/kwin-notes.md).
+    // The quick-tiled windows of a tile tree other than `snapped`, on
+    // `desktop` and not minimized, each with the zone of its own tile, else
+    // the first tile listing it (defensive: KWin lists a window in one tile
+    // per desktop at most, Tile::manage, see docs/kwin-notes.md); in
+    // stacking order (`order`, Workspace.stackingOrder) from the top, any
+    // not in the stack below them. For Logic.topLayer and Logic.swapPartner.
+    function tiledAround(tiles, snapped, desktop, order) {
         var held = []
         var heldZones = []
         for (var i = 0; i < Logic.ZONE_IDS.length; i++) {
@@ -1364,8 +1372,6 @@ PlasmaCore.Dialog {
                 heldZones.push(zone)
             }
         }
-        // In stacking order from the top; any not in the stack below them.
-        var order = Workspace.stackingOrder
         var tiled = []
         for (var s = order.length - 1; s >= 0; s--) {
             var at = held.indexOf(order[s])
@@ -1379,6 +1385,20 @@ PlasmaCore.Dialog {
                 tiled.push({ window: held[r], zone: heldZones[r] })
             }
         }
+        return tiled
+    }
+
+    // The empty zones ({id, rect: the tile's, lit: what the assist lights},
+    // reading order), the windows to offer for them (Logic.assistOrder) and
+    // each one's badges (where it comes from, Logic.assistBadges), from
+    // KWin's quick tiles now. Only the visible top layer occupies its zone
+    // (Logic.topLayer): the snapped window, then each quick-tiled window on
+    // the desktop and not minimized that no window above it overlaps. A
+    // covered window is offered like any other. A snap from `fromZone` ("" for
+    // none) puts that zone and the window to swap first (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
+    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone) {
+        var order = Workspace.stackingOrder
+        var tiled = tiledAround(tiles, snapped, desktop, order)
         var layer = Logic.topLayer(snappedZone, tiled)
         var occupiedZones = layer.zones
         var occupiedWindows = [snapped].concat(layer.windows)
@@ -1423,17 +1443,19 @@ PlasmaCore.Dialog {
         }
     }
 
-    // assistTimer ran out: open the assist for the latest snap, if the
-    // setting is on, no drag runs, the window is still in that quick tile,
-    // and there is an empty zone and a window to offer. The zone it came
-    // from counts only in the same tile tree (monitor and desktop).
+    // assistTimer ran out: for the latest snap, if no drag runs and the
+    // window is still in that quick tile, first an auto swap (the setting
+    // on and a partner, autoSwapInto), then the assist (Snap Assist on, an
+    // empty zone and a window to offer), with no swap offer after an auto
+    // swap. The zone it came from counts only in the same tile tree
+    // (monitor and desktop).
     function openAssist() {
         var window = snapWindow
         var source = snapSource
         var cardZones = snapCardZones
         var fromTile = snapFromTile
         cancelSnap()
-        if (!snapAssist || dragging || !window) {
+        if (!tracksSnaps || dragging || !window) {
             return
         }
         try {
@@ -1461,6 +1483,12 @@ PlasmaCore.Dialog {
                 if (tiles[Logic.ZONE_IDS[i]] === fromTile && Logic.ZONE_IDS[i] !== zone) {
                     fromZone = Logic.ZONE_IDS[i]
                 }
+            }
+            if (autoSwap && fromZone !== "" && autoSwapInto(window, tiles, zone, fromZone, desktop)) {
+                fromZone = ""
+            }
+            if (!snapAssist) {
+                return
             }
             var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop, fromZone)
             if (offer.empty.length === 0 || offer.windows.length === 0) {
@@ -1496,6 +1524,45 @@ PlasmaCore.Dialog {
         } catch (e) {
             // Tile tree not reachable: no assist.
         }
+    }
+
+    // Auto swap: `snapped` left `fromZone` for `zone`, in the tile tree
+    // `tiles`. The window right under it there (Logic.swapPartner: the same
+    // shape, `fromZone` empty, the window in exactly `zone`, not keep-above)
+    // that Snap Assist could offer (Logic.isTileable) is tiled into
+    // `fromZone` with KWin's own tiling and raised, not activated. Its tile
+    // change is the script's own (assistOwnTileChange): no snap, no assist
+    // or swap of its own, no group raise. Returns whether it took; refused,
+    // the window is left where it was.
+    function autoSwapInto(snapped, tiles, zone, fromZone, desktop) {
+        var tiled = tiledAround(tiles, snapped, desktop, Workspace.stackingOrder)
+        var partner = Logic.swapPartner(fromZone, zone, tiled, Logic.topLayer(zone, tiled).zones)
+        var tile = tiles[fromZone]
+        if (!partner || !tile || !Logic.isTileable(partner)) {
+            return false
+        }
+        var placed = false
+        assistOwnTileChange = true
+        try {
+            placed = !!tile.manage(partner)
+            // Listed but not tiled (a window rule keeps it maximized,
+            // docs/kwin-notes.md): refused, without the listing.
+            if (placed && partner.tile !== tile) {
+                tile.unmanage(partner)
+                placed = false
+            }
+            if (placed && Workspace.raiseWindow) {
+                Workspace.raiseWindow(partner)
+            }
+        } catch (e) {
+            // Gone meanwhile: nothing swapped.
+        } finally {
+            assistOwnTileChange = false
+        }
+        if (debugLog) {
+            console.info("[kde-snap-overlay] auto swap", fromZone, zone, placed ? "tiled" : "refused by KWin")
+        }
+        return placed
     }
 
     // Work the open assist out again from KWin's tiles. It ends once no

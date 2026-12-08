@@ -60,7 +60,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 19)
+    assert.equal(Object.keys(q).length, 20)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -145,7 +145,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 19)
+    assert.equal(checked, 20)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -227,6 +227,22 @@ test('snap groups: a check box in its own Snapped windows group, after Snap Assi
         && at('kcfg_snapGroups') < at('debugGroup'), 'after the Snap Assist group, before Troubleshooting')
     assert.match(qml, /readonly property bool snapGroups: readSetting\("snapGroups", false\)/)
     assert.match(guide, /Bring up snapped windows together/)
+})
+
+test('auto swap: a check box in the Snapped windows group, after snap groups, off by default, never greyed out', () => {
+    assert.equal(entries.autoSwap?.type, 'Bool')
+    assert.equal(entries.autoSwap.def, 'false')
+    const box = widgetBlock('kcfg_autoSwap')
+    assert.ok(box, 'kcfg_autoSwap')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), 'Swap when you drop a snapped window onto another')
+    assert.doesNotMatch(box, /name="enabled"/, 'works with Snap Assist off')
+    assert.doesNotMatch(ui, /<receiver>kcfg_autoSwap<\/receiver>/, 'not tied to Snap Assist')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('snapGroupsGroup') < at('kcfg_snapGroups') && at('kcfg_snapGroups') < at('kcfg_autoSwap')
+        && at('kcfg_autoSwap') < at('debugGroup'), 'in the Snapped windows group, under snap groups')
+    assert.match(qml, /readonly property bool autoSwap: readSetting\("autoSwap", false\)/)
+    assert.match(guide, /Swap when you drop a snapped window onto another/)
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {

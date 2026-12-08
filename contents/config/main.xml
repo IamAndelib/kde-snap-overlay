@@ -105,6 +105,10 @@
             <label>Bring up snapped windows together</label>
             <default>false</default>
         </entry>
+        <entry name="autoSwap" type="Bool">
+            <label>Swap when you drop a snapped window onto another</label>
+            <default>false</default>
+        </entry>
         <entry name="debugLog" type="Bool">
             <label>Log diagnostics to the journal</label>
             <default>false</default>

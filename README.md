@@ -28,7 +28,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
 | ✨ **Two optional extras** | Snap Assist fills the rest of your layout; snap groups bring snapped windows up together. |
-| 🛡️ **Built to be safe** | 270 unit tests and 126 scenarios in a real KWin, plus stress and endurance runs. |
+| 🛡️ **Built to be safe** | 283 unit tests and 133 scenarios in a real KWin, plus stress and endurance runs. |
 
 ## Features
 
@@ -52,7 +52,7 @@ It can also offer windows from other desktops, other monitors and minimized ones
 
 <p align="center"><img src="screenshots/snap-assist-pills.png" width="640" alt="Snap Assist cards with accent pills reading Minimized and Desktop 2"></p>
 
-Move a snapped window onto another of the same size and it can offer to swap them: the covered window comes first for the place you left, marked with two arrows; pick it and the two trade places (an option, off by default).
+Move a snapped window onto another of the same size and it offers to swap them: the covered window comes first for the place you left, marked with two arrows; pick it and the two trade places. Or tick *Swap when you drop a snapped window onto another* and they trade places at once, with or without Snap Assist.
 
 <p align="center"><img src="screenshots/snap-assist-swap.png" width="640" alt="Snap Assist cards after Kate was moved onto Dolphin: Dolphin's card comes first with a round accent badge of two arrows, then Konsole's"></p>
 

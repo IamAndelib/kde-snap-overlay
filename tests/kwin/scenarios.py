@@ -4770,6 +4770,166 @@ def s_swap_offer_groups_on(sb_factory):
         check(active_caption(sb) == "X", "active %s, expected X" % active_caption(sb))
 
 
+# ---- auto swap -------------------------------------------------------------------
+
+AUTO_ON = {"autoSwap": "true"}
+
+
+def _auto_swapped(sb, g, x_from, x_to, what):
+    """After X moved from `x_from` onto Y in `x_to`: Y tiled into `x_from`
+    in KWin's tile, X still in `x_to` and still active, Y above C, one
+    `auto swap` line that took, and no script warnings."""
+    w = wait_for(lambda: (lambda y: y if y["tile"] is not None and near(rect(y["geo"]), zone_rect(g, x_from))
+                          else None)(sb.window("Y")))
+    check(w is not None and near(rect(w["tile"]), zone_rect(g, x_from)), "%s: Y at %s (tile %s), expected KWin's %s"
+          " tile" % (what, sb.window("Y")["geo"], sb.window("Y")["tile"], x_from))
+    x = sb.window("X")
+    check(x["tile"] is not None and near(rect(x["geo"]), zone_rect(g, x_to)), "%s: X at %s, expected still %s"
+          % (what, x["geo"], x_to))
+    check(active_caption(sb) == "X", "%s: active %s, expected X" % (what, active_caption(sb)))
+    check(stacking(sb, "YC").index("Y") > stacking(sb, "YC").index("C"), "%s: Y not raised over C (%s)"
+          % (what, stacking(sb, "YXC")))
+    lines = _auto_swap_lines(sb)
+    check(lines == ["auto swap %s %s tiled" % (x_from, x_to)], "%s: auto swap lines %s" % (what, lines))
+    warnings = script_warnings(sb)
+    check(not warnings, "%s: Qt warnings from the script: %s" % (what, warnings))
+
+
+def _auto_swap_lines(sb):
+    """The script's "auto swap" debugLog lines so far, without the prefix."""
+    mark = "[kde-snap-overlay] "
+    return [line[line.index(mark) + len(mark):].strip() for line in sb.log_text().splitlines()
+            if mark + "auto swap" in line]
+
+
+def _no_auto_swap(sb, g, y_zone, what):
+    """Nothing swapped: Y still in `y_zone`, no `auto swap` line."""
+    time.sleep(0.8)
+    y = sb.window("Y")
+    check(y["tile"] is not None and near(rect(y["geo"]), zone_rect(g, y_zone)), "%s: Y at %s, expected still %s"
+          % (what, y["geo"], y_zone))
+    check(not _auto_swap_lines(sb), "%s: auto swap lines %s" % (what, _auto_swap_lines(sb)))
+
+
+def s_auto_swap_halves_popup(sb_factory):
+    """Auto swap, Snap Assist off: X in the left half dropped on the popup's
+    right half lands on Y, and Y moves into the left half by itself; X keeps
+    the focus and nothing lights."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=AUTO_ON)
+        snap_via_popup(sb, "X", titlebar(sb, "X"), (g[0] + g[2] / 2, 40), "right", "auto-swap-popup")
+        _auto_swapped(sb, g, "left", "right", "popup drop")
+        check(not assist_windows(sb) and not assist_opens(sb), "an assist opened with Snap Assist off")
+
+
+def s_auto_swap_kwin_edge(sb_factory):
+    """Auto swap through KWin's own edge tiling, Snap Assist off."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=AUTO_ON)
+        sb.drag([titlebar(sb, "X"), (g[0] + g[2] - 400, g[1] + 540), (g[0] + g[2] - 1, g[1] + 540)], hold_ms=600)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: KWin did not tile X right (%s)"
+              % sb.window("X")["geo"])
+        _auto_swapped(sb, g, "left", "right", "edge snap")
+
+
+def s_auto_swap_keyboard_with_assist(sb_factory):
+    """Auto swap through Meta+Right with Snap Assist on: the halves swap
+    and, both filled, no assist opens. Meta+Left on X then swaps them
+    back: Y's move was no snap of its own and its zone is known."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=dict(AUTO_ON, snapAssist="true"))
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        _auto_swapped(sb, g, "left", "right", "Meta+Right")
+        time.sleep(0.5)
+        check(not assist_windows(sb) and not assist_opens(sb), "an assist opened: %s" % assist_opens(sb))
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(wait_for(lambda: near(rect(sb.window("Y")["geo"]), zone_rect(g, "right"))
+                       and near(rect(sb.window("X")["geo"]), zone_rect(g, "left"))),
+              "Meta+Left did not swap back: X at %s, Y at %s" % (sb.window("X")["geo"], sb.window("Y")["geo"]))
+        check(_auto_swap_lines(sb)[-1:] == ["auto swap right left tiled"], "lines %s" % _auto_swap_lines(sb))
+
+
+def s_auto_swap_quarters_assist_rest(sb_factory):
+    """Auto swap between quarters with Snap Assist on: X from the bottom-left
+    quarter onto Y in the top-right one; Y moves to the bottom-left, then
+    the assist opens on the two quarters still empty, with C, no swap."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, "bottomLeft", "topRight", config=dict(AUTO_ON, snapAssist="true"))
+        quick_tile(sb, "X", "topRight")
+        _auto_swapped(sb, g, "bottomLeft", "topRight", "quarters")
+        _no_swap(sb, ["topLeft", "bottomRight"], ["C"], "after the auto swap")
+        # Y's move is the script's own, no snap: one assist, X's, stays.
+        time.sleep(0.6)
+        opens = assist_opens(sb)
+        check(len(opens) == 1 and " topRight " in opens[0], "assists opened: %s, expected X's alone" % opens)
+
+
+def s_auto_swap_none(sb_factory):
+    """No auto swap between shapes (X from the left half onto Y in the
+    top-right quarter), from a floating window, or under a keep-above
+    window: Y stays put each time."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, "left", "topRight", config=AUTO_ON)
+        quick_tile(sb, "X", "topRight")
+        _no_auto_swap(sb, g, "topRight", "half onto a quarter")
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=AUTO_ON, x_tiled=False)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile X right")
+        _no_auto_swap(sb, g, "right", "floating X")
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=AUTO_ON)
+        sb.probe("win('Y').keepAbove = true; return 1")
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("X")["geo"]), zone_rect(g, "right")), "setup: Meta+Right did not tile X right")
+        _no_auto_swap(sb, g, "right", "keep-above Y")
+
+
+def s_auto_swap_none_across_monitors(sb_factory):
+    """No auto swap across monitors: X in Virtual-0's right half, sent on to
+    Virtual-1's left half by Meta+Right, lands on Y there; Y stays."""
+    with sb_factory(outputs=2) as sb:
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        sb.open_window("Y", g1[0] + 200, g1[1] + 150, 700, 450)
+        quick_tile(sb, "Y", "left")
+        sb.open_window("X", g0[0] + 200, g0[1] + 150, 700, 450)
+        quick_tile(sb, "X", "right")
+        sb.set_script_config(**AUTO_ON)
+        sb.reconfigure()
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        w = sb.window("X")
+        check(w["output"] == "Virtual-1" and near(rect(w["geo"]), zone_rect(g1, "left")),
+              "setup: Meta+Right did not send X to Virtual-1's left half (%s on %s)" % (w["geo"], w["output"]))
+        _no_auto_swap(sb, g1, "left", "across monitors")
+
+
+def s_auto_swap_groups_on(sb_factory):
+    """With snap groups on: the auto swap brings up no group, and afterwards
+    the swapped pair is a normal group (clicking X brings Y up behind it)."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        _swap_setup(sb, g, config=dict(AUTO_ON, snapGroups="true"))
+        since = len(sb.log_text())
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        _auto_swapped(sb, g, "left", "right", "Meta+Right")
+        time.sleep(0.3)
+        check(not group_raises(sb, since), "the auto swap brought a group up: %s" % group_raises(sb, since))
+        sb.probe("workspace.raiseWindow(win('C')); return 1")
+        check(stacking(sb, "XYC")[-1] == "C", "setup: C is not on top (%s)" % stacking(sb, "XYC"))
+        since = len(sb.log_text())
+        click(sb, *zone_centre(g, "right"))
+        check(wait_for(lambda: stacking(sb, "XYC")[-2:] == ["Y", "X"]),
+              "clicking X did not bring Y up behind it: stacking %s" % stacking(sb, "XYC"))
+        check(group_raises(sb, since), "no group raise logged")
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -4897,6 +5057,13 @@ SCENARIOS = [
     s_swap_offer_none_across_monitors,
     s_swap_offer_built_in,
     s_swap_offer_groups_on,
+    s_auto_swap_halves_popup,
+    s_auto_swap_kwin_edge,
+    s_auto_swap_keyboard_with_assist,
+    s_auto_swap_quarters_assist_rest,
+    s_auto_swap_none,
+    s_auto_swap_none_across_monitors,
+    s_auto_swap_groups_on,
 ]
 
 

@@ -4,6 +4,14 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 ## [Unreleased]
 
+**Changes**
+- **Auto swap:** a new option, *Swap when you drop a snapped window onto another* (off by default, in the *Snapped windows* group). Move a snapped window onto another one of the same size and the two trade places at once, by the popup, KWin's edge tiling or Meta+arrow, with Snap Assist on or off. While it is on you can't stack snapped windows of the same size.
+- **Snap Assist:** the swap offer is now part of Snap Assist rather than an option. With Snap Assist on, moving a snapped window onto another one of the same size always offers that window first for the place you left, marked with two arrows. The *Offer to swap when you drop a snapped window onto another* check box is gone (a `swapOffer` value left in your settings is ignored).
+
+**Under the hood**
+- The stress test's `--swap` mode is gone: every Snap Assist run now includes the swap offer.
+- New real-KWin tests for auto swap.
+
 ## [2.1.1] - 2026-12-08
 
 Snap Assist can offer to swap two snapped windows.

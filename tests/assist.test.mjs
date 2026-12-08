@@ -11,7 +11,7 @@ const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, swapPartner, swapFirst, isKeyboardSnap,' +
-    ' isAssistCandidate, assistOrder, assistBadges, screenLabel, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
+    ' isAssistCandidate, isTileable, assistOrder, assistBadges, screenLabel, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
     ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone }')()
 
 test('zonesOverlap: topology of the quick tiles', () => {
@@ -230,6 +230,21 @@ test('isAssistCandidate: a plain window on this output and desktop, nothing else
     assert.equal(Logic.isAssistCandidate(otherFull, { output, desktop, snapped, occupied: [otherFull] }), false)
     const missing = mk({}); delete missing.resizeable
     assert.equal(Logic.isAssistCandidate(missing, ctx), false)
+})
+
+test('isTileable: a live normal resizable window, not fullscreen, in the taskbar and the switcher', () => {
+    const mk = (o) => Object.assign({ normalWindow: true, resizeable: true, fullScreen: false,
+        skipTaskbar: false, skipSwitcher: false }, o)
+    assert.equal(Logic.isTileable(mk({})), true)
+    // Minimized or elsewhere is not its question.
+    assert.equal(Logic.isTileable(mk({ minimized: true })), true)
+    for (const o of [{ normalWindow: false }, { resizeable: false }, { fullScreen: true }, { skipTaskbar: true },
+        { skipSwitcher: true }, { deleted: true }]) {
+        assert.equal(Logic.isTileable(mk(o)), false, JSON.stringify(o))
+    }
+    const missing = mk({}); delete missing.normalWindow
+    assert.equal(Logic.isTileable(missing), false)
+    assert.equal(Logic.isTileable(null), false)
 })
 
 // Windows for the wider scopes: two outputs, each with its own current desktop.

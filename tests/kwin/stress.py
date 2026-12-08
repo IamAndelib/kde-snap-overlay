@@ -214,7 +214,7 @@ class Run:
         self.serial = 0
         self.steps = []          # the step log
         self.pos = 0             # kwin.log read up to here
-        self.config = {"snapAssist": True, "snapAssistScope": 0, "snapAssistMinimized": False}
+        self.config = {"snapAssist": True, "snapAssistScope": 0, "snapAssistMinimized": False, "autoSwap": False}
         # (log offset from which it applies, config, offset from which it
         # applies to an offer: see config_at)
         self.configs = [(0, dict(self.config), 0)]
@@ -284,6 +284,9 @@ class Run:
             where, at = at, at + len(line)
             if bad_line(line):
                 self.sticky.append("kwin.log: " + line.strip()[:400])
+            if "[kde-snap-overlay] auto swap " in line:
+                self.stats["auto swap" if line.rstrip().endswith(" tiled") else "auto swap refused"] += 1
+                continue
             m = OPEN_RE.search(line)
             if m:
                 self.on_open(m.groups(), where)
@@ -1168,9 +1171,13 @@ class Run:
     def a_reconfigure(self, world, u):
         # Mostly on: off now and then, and back on soon after.
         on = u[1] >= (0.15 if self.config["snapAssist"] else 0.2)
-        cfg = {"snapAssist": on, "snapAssistScope": int(u[2] * 4), "snapAssistMinimized": u[3] < 0.5}
+        # Auto swap now and then: a snap onto a same-shape window then moves
+        # that window into the zone left (counted: "auto swap").
+        cfg = {"snapAssist": on, "snapAssistScope": int(u[2] * 4), "snapAssistMinimized": u[3] < 0.5,
+               "autoSwap": u[4] < 0.3}
         self.sb.set_script_config(snapAssist="true" if on else "false", snapAssistScope=str(cfg["snapAssistScope"]),
-                                  snapAssistMinimized="true" if cfg["snapAssistMinimized"] else "false")
+                                  snapAssistMinimized="true" if cfg["snapAssistMinimized"] else "false",
+                                  autoSwap="true" if cfg["autoSwap"] else "false")
         self.sb.reconfigure()
         # It applies from the watcher's "fired" line on (to an offer from its
         # "ready" line: config_at): our configChanged
