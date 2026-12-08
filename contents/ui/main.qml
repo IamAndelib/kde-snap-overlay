@@ -68,6 +68,7 @@ PlasmaCore.Dialog {
             cancelSnap()
             endAssist("setting")
             lastQuickZones = ({})
+            maximizedFromZones = ({})
         } else if (!assistWasOn) {
             rememberQuickZones()
         } else {
@@ -267,6 +268,9 @@ PlasmaCore.Dialog {
     // order, Logic.assistOrder) with each one's badges (Logic.assistBadges,
     // one list per window, same order), and those placed so far, in order.
     property bool assistActive: false
+    // Escape closes the assist (a global shortcut held only meanwhile; see
+    // releaseAssistEscape).
+    property bool assistEscapeHeld: false
     property var assistScreen: null
     property var assistDesktop: null
     property var assistSnapped: null
@@ -315,6 +319,13 @@ PlasmaCore.Dialog {
     // Assist is on (a window not listed has none): a tile change outside a
     // drag is a snap only when it changes the zone.
     property var lastQuickZones: ({})
+    // The quick zone each window was maximized from, by internalId, while
+    // it is maximized and until the app confirms the restore (Snap Assist
+    // on only): going back into it without a drag is a restore, not a snap.
+    property var maximizedFromZones: ({})
+    // Windows KWin is announcing (onWindowAdded), until the next pass of
+    // the event loop: tiled meanwhile, they were not snapped.
+    property var windowsBeingAdded: []
 
     // ---- Snap groups state ----
     // While snapGroups is on, each quick-tiled window's stackingOrderChanged
@@ -427,7 +438,7 @@ PlasmaCore.Dialog {
     // windowRemoved: a window closed mid-drag (before the move ever
     // finishes) must not leave the popup and poll stuck.
     function startup() {
-        connectSignal(Workspace, "windowAdded", connectWindow)
+        connectSignal(Workspace, "windowAdded", onWindowAdded)
         connectSignal(Workspace, "windowRemoved", onWindowRemoved)
         connectSignal(Workspace, "currentDesktopChanged", onDesktopChanged)
         // Snap Assist ends on a focus change to a window it did not place
@@ -530,6 +541,22 @@ PlasmaCore.Dialog {
         dragScreen = screen
     }
 
+    // KWin announces a new window (windowAdded) after placing and
+    // activating it (Workspace::addWaylandWindow). Until the next pass of the
+    // event loop it is "being added": another script putting it into its
+    // tile meanwhile (Window Geometry Restore reopening an app, in its own
+    // windowAdded handler, before or after ours as the scripts' load order
+    // has it) is no snap. A key press can't come in between.
+    function onWindowAdded(window) {
+        windowsBeingAdded.push(window)
+        Qt.callLater(windowsAdded)
+        connectWindow(window)
+    }
+
+    function windowsAdded() {
+        windowsBeingAdded = []
+    }
+
     function connectWindow(window) {
         try {
             // Snap groups: a window KWin maps without activating it goes
@@ -591,6 +618,12 @@ PlasmaCore.Dialog {
             connectSignal(window, "requestedTileChanged", function() {
                 syncGroupHook(window)
                 onTileRequested(window)
+            })
+            connectSignal(window, "maximizedAboutToChange", function(mode) {
+                onMaximizeRequested(window, mode)
+            })
+            connectSignal(window, "maximizedChanged", function() {
+                onMaximizeConfirmed(window)
             })
             // Snap Assist: a window it placed reaching its tile.
             connectSignal(window, "frameGeometryChanged", function() {
@@ -977,6 +1010,7 @@ PlasmaCore.Dialog {
         }
         try {
             delete lastQuickZones[windowKey(window)]
+            delete maximizedFromZones[windowKey(window)]
             dropGroupHook(windowKey(window))
         } catch (e) {
             // Nothing remembered for it.
@@ -1027,6 +1061,7 @@ PlasmaCore.Dialog {
         if (debugLog) {
             console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
                 "lastQuickZones=" + Object.keys(lastQuickZones).length,
+                "maximizedFromZones=" + Object.keys(maximizedFromZones).length,
                 "groupHooks=" + Object.keys(groupHooks).length, "assistWindows=" + assistWindows.length,
                 "assistBadges=" + assistBadges.length,
                 "assistPlaced=" + assistPlaced.length, "assistExcluded=" + assistExcluded.length,
@@ -1174,6 +1209,13 @@ PlasmaCore.Dialog {
         }
         var previous = lastQuickZones[windowKey(window)] || ""
         var zone = rememberQuickZone(window)
+        // Back in the very tile it was maximized from (same monitor and
+        // desktop), not just a zone of the same name.
+        var from = maximizedFromZones[windowKey(window)]
+        var maximizedFrom = from && window.tile === from.tile ? from.zone : ""
+        if (zone !== "") {
+            delete maximizedFromZones[windowKey(window)]
+        }
         if (assistOwnTileChange) {
             return
         }
@@ -1184,8 +1226,71 @@ PlasmaCore.Dialog {
             // it, a script tiled it): the zones are worked out again.
             refreshAssist()
         }
-        if (!dragging && Logic.isKeyboardSnap(previous, zone)) {
+        var opening = windowsBeingAdded.indexOf(window) >= 0
+        if (!dragging && !opening && Logic.isKeyboardSnap(previous, zone, maximizedFrom)) {
             onSnap(window, "kwin", [])
+        } else if (!dragging && zone !== "" && zone !== previous && debugLog) {
+            console.info("[kde-snap-overlay] " + (opening ? "tiled as it opened"
+                : "back in the zone it was maximized from") + ", not a snap")
+        }
+    }
+
+    // A maximize (any mode) of a window in a quick tile: KWin announces it
+    // while the window still has its tile, then drops the tile
+    // (XdgToplevelWindow::maximize, docs/kwin-notes.md). Its tile and zone
+    // are kept, so another script putting it back there on restore is no
+    // snap. A change between maximize modes (no tile by then) keeps them.
+    // The restore itself (mode 0) coming from KWin tiling the window
+    // (Meta+arrow, a drag into a tile: Tile::manage lists the window in the
+    // tile, then Window::requestTile unmaximizes it) is the user's snap, so
+    // the kept tile goes: Meta+arrow back into it opens the assist as ever.
+    function onMaximizeRequested(window, mode) {
+        if (!snapAssist) {
+            return
+        }
+        var key = windowKey(window)
+        if (mode === 0) {
+            var from = maximizedFromZones[key]
+            if (from && tileLists(from.tile, window)) {
+                delete maximizedFromZones[key]
+            }
+            return
+        }
+        var zone = quickZoneOf(window)
+        if (zone !== "") {
+            maximizedFromZones[key] = { zone: zone, tile: window.tile }
+        }
+    }
+
+    // Whether KWin's `tile` lists `window` (Tile.windows); false for a tile
+    // gone with its monitor.
+    function tileLists(tile, window) {
+        try {
+            var listed = tile ? tile.windows : null
+            for (var i = 0; listed && i < listed.length; i++) {
+                if (listed[i] === window) {
+                    return true
+                }
+            }
+        } catch (e) {
+        }
+        return false
+    }
+
+    // The app confirmed a maximize change. Restored: the tile is forgotten,
+    // so a later Meta+arrow back there is a snap again. Only after the
+    // event loop's next pass, and only if it is still restored: a script
+    // putting it back on restore does so then (Qt.callLater from
+    // maximizedAboutToChange(0), queued before this), and an X11 window
+    // confirms within the maximize call itself (X11Window::maximize), also
+    // in a change between maximize modes, which restores on the way.
+    function onMaximizeConfirmed(window) {
+        if (!window.maximizeMode && maximizedFromZones[windowKey(window)]) {
+            Qt.callLater(function () {
+                if (!window.maximizeMode) {
+                    delete maximizedFromZones[windowKey(window)]
+                }
+            })
         }
     }
 
@@ -1350,6 +1455,7 @@ PlasmaCore.Dialog {
             assistWindows = offer.windows
             assistFocusTop = Workspace.activeWindow ? layerTop(Workspace.activeWindow) : null
             assistActive = true
+            assistEscapeHeld = true
             if (debugLog) {
                 console.info("[kde-snap-overlay] assist open", source, zone,
                     "zones=" + offer.empty.map(function (z) { return z.id }).join(","),
@@ -1570,6 +1676,18 @@ PlasmaCore.Dialog {
     // window placed that is still shown there (activating a minimized one
     // would unminimize it, one on another desktop switch to it). State is
     // cleared first, so that activation is no focus change to react to.
+    // Escape is let go a pass after the assist ends, unless one opened
+    // again meanwhile (a new snap replaces an open assist within one call,
+    // openAssist): the Escape handler then stays. Destroying it and making
+    // a new one in the same pass would let the old one's late removal
+    // (deleteLater, then KGlobalAccel's setInactive for the same name)
+    // unregister the key under the new one (docs/kwin-notes.md).
+    function releaseAssistEscape() {
+        if (!assistActive) {
+            assistEscapeHeld = false
+        }
+    }
+
     function endAssist(reason) {
         if (!assistActive) {
             return
@@ -1588,6 +1706,7 @@ PlasmaCore.Dialog {
         }) : []
         var last = shown.length > 0 ? shown[shown.length - 1] : null
         assistActive = false
+        Qt.callLater(releaseAssistEscape)
         assistScreen = null
         assistDesktop = null
         assistSnapped = null
@@ -1975,6 +2094,22 @@ PlasmaCore.Dialog {
                 badges: popup.assistBadges
                 onPicked: function (window, zoneId) { popup.placeInZone(window, zoneId) }
                 onDismissed: popup.endAssist("click")
+            }
+        }
+
+        // Escape closes Snap Assist, nothing activated. Its windows never take
+        // the keyboard focus, so Escape is a global shortcut, and one that
+        // exists only while the assist is open: the rest of the time Escape
+        // reaches the apps. KGlobalAccel keeps the entry, inactive, once it
+        // goes (docs/kwin-notes.md), so it can be rebound in System Settings.
+        Instantiator {
+            active: popup.assistEscapeHeld
+            model: 1
+            delegate: ShortcutHandler {
+                name: "KDE Snap Overlay: Close Snap Assist"
+                text: "KDE Snap Overlay: Close Snap Assist"
+                sequence: "Escape"
+                onActivated: if (popup.assistActive) popup.endAssist("escape")
             }
         }
 
