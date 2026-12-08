@@ -4486,7 +4486,8 @@ def s_group_no_raise_on_side_effects(sb_factory):
 
 # ---- the swap offer ---------------------------------------------------------------
 
-SWAP_ON = {"snapAssist": "true", "swapOffer": "true"}
+# The swap offer is part of Snap Assist, with no setting of its own.
+SWAP_ON = ASSIST_ON
 
 
 def _swap_setup(sb, g, x_zone="left", y_zone="right", config=SWAP_ON, x_tiled=True):
@@ -4665,8 +4666,9 @@ def s_swap_offer_other_cards_follow(sb_factory):
 
 
 def s_swap_offer_needs_snap_assist(sb_factory):
-    """The swap offer is part of Snap Assist: with it on and Snap Assist
-    off, Meta+Right puts X over Y and nothing lights."""
+    """The swap offer is part of Snap Assist: with Snap Assist off (an old
+    swapOffer=true changes nothing), Meta+Right puts X over Y and nothing
+    lights."""
     with sb_factory(outputs=1) as sb:
         g = screen_of(sb, "Virtual-0")
         _swap_setup(sb, g, config={"swapOffer": "true"})
@@ -4735,15 +4737,17 @@ def s_swap_offer_none_across_monitors(sb_factory):
         check(not _badge_on(sb, aw["right"], 1, 0), "Y's card has the swap badge")
 
 
-def s_swap_offer_off_by_default(sb_factory):
-    """The swap offer is off by default: with Snap Assist alone on,
-    Meta+Right onto Y opens the plain assist, C first, no badge."""
+def s_swap_offer_built_in(sb_factory):
+    """The swap offer is built into Snap Assist: with Snap Assist on and an
+    old swapOffer=false left in kwinrc, Meta+Right onto Y offers Y first,
+    with the badge, though C is more recent."""
     with sb_factory(outputs=1) as sb:
         g = screen_of(sb, "Virtual-0")
-        _swap_setup(sb, g, config=ASSIST_ON)
+        _swap_setup(sb, g, config=dict(ASSIST_ON, swapOffer="false"))
         sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
-        aw = _no_swap(sb, ["left"], ["C", "Y"], "swapOffer unset")
-        check(not _badge_on(sb, aw["left"], 2, 0) and not _badge_on(sb, aw["left"], 2, 1), "a card has the swap badge")
+        aw = _swap_offered(sb, g, ["left"], ["Y", "C"], "Snap Assist alone")
+        check(_badge_on(sb, aw["left"], 2, 0) and not _badge_on(sb, aw["left"], 2, 1),
+              "the swap badge is not on Y's card alone")
 
 
 def s_swap_offer_groups_on(sb_factory):
@@ -4891,7 +4895,7 @@ SCENARIOS = [
     s_swap_offer_none_half_to_quarter,
     s_swap_offer_none_from_floating,
     s_swap_offer_none_across_monitors,
-    s_swap_offer_off_by_default,
+    s_swap_offer_built_in,
     s_swap_offer_groups_on,
 ]
 

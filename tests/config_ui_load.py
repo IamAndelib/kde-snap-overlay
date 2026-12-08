@@ -23,8 +23,7 @@ CARD_IDS = ["columns", "rows", "quadrants", "leftHalfRightQuarters",
             "rightHalfLeftQuarters", "topHalfBottomQuarters", "bottomHalfTopQuarters"]
 SLOTS = 7
 # The options that only matter with Snap Assist on.
-DEPENDS_ON_SNAP_ASSIST = ["label_snapAssistScope", "kcfg_snapAssistScope", "kcfg_snapAssistMinimized",
-                          "kcfg_swapOffer"]
+DEPENDS_ON_SNAP_ASSIST = ["label_snapAssistScope", "kcfg_snapAssistScope", "kcfg_snapAssistMinimized"]
 MAX_HEIGHT = 700  # px, the form's size hint; one column of six groups was about 960
 ROOT = os.environ.get("KSO_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

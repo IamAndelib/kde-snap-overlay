@@ -126,9 +126,6 @@ PlasmaCore.Dialog {
     readonly property bool snapAssist: readSetting("snapAssist", false)
     readonly property int snapAssistScope: Logic.clampNumber(readSetting("snapAssistScope", 0), 0, 0, 3)
     readonly property bool snapAssistMinimized: readSetting("snapAssistMinimized", false)
-    // Part of Snap Assist: a window snapped from one zone onto another of
-    // the same shape offers the window it covers for the zone it left.
-    readonly property bool swapOffer: readSetting("swapOffer", false)
     // Snap groups: a snapped window brought up brings up the windows
     // snapped beside it on that screen, raised behind it. Opt in, off by
     // default.
@@ -1341,9 +1338,8 @@ PlasmaCore.Dialog {
     // KWin's quick tiles now. Only the visible top layer occupies its zone
     // (Logic.topLayer): the snapped window, then each quick-tiled window on
     // the desktop and not minimized that no window above it overlaps. A
-    // covered window is offered like any other. With the swap offer on, a
-    // snap from `fromZone` ("" for none) puts that zone and the window to
-    // swap first (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
+    // covered window is offered like any other. A snap from `fromZone` ("" for
+    // none) puts that zone and the window to swap first (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone) {
         // The tiled windows, each with the zone of its own tile, else the
         // first tile listing it (defensive: KWin lists a window in one tile
@@ -1395,7 +1391,7 @@ PlasmaCore.Dialog {
                 offered.push(order[n])
             }
         }
-        var partner = swapOffer && fromZone ? Logic.swapPartner(fromZone, snappedZone, tiled, occupiedZones) : null
+        var partner = fromZone ? Logic.swapPartner(fromZone, snappedZone, tiled, occupiedZones) : null
         var swap = Logic.swapFirst(Logic.assistZones(source, snappedZone, cardZones, occupiedZones),
             Logic.assistOrder(offered, ctx), fromZone, partner)
         var zones = swap.zones

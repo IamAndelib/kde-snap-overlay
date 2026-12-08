@@ -90,7 +90,7 @@ END_RE = re.compile(r"\[kde-snap-overlay\] assist end (\S+)")
 PLACE_RE = re.compile(r"\[kde-snap-overlay\] assist place (\S+) (tiled|refused)")
 OFFER_MARK = "[kde-snap-overlay] assist offer "
 # The empty zones of each offer in its order: the first holds the cards
-# (with --swap, the zone the snapped window left comes first).
+# (with a swap offer, the zone the snapped window left comes first).
 ZONES_RE = re.compile(r"\[kde-snap-overlay\] assist zones (\S*)")
 SIZES_RE = re.compile(r"\[kde-snap-overlay\] sizes (\S+) ((?:\w+=\d+ ?)+)")
 GROUP_RE = re.compile(r"\[kde-snap-overlay\] group raise (.+) \+ (\d+)\s*$")
@@ -1316,17 +1316,15 @@ def run_one(seed, args):
     if per_output:
         windows["PerOutputVirtualDesktops"] = "true"
     plugins = {"diminactiveEnabled": "true"} if args.dim else {}
-    setup = "%d output%s, %d desktops%s%s%s%s%s" % (args.outputs, "s" if args.outputs > 1 else "", args.desktops,
+    setup = "%d output%s, %d desktops%s%s%s%s" % (args.outputs, "s" if args.outputs > 1 else "", args.desktops,
                                                    ", per output" if per_output else "", ", FFM" if args.ffm else "",
                                                    ", Dim Inactive" if args.dim else "",
-                                                   ", groups" if args.groups else "", ", swap" if args.swap else "")
+                                                   ", groups" if args.groups else "")
     what = "endurance %d" % args.endurance if args.endurance else "%d steps" % args.steps
     t = time.time()
     config = {"snapAssist": "true"}
     if args.groups:
         config["snapGroups"] = "true"
-    if args.swap:
-        config["swapOffer"] = "true"
     sb = Sandbox(outputs=args.outputs, desktops=args.desktops, windows_config=windows, plugins=plugins,
                  script_config=config, keep=True)
     run = None
@@ -1364,7 +1362,7 @@ def run_one(seed, args):
              "".join(" " + f for f in (("--outputs %d" % args.outputs) if args.outputs != 1 else "",
                                        ("--desktops %d" % args.desktops) if args.desktops != 2 else "",
                                        "--ffm" if args.ffm else "", "--dim" if args.dim else "",
-                                       "--groups" if args.groups else "", "--swap" if args.swap else "") if f),
+                                       "--groups" if args.groups else "") if f),
              sb.root, "\n".join(log)), flush=True)
     return False
 
@@ -1379,8 +1377,6 @@ def main():
     ap.add_argument("--ffm", action="store_true", help="focus follows mouse")
     ap.add_argument("--dim", action="store_true", help="KWin's Dim Inactive effect on")
     ap.add_argument("--groups", action="store_true", help="snap groups on (Bring up snapped windows together)")
-    ap.add_argument("--swap", action="store_true", help="the swap offer on (Offer to swap when you drop a snapped "
-                    "window onto another)")
     ap.add_argument("--endurance", type=int, metavar="N", default=0,
                     help="N assist cycles, then N window open/close cycles, recording KWin's memory and the"
                          " script's bookkeeping every %d (instead of random steps)" % ENDURANCE_EVERY)
