@@ -3163,10 +3163,11 @@ def sleep_until(t):
 
 def assist_lines(sb, since):
     """The script's "assist ..." debugLog lines (open, end, place, skipped;
-    not the offers) logged after offset `since`, without the prefix."""
+    not the offers, nor the zones logged with each) logged after offset
+    `since`, without the prefix."""
     mark = "[kde-snap-overlay] assist "
     return [line[line.find(mark) + len(mark):].strip() for line in sb.log_text()[since:].splitlines()
-            if mark in line and mark + "offer" not in line]
+            if mark in line and mark + "offer" not in line and mark + "zones" not in line]
 
 
 def chain_snaps(sb, keys, gap_ms):
