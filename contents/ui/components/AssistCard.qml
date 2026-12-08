@@ -104,17 +104,8 @@ Item {
                     PathMove { x: swapBadge.u * 7; y: swapBadge.u * 2.5 }
                     PathLine { x: swapBadge.u * 9; y: swapBadge.u * 4.5 }
                     PathLine { x: swapBadge.u * 7; y: swapBadge.u * 6.5 }
-                }
-
-                ShapePath {
-                    strokeColor: Kirigami.Theme.highlightedTextColor
-                    strokeWidth: Math.max(1.5, swapBadge.u * 0.9)
-                    fillColor: "transparent"
-                    capStyle: ShapePath.RoundCap
-                    joinStyle: ShapePath.RoundJoin
-
                     // Lower arrow, pointing left.
-                    startX: swapBadge.u * 9; startY: swapBadge.u * 7.5
+                    PathMove { x: swapBadge.u * 9; y: swapBadge.u * 7.5 }
                     PathLine { x: swapBadge.u * 3; y: swapBadge.u * 7.5 }
                     PathMove { x: swapBadge.u * 5; y: swapBadge.u * 5.5 }
                     PathLine { x: swapBadge.u * 3; y: swapBadge.u * 7.5 }

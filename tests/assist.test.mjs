@@ -345,7 +345,7 @@ test('the swap badge: drawn arrows in the pills\' colours, on the partner\'s car
     assert.match(badge, /^\s*color: Kirigami\.Theme\.highlightColor$/m, 'badge fill')
     assert.match(badge, /^\s*border\.color: colorHelper\.getBorderColor\(color\)$/m, 'the pills\' border')
     const strokes = [...badge.matchAll(/^\s*strokeColor: (.*)$/gm)].map((m) => m[1])
-    assert.deepEqual(strokes, ['Kirigami.Theme.highlightedTextColor', 'Kirigami.Theme.highlightedTextColor'], 'two arrows')
+    assert.deepEqual(strokes, ['Kirigami.Theme.highlightedTextColor'], 'the arrows\' stroke')
     const assist = readFileSync(ROOT + '/contents/ui/components/SnapAssist.qml', 'utf8')
     assert.match(assist, /^\s*swap: modelData === assist\.partner$/m, 'the partner\'s card')
     assert.match(assist, /^\s*swap: assist\.dragWindow !== null && assist\.dragWindow === assist\.partner$/m, 'its dragged copy')
