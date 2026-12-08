@@ -90,7 +90,7 @@ END_RE = re.compile(r"\[kde-snap-overlay\] assist end (\S+)")
 PLACE_RE = re.compile(r"\[kde-snap-overlay\] assist place (\S+) (tiled|refused)")
 OFFER_MARK = "[kde-snap-overlay] assist offer "
 # The empty zones of each offer in its order: the first holds the cards
-# (with --swap, the zone the snapped window left comes first).
+# (with a swap offer, the zone the snapped window left comes first).
 ZONES_RE = re.compile(r"\[kde-snap-overlay\] assist zones (\S*)")
 SIZES_RE = re.compile(r"\[kde-snap-overlay\] sizes (\S+) ((?:\w+=\d+ ?)+)")
 GROUP_RE = re.compile(r"\[kde-snap-overlay\] group raise (.+) \+ (\d+)\s*$")
@@ -214,7 +214,7 @@ class Run:
         self.serial = 0
         self.steps = []          # the step log
         self.pos = 0             # kwin.log read up to here
-        self.config = {"snapAssist": True, "snapAssistScope": 0, "snapAssistMinimized": False}
+        self.config = {"snapAssist": True, "snapAssistScope": 0, "snapAssistMinimized": False, "autoSwap": False}
         # (log offset from which it applies, config, offset from which it
         # applies to an offer: see config_at)
         self.configs = [(0, dict(self.config), 0)]
@@ -284,6 +284,9 @@ class Run:
             where, at = at, at + len(line)
             if bad_line(line):
                 self.sticky.append("kwin.log: " + line.strip()[:400])
+            if "[kde-snap-overlay] auto swap " in line:
+                self.stats["auto swap" if line.rstrip().endswith(" tiled") else "auto swap refused"] += 1
+                continue
             m = OPEN_RE.search(line)
             if m:
                 self.on_open(m.groups(), where)
@@ -1168,9 +1171,13 @@ class Run:
     def a_reconfigure(self, world, u):
         # Mostly on: off now and then, and back on soon after.
         on = u[1] >= (0.15 if self.config["snapAssist"] else 0.2)
-        cfg = {"snapAssist": on, "snapAssistScope": int(u[2] * 4), "snapAssistMinimized": u[3] < 0.5}
+        # Auto swap now and then: a snap onto a same-shape window then moves
+        # that window into the zone left (counted: "auto swap").
+        cfg = {"snapAssist": on, "snapAssistScope": int(u[2] * 4), "snapAssistMinimized": u[3] < 0.5,
+               "autoSwap": u[4] < 0.3}
         self.sb.set_script_config(snapAssist="true" if on else "false", snapAssistScope=str(cfg["snapAssistScope"]),
-                                  snapAssistMinimized="true" if cfg["snapAssistMinimized"] else "false")
+                                  snapAssistMinimized="true" if cfg["snapAssistMinimized"] else "false",
+                                  autoSwap="true" if cfg["autoSwap"] else "false")
         self.sb.reconfigure()
         # It applies from the watcher's "fired" line on (to an offer from its
         # "ready" line: config_at): our configChanged
@@ -1316,17 +1323,15 @@ def run_one(seed, args):
     if per_output:
         windows["PerOutputVirtualDesktops"] = "true"
     plugins = {"diminactiveEnabled": "true"} if args.dim else {}
-    setup = "%d output%s, %d desktops%s%s%s%s%s" % (args.outputs, "s" if args.outputs > 1 else "", args.desktops,
+    setup = "%d output%s, %d desktops%s%s%s%s" % (args.outputs, "s" if args.outputs > 1 else "", args.desktops,
                                                    ", per output" if per_output else "", ", FFM" if args.ffm else "",
                                                    ", Dim Inactive" if args.dim else "",
-                                                   ", groups" if args.groups else "", ", swap" if args.swap else "")
+                                                   ", groups" if args.groups else "")
     what = "endurance %d" % args.endurance if args.endurance else "%d steps" % args.steps
     t = time.time()
     config = {"snapAssist": "true"}
     if args.groups:
         config["snapGroups"] = "true"
-    if args.swap:
-        config["swapOffer"] = "true"
     sb = Sandbox(outputs=args.outputs, desktops=args.desktops, windows_config=windows, plugins=plugins,
                  script_config=config, keep=True)
     run = None
@@ -1364,7 +1369,7 @@ def run_one(seed, args):
              "".join(" " + f for f in (("--outputs %d" % args.outputs) if args.outputs != 1 else "",
                                        ("--desktops %d" % args.desktops) if args.desktops != 2 else "",
                                        "--ffm" if args.ffm else "", "--dim" if args.dim else "",
-                                       "--groups" if args.groups else "", "--swap" if args.swap else "") if f),
+                                       "--groups" if args.groups else "") if f),
              sb.root, "\n".join(log)), flush=True)
     return False
 
@@ -1379,8 +1384,6 @@ def main():
     ap.add_argument("--ffm", action="store_true", help="focus follows mouse")
     ap.add_argument("--dim", action="store_true", help="KWin's Dim Inactive effect on")
     ap.add_argument("--groups", action="store_true", help="snap groups on (Bring up snapped windows together)")
-    ap.add_argument("--swap", action="store_true", help="the swap offer on (Offer to swap when you drop a snapped "
-                    "window onto another)")
     ap.add_argument("--endurance", type=int, metavar="N", default=0,
                     help="N assist cycles, then N window open/close cycles, recording KWin's memory and the"
                          " script's bookkeeping every %d (instead of random steps)" % ENDURANCE_EVERY)

@@ -700,9 +700,7 @@ function assistOnDesktop(w, desktop) {
  * @returns {boolean}
  */
 function isAssistCandidate(w, ctx) {
-    if (!w || w.deleted || w === ctx.snapped || ctx.occupied.indexOf(w) >= 0) return false;
-    if (!w.normalWindow || !w.resizeable || w.fullScreen ||
-            w.skipTaskbar || w.skipSwitcher) return false;
+    if (!w || w === ctx.snapped || ctx.occupied.indexOf(w) >= 0 || !isTileable(w)) return false;
     if (w.minimized && !ctx.includeMinimized) return false;
     var scope = ctx.scope || 0;
     if (scope === 3) return true;
@@ -712,6 +710,18 @@ function isAssistCandidate(w, ctx) {
         return assistOnDesktop(w, current);
     }
     return w.output === ctx.output && assistOnDesktop(w, ctx.desktop);
+}
+
+// A window Snap Assist may offer and auto swap may move, wherever it is: a
+// live normal window that can be resized, not fullscreen, not skipping the
+// taskbar or the switcher.
+/**
+ * @param {AssistWindow} w
+ * @returns {boolean}
+ */
+function isTileable(w) {
+    return !!w && !w.deleted && !!w.normalWindow && !!w.resizeable && !w.fullScreen &&
+        !w.skipTaskbar && !w.skipSwitcher;
 }
 
 // The offered windows, those here (this screen, its current desktop, not

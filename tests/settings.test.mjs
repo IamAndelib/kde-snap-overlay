@@ -205,17 +205,10 @@ test('the Snap Assist scope is a drop-down of the four scopes, the minimized opt
         && at('kcfg_snapAssistMinimized') < at('debugGroup'), 'both sit in the Snap Assist group, after its check box')
 })
 
-test('the swap offer: a check box in the Snap Assist group, after the minimized option, off by default', () => {
-    assert.equal(entries.swapOffer?.type, 'Bool')
-    assert.equal(entries.swapOffer.def, 'false')
-    const box = widgetBlock('kcfg_swapOffer')
-    assert.ok(box, 'kcfg_swapOffer')
-    assert.match(box, /^<widget class="QCheckBox"/)
-    assert.equal(prop(box, 'text'), 'Offer to swap when you drop a snapped window onto another')
-    const at = (n) => ui.indexOf(`name="${n}"`)
-    assert.ok(at('kcfg_snapAssistMinimized') < at('kcfg_swapOffer') && at('kcfg_swapOffer') < at('snapGroupsGroup'),
-        'in the Snap Assist group, under Include minimized windows')
-    assert.match(qml, /readonly property bool swapOffer: readSetting\("swapOffer", false\)/)
+test('the swap offer is part of Snap Assist, with no setting of its own', () => {
+    assert.equal(entries.swapOffer, undefined, 'no swapOffer entry')
+    assert.doesNotMatch(ui, /swapOffer/, 'no check box')
+    assert.doesNotMatch(qml, /swapOffer/, 'not read by the script')
 })
 
 test('snap groups: a check box in its own Snapped windows group, after Snap Assist', () => {
@@ -234,6 +227,22 @@ test('snap groups: a check box in its own Snapped windows group, after Snap Assi
         && at('kcfg_snapGroups') < at('debugGroup'), 'after the Snap Assist group, before Troubleshooting')
     assert.match(qml, /readonly property bool snapGroups: readSetting\("snapGroups", false\)/)
     assert.match(guide, /Bring up snapped windows together/)
+})
+
+test('auto swap: a check box in the Snapped windows group, after snap groups, off by default, never greyed out', () => {
+    assert.equal(entries.autoSwap?.type, 'Bool')
+    assert.equal(entries.autoSwap.def, 'false')
+    const box = widgetBlock('kcfg_autoSwap')
+    assert.ok(box, 'kcfg_autoSwap')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), 'Auto swap windows snapped into the same zone')
+    assert.doesNotMatch(box, /name="enabled"/, 'works with Snap Assist off')
+    assert.doesNotMatch(ui, /<receiver>kcfg_autoSwap<\/receiver>/, 'not tied to Snap Assist')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('snapGroupsGroup') < at('kcfg_snapGroups') && at('kcfg_snapGroups') < at('kcfg_autoSwap')
+        && at('kcfg_autoSwap') < at('debugGroup'), 'in the Snapped windows group, under snap groups')
+    assert.match(qml, /readonly property bool autoSwap: readSetting\("autoSwap", false\)/)
+    assert.match(guide, /Auto swap windows snapped into the same zone/)
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {

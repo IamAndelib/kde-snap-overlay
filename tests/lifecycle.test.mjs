@@ -46,7 +46,7 @@ const fns = extract(qml)
 // QML binding yields.
 const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'peekHeight', 'shadowClearance',
-    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'swapOffer', 'snapGroups']
+    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps']
 const BINDINGS = ['grid']
 function extractSettings(src) {
     const found = {}
@@ -3023,8 +3023,8 @@ test('the zone a window was maximized from: kept through a mode change, forgotte
 
 // Y in the right half, X in the left half, C floating above Y and X on top
 // of all (the most recent). No assist open. `config`: the settings besides
-// Snap Assist (the swap offer on unless given).
-function sideBySide(config = { swapOffer: true }) {
+// Snap Assist.
+function sideBySide(config = {}) {
     const env = assistSetup({ config })
     const [y, c, x] = [addWindow(env), addWindow(env), addWindow(env)]
     keySnap(env, y, 'right')
@@ -3077,20 +3077,20 @@ test('swap offer: a drop on the popup, the zone left lit even where the card has
         assert.equal(st(env, 'assistPartner'), y)
     }
     // Right half + left quarters: the left half wins over the card's quarters.
-    for (const swapOffer of [true, false]) {
-        const { env, x, y, c } = sideBySide({ swapOffer, layoutSlot4: 4 })
+    {
+        const { env, x, y, c } = sideBySide({ layoutSlot4: 4 })
         hoverCard(env, x, 3, 'right')
         env.placeInTile(x, null)
         finish(x)
         fireCommit(env)
         settle(env)
-        assert.deepEqual(emptyIds(env), swapOffer ? ['left'] : ['topLeft', 'bottomLeft'], 'swapOffer ' + swapOffer)
-        assert.deepEqual(st(env, 'assistWindows'), swapOffer ? [y, c] : [c, y], 'swapOffer ' + swapOffer)
+        assert.deepEqual(emptyIds(env), ['left'])
+        assert.deepEqual(st(env, 'assistWindows'), [y, c])
     }
 })
 
 test('swap offer: quarters, the quarter left first and the other empty ones after it', () => {
-    const env = assistSetup({ config: { swapOffer: true } })
+    const env = assistSetup()
     const [y, c, x] = [addWindow(env), addWindow(env), addWindow(env)]
     keySnap(env, y, 'topRight')
     keySnap(env, x, 'bottomLeft')
@@ -3120,16 +3120,16 @@ test('swap offer: ignored, the snapped window simply stays on top', () => {
     assert.equal(st(env, 'assistFromZone'), '')
 })
 
-test('swap offer: none when off (the default), and nothing at all without Snap Assist', () => {
-    for (const config of [{ swapOffer: false }, {}]) {
+test('swap offer: built in, with Snap Assist alone (an old swapOffer=false changes nothing); nothing without Snap Assist', () => {
+    for (const config of [{}, { swapOffer: false }]) {
         const { env, x, y, c } = sideBySide(config)
         keySnap(env, x, 'right')
         settle(env)
-        assert.deepEqual(st(env, 'assistWindows'), [c, y], 'most recent first, as ever')
-        assert.equal(st(env, 'assistPartner'), null)
-        assert.doesNotMatch(openLine(env), /swap=/)
+        assert.deepEqual(st(env, 'assistWindows'), [y, c], 'Y first, though C is more recent')
+        assert.equal(st(env, 'assistPartner'), y)
+        assert.match(openLine(env), / swap=left$/)
     }
-    const env = setup({ config: { swapOffer: true } })
+    const env = setup({ config: {} })
     const [y, x] = [addWindow(env), addWindow(env)]
     keySnap(env, y, 'right')
     keySnap(env, x, 'left')
@@ -3142,7 +3142,7 @@ test('swap offer: none when off (the default), and nothing at all without Snap A
 
 test('swap offer: none from a floating window, nor from a half onto a quarter', () => {
     {
-        const env = assistSetup({ config: { swapOffer: true } })
+        const env = assistSetup()
         const [y, c, f] = [addWindow(env), addWindow(env), addWindow(env)]
         keySnap(env, y, 'right')
         settle(env)
@@ -3154,7 +3154,7 @@ test('swap offer: none from a floating window, nor from a half onto a quarter', 
         assert.deepEqual(st(env, 'assistWindows'), [c, y], 'floating: most recent first')
     }
     {
-        const env = assistSetup({ config: { swapOffer: true } })
+        const env = assistSetup()
         const [y, c, x] = [addWindow(env), addWindow(env), addWindow(env)]
         keySnap(env, y, 'topRight')
         keySnap(env, x, 'left')
@@ -3169,7 +3169,7 @@ test('swap offer: none from a floating window, nor from a half onto a quarter', 
 
 test('swap offer: none across monitors, the zone left being another monitor\'s', () => {
     const [A, B] = twoScreens()
-    const env = assistSetup({ screens: [A, B], config: { swapOffer: true } })
+    const env = assistSetup({ screens: [A, B] })
     const y = addWindow(env, { output: B, x: 2300 })
     const x = addWindow(env)
     env.placeInTile(y, env.tilesOf(B).left)
@@ -3190,7 +3190,7 @@ test('swap offer: none across monitors, the zone left being another monitor\'s',
     assert.doesNotMatch(openLine(env), /swap=/)
 })
 
-test('swap offer: kept through the assist being worked out again; turning it off drops it at once', () => {
+test('swap offer: kept through the assist being worked out again; turning Snap Assist off ends it', () => {
     const { env, x, y, c } = sideBySide()
     keySnap(env, x, 'right')
     settle(env)
@@ -3199,11 +3199,174 @@ test('swap offer: kept through the assist being worked out again; turning it off
     env.rt.onSettingsChanged()
     assert.equal(st(env, 'assistPartner'), y)
     assert.deepEqual(st(env, 'assistWindows'), [y, c])
-    env.config.swapOffer = false
+    env.config.snapAssist = false
     env.rt.onSettingsChanged()
-    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(st(env, 'assistActive'), false)
     assert.equal(st(env, 'assistPartner'), null)
-    assert.deepEqual(st(env, 'assistWindows'), [c, y])
+})
+
+// ---- Auto swap: a snapped window moved onto another snapped window of
+// the same shape trades places with it at once ----
+
+// Y in the right half, X in the left half, C floating, X on top and active.
+// `config`: the settings (auto swap on, Snap Assist off, unless given).
+function swapPair(config = { autoSwap: true }) {
+    const env = setup({ config })
+    const [y, c, x] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, y, 'right')
+    keySnap(env, x, 'left')
+    settle(env)
+    call(env, 'endAssist', 'test')
+    env.logs.length = 0
+    env.manages.length = 0
+    env.raises.length = 0
+    return { env, x, y, c, tiles: env.tilesOf(env.Workspace.screens[0]) }
+}
+const swapLines = (env) => env.logs.filter((l) => l.includes('auto swap'))
+
+test('auto swap: Meta+arrow onto the other half swaps the two, Snap Assist off; Y raised, X keeps the focus', () => {
+    const { env, x, y, tiles } = swapPair({ autoSwap: true, debugLog: true })
+    keySnap(env, x, 'right')
+    assert.equal(y.tile, tiles.right, 'nothing before KWin has applied the tile (assistTimer)')
+    settle(env)
+    assert.equal(x.tile, tiles.right)
+    assert.equal(y.tile, tiles.left)
+    assert.deepEqual(env.manages, [{ zone: 'left', window: y }])
+    assert.deepEqual(env.raises, [y])
+    assert.equal(env.Workspace.activeWindow, x, 'Y is not activated')
+    assert.equal(st(env, 'assistActive'), false)
+    assert.deepEqual(swapLines(env), ['[kde-snap-overlay] auto swap left right tiled'])
+    // Y's move is the script's own: no snap of its own waits.
+    assert.equal(env.timers.assist.running, false, 'no snap for Y')
+    assert.equal(st(env, 'snapWindow'), null)
+    // Its zone is remembered: Meta+Right on Y now is a snap onto X, which
+    // swaps them back.
+    keySnap(env, y, 'right')
+    settle(env)
+    assert.equal(y.tile, tiles.right)
+    assert.equal(x.tile, tiles.left)
+})
+
+test('auto swap: a drag to KWin\'s edge tiling and a drop on the popup', () => {
+    {
+        const { env, x, y, tiles } = swapPair()
+        edgeSnap(env, x, 'right')
+        settle(env)
+        assert.equal(x.tile, tiles.right)
+        assert.equal(y.tile, tiles.left)
+    }
+    {
+        const { env, x, y, tiles } = swapPair()
+        hoverCard(env, x, 0, 'right')
+        env.placeInTile(x, null)
+        finish(x)
+        fireCommit(env)
+        settle(env)
+        assert.equal(x.tile, tiles.right)
+        assert.equal(y.tile, tiles.left)
+    }
+})
+
+test('auto swap with Snap Assist on: halves leave nothing to offer; quarters open the assist for the rest, no swap offer', () => {
+    {
+        const { env, x, y, tiles } = swapPair({ autoSwap: true, snapAssist: true })
+        keySnap(env, x, 'right')
+        settle(env)
+        assert.equal(y.tile, tiles.left)
+        assert.equal(st(env, 'assistActive'), false, 'both halves filled')
+    }
+    const env = setup({ config: { autoSwap: true, snapAssist: true } })
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    const [y, c, x] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, y, 'topRight')
+    keySnap(env, x, 'bottomLeft')
+    settle(env)
+    call(env, 'endAssist', 'test')
+    env.logs.length = 0
+    keySnap(env, x, 'topRight')
+    settle(env)
+    assert.equal(x.tile, tiles.topRight)
+    assert.equal(y.tile, tiles.bottomLeft)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['topLeft', 'bottomRight'])
+    assert.deepEqual(st(env, 'assistWindows'), [c])
+    assert.equal(st(env, 'assistPartner'), null)
+    assert.equal(st(env, 'assistFromZone'), '')
+    assert.doesNotMatch(openLine(env), /swap=/)
+})
+
+test('auto swap: none when off (the default), from a floating window, between shapes, or under a keep-above window', () => {
+    // Off: X simply stays on top of Y, as ever.
+    for (const config of [{}, { snapAssist: true }]) {
+        const { env, x, y, tiles } = swapPair(config)
+        keySnap(env, x, 'right')
+        settle(env)
+        assert.equal(x.tile, tiles.right)
+        assert.equal(y.tile, tiles.right, 'off: ' + JSON.stringify(config))
+        assert.deepEqual(env.manages, [])
+    }
+    {
+        const env = setup({ config: { autoSwap: true } })
+        const tiles = env.tilesOf(env.Workspace.screens[0])
+        const [y, f] = [addWindow(env), addWindow(env)]
+        keySnap(env, y, 'right')
+        settle(env)
+        keySnap(env, f, 'right')
+        settle(env)
+        assert.equal(y.tile, tiles.right, 'floating')
+        assert.deepEqual(env.manages, [])
+    }
+    {
+        const env = setup({ config: { autoSwap: true } })
+        const tiles = env.tilesOf(env.Workspace.screens[0])
+        const [y, x] = [addWindow(env), addWindow(env)]
+        keySnap(env, y, 'topRight')
+        keySnap(env, x, 'left')
+        settle(env)
+        keySnap(env, x, 'topRight')
+        settle(env)
+        assert.equal(y.tile, tiles.topRight, 'half onto a quarter')
+        assert.deepEqual(env.manages, [])
+    }
+    {
+        const { env, x, y, tiles } = swapPair()
+        y.keepAbove = true
+        keySnap(env, x, 'right')
+        settle(env)
+        assert.equal(y.tile, tiles.right, 'keep-above')
+        assert.deepEqual(env.manages, [])
+    }
+})
+
+test('auto swap: a window KWin refuses stays where it was, and the assist then offers the swap', () => {
+    const { env, x, y, c, tiles } = swapPair({ autoSwap: true, snapAssist: true, debugLog: true })
+    y.unmanageable = true
+    keySnap(env, x, 'right')
+    settle(env)
+    assert.equal(y.tile, tiles.right)
+    assert.deepEqual(swapLines(env), ['[kde-snap-overlay] auto swap left right refused by KWin'])
+    assert.equal(st(env, 'assistActive'), true)
+    assert.equal(st(env, 'assistPartner'), y)
+    assert.deepEqual(st(env, 'assistWindows'), [y, c])
+})
+
+test('auto swap: tracks snaps on its own; turning it on remembers the zones, turning both off forgets them', () => {
+    const env = setup()
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    const [y, x] = [addWindow(env), addWindow(env)]
+    keySnap(env, y, 'right')
+    keySnap(env, x, 'left')
+    assert.equal(env.timers.assist.running, false, 'nothing tracked with both off')
+    assert.deepEqual(Object.keys(st(env, 'lastQuickZones')), [])
+    env.config.autoSwap = true
+    env.rt.onSettingsChanged()
+    assert.equal(Object.keys(st(env, 'lastQuickZones')).length, 2, 'both zones remembered at once')
+    keySnap(env, x, 'right')
+    settle(env)
+    assert.equal(y.tile, tiles.left, 'the first Meta+arrow is judged against them')
+    env.config.autoSwap = false
+    env.rt.onSettingsChanged()
+    assert.deepEqual(Object.keys(st(env, 'lastQuickZones')), [])
 })
 
 test('successive snaps open one assist', () => {
