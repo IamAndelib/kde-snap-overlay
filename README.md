@@ -52,7 +52,7 @@ It can also offer windows from other desktops, other monitors and minimized ones
 
 <p align="center"><img src="screenshots/snap-assist-pills.png" width="640" alt="Snap Assist cards with accent pills reading Minimized and Desktop 2"></p>
 
-Move a snapped window onto another of the same size and it offers to swap them: the covered window comes first for the place you left, marked with two arrows; pick it and the two trade places. Or tick *Swap when you drop a snapped window onto another* and they trade places at once, with or without Snap Assist.
+Move a snapped window onto another of the same size and it offers to swap them: the covered window comes first for the place you left, marked with two arrows; pick it and the two trade places. Or tick *Auto swap windows snapped into the same zone* and they trade places at once, with or without Snap Assist.
 
 <p align="center"><img src="screenshots/snap-assist-swap.png" width="640" alt="Snap Assist cards after Kate was moved onto Dolphin: Dolphin's card comes first with a round accent badge of two arrows, then Konsole's"></p>
 

@@ -45,7 +45,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `snapAssistScope`    | 0       | 0–3 | Which windows Snap Assist suggests: `0` this desktop on this screen, `1` all desktops on this screen, `2` this desktop on every screen, `3` everything. Windows from elsewhere are brought here when picked and their cards say where they come from |
 | `snapAssistMinimized` | false  | — | Also suggest minimized windows; picking one restores it into the zone |
 | `snapGroups`         | false   | — | Bring up snapped windows together: when you bring up a snapped window, the windows snapped beside it on that screen come up behind it (see Snap groups) |
-| `autoSwap`           | false   | — | Swap when you drop a snapped window onto another: move a snapped window onto another of the same size (half onto half, quarter onto quarter) and that window moves into the place you left at once (see Auto swap) |
+| `autoSwap`           | false   | — | Auto swap windows snapped into the same zone: move a snapped window onto another of the same size (half onto half, quarter onto quarter) and that window moves into the place you left at once (see Auto swap) |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps, and what Snap Assist offers, with window titles) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 
 ### Layout cards
@@ -99,7 +99,7 @@ Say an editor is snapped to the left half and a browser to the right, and a floa
 
 ## Auto swap
 
-Off by default. Tick *Swap when you drop a snapped window onto another* in the *Snapped windows* group of the settings page (or set `autoSwap` to `true`), then reload KWin's configuration or log in again (see Settings). It works with Snap Assist on or off.
+Off by default. Tick *Auto swap windows snapped into the same zone* in the *Snapped windows* group of the settings page (or set `autoSwap` to `true`), then reload KWin's configuration or log in again (see Settings). It works with Snap Assist on or off.
 
 Move a snapped window onto another snapped window of the same size (a half onto the other half split the same way, or a quarter onto another quarter), by the popup, KWin's edge tiling or Meta+arrow, and the window it lands on moves into the place you left, a moment after the snap: the two have traded places. The window you moved keeps the focus; the other is only brought up. It follows the swap offer's rules: no swap when the window came from no zone (floating or maximized), from another monitor or desktop, when the shapes differ, when the place you left isn't empty, or when the window under it is kept above others. With Snap Assist on and quarters, Snap Assist then opens as usual for the quarters still empty. If KWin refuses the move (a window rule keeps that window maximized, say), nothing moves, and Snap Assist, if on, offers the swap instead. While it is on you can't stack one snapped window over another of the same size; to swap back, move it again.
 

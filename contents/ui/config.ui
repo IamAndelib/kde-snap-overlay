@@ -479,7 +479,7 @@
            </item>
            <item>
             <widget class="QCheckBox" name="kcfg_autoSwap">
-             <property name="text"><string>Swap when you drop a snapped window onto another</string></property>
+             <property name="text"><string>Auto swap windows snapped into the same zone</string></property>
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When you move a snapped window onto another snapped window of the same size (half onto half, quarter onto quarter), that window moves into the place you left at once: the two trade places. With this on you can't stack them that way. Works with Snap Assist on or off.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
             </widget>
            </item>

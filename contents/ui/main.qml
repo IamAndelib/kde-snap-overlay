@@ -1394,8 +1394,9 @@ PlasmaCore.Dialog {
     // KWin's quick tiles now. Only the visible top layer occupies its zone
     // (Logic.topLayer): the snapped window, then each quick-tiled window on
     // the desktop and not minimized that no window above it overlaps. A
-    // covered window is offered like any other. A snap from `fromZone` ("" for
-    // none) puts that zone and the window to swap first (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
+    // covered window is offered like any other. A snap from `fromZone` (""
+    // for none) puts that zone and the window to swap first
+    // (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone) {
         var order = Workspace.stackingOrder
         var tiled = tiledAround(tiles, snapped, desktop, order)

@@ -106,7 +106,7 @@
             <default>false</default>
         </entry>
         <entry name="autoSwap" type="Bool">
-            <label>Swap when you drop a snapped window onto another</label>
+            <label>Auto swap windows snapped into the same zone</label>
             <default>false</default>
         </entry>
         <entry name="debugLog" type="Bool">
