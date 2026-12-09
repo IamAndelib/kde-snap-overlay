@@ -115,7 +115,7 @@ Some apps can't be made smaller than a certain size (their minimum size, which t
 
 - **The popup.** While you drag such a window, the zones it can't fit are drawn faded with a diagonal stroke on every card, and they can't be picked: hovering one lights nothing and dropping there snaps nothing. The zones are worked out for the screen you drag on, splits you have resized included.
 - **Snap Assist.** A card whose window doesn't fit the zone holding the cards is dimmed and marked *Oversized*, and a click on it does nothing. You can still drag it onto a lit zone it fits; a lit zone it doesn't fit doesn't light up under it and takes no drop. A window that fits none of the empty zones is still shown, dimmed, so you can see why.
-- **Not covered.** KWin's own edge tiling (dragging to a screen edge) and Meta+arrow are KWin's, and tile the window whatever its size. Auto swap has its own option for this (see Auto swap).
+- **Not covered.** KWin's own edge tiling (dragging to a screen edge) and Meta+arrow are KWin's, and tile the window whatever its size. Auto swap has its own option for this (see Auto swap). With KWin's *Borderless maximized windows* on, a maximized window is measured without its title bar, so a zone only a title bar too small for it is not dimmed.
 
 ## Edge-tiling highlight
 
