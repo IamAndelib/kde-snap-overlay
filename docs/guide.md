@@ -46,6 +46,8 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `snapAssistMinimized` | false  | — | Also suggest minimized windows; picking one restores it into the zone |
 | `snapGroups`         | false   | — | Bring up snapped windows together: when you bring up a snapped window, the windows snapped beside it on that screen come up behind it (see Snap groups) |
 | `autoSwap`           | false   | — | Auto swap windows snapped into the same zone: move a snapped window onto another of the same size (half onto half, quarter onto quarter) and that window moves into the place you left at once (see Auto swap) |
+| `autoSwapFitCheck`   | false   | — | Don't swap a window into a zone too small for it: auto swap leaves the other window where it is when it can't be made small enough for the place you left (only matters with `autoSwap`) |
+| `sizeAwareZones`     | false   | — | Dim the zones a window is too big for: while you drag a window, the popup's zones it can't fit are dimmed and can't be picked; in Snap Assist its card is marked *Oversized* where it doesn't fit (see Size-aware zones) |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps, and what Snap Assist offers, with window titles) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 
 ### Layout cards
@@ -93,15 +95,27 @@ After a window snaps into one of KWin's quick tiles, the other empty zones of th
 
 ## Snap groups
 
-Off by default. Tick *Bring up snapped windows together* in the *Snapped windows* group of the settings page (or set `snapGroups` to `true`), then reload KWin's configuration or log in again (see Settings).
+Off by default. Tick *Bring up snapped windows together* in the *Snapping* group of the settings page (or set `snapGroups` to `true`), then reload KWin's configuration or log in again (see Settings).
 
 Say an editor is snapped to the left half and a browser to the right, and a floating window has ended up over the browser. When you bring up the editor (a click on it, its taskbar entry or Alt+Tab), the browser comes up right behind it, over the floating window, so the arrangement you built is back in one go. Only the editor gets the focus; the others are only raised. The windows that come up are the snapped windows you can see beside it on that screen and desktop (windows tiled over each other count as you see them, as in Snap Assist); minimized, floating, maximized and custom-tiled (Meta+T) windows never come up, and windows that stay above others (keep above) stay above. Nothing comes up when a window covering the group closes, is minimized or moved away, when a new window opens (also one that KWin opens behind the window you are using), when you snap a window, while Snap Assist is open or during a drag, nor when the pointer merely rests on a window with focus follows mouse (only a raise counts).
 
 ## Auto swap
 
-Off by default. Tick *Auto swap windows snapped into the same zone* in the *Snapped windows* group of the settings page (or set `autoSwap` to `true`), then reload KWin's configuration or log in again (see Settings). It works with Snap Assist on or off.
+Off by default. Tick *Auto swap windows snapped into the same zone* in the *Snapping* group of the settings page (or set `autoSwap` to `true`), then reload KWin's configuration or log in again (see Settings). It works with Snap Assist on or off.
 
 Move a snapped window onto another snapped window of the same size (a half onto the other half split the same way, or a quarter onto another quarter), by the popup, KWin's edge tiling or Meta+arrow, and the window it lands on moves into the place you left, a moment after the snap: the two have traded places. The window you moved keeps the focus; the other is only brought up. It follows the swap offer's rules: no swap when the window came from no zone (floating or maximized), from another monitor or desktop, when the shapes differ, when the place you left isn't empty, or when the window under it is kept above others. With Snap Assist on and quarters, Snap Assist then opens as usual for the quarters still empty. If KWin refuses the move (a window rule keeps that window maximized, say), nothing moves, and Snap Assist, if on, offers the swap instead. While it is on you can't stack one snapped window over another of the same size; to swap back, move it again.
+
+Some apps can't be made smaller than a certain size, and KWin tiles them anyway: the window keeps its size and spills over its neighbour. Tick *Don't swap a window into a zone too small for it*, under auto swap (or set `autoSwapFitCheck` to `true`), and auto swap leaves such a window where it is; Snap Assist, if on, still offers the swap. It is greyed out while auto swap is off.
+
+## Size-aware zones
+
+Off by default. Tick *Dim the zones a window is too big for* in the *Snapping* group of the settings page (or set `sizeAwareZones` to `true`), then reload KWin's configuration or log in again (see Settings).
+
+Some apps can't be made smaller than a certain size (their minimum size, which the app declares). KWin's tiling doesn't check it: snapped into a zone smaller than that, the window keeps its size and spills over its neighbour. With this on:
+
+- **The popup.** While you drag such a window, the zones it can't fit are drawn faded with a diagonal stroke on every card, and they can't be picked: hovering one lights nothing and dropping there snaps nothing. The zones are worked out for the screen you drag on, splits you have resized included.
+- **Snap Assist.** A card whose window doesn't fit the zone holding the cards is dimmed and marked *Oversized*, and a click on it does nothing. You can still drag it onto a lit zone it fits; a lit zone it doesn't fit doesn't light up under it and takes no drop. A window that fits none of the empty zones is still shown, dimmed, so you can see why.
+- **Not covered.** KWin's own edge tiling (dragging to a screen edge) and Meta+arrow are KWin's, and tile the window whatever its size. Auto swap has its own option for this (see Auto swap).
 
 ## Edge-tiling highlight
 

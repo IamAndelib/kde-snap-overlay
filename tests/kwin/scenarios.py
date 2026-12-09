@@ -4490,13 +4490,19 @@ def s_group_no_raise_on_side_effects(sb_factory):
 SWAP_ON = ASSIST_ON
 
 
-def _swap_setup(sb, g, x_zone="left", y_zone="right", config=SWAP_ON, x_tiled=True):
+def _swap_setup(sb, g, x_zone="left", y_zone="right", config=SWAP_ON, x_tiled=True, y_min=None):
     """On the screen `g`, with the script's settings at their defaults: Y
     quick-tiled into `y_zone`, a floating C clear of the zones' centres,
     then X (quick-tiled into `x_zone` unless `x_tiled` is false), on top
     and active. Then `config` is applied."""
-    sb.open_window("Y", g[0] + 900, g[1] + 150, 700, 450)
-    quick_tile(sb, "Y", y_zone)
+    sb.open_window("Y", g[0] + 900, g[1] + 150, 700, 450, min_size=y_min)
+    if y_min:
+        # KWin tiles it whatever its minimum (it then spills over).
+        sb.probe("workspace.activeWindow = win('Y'); workspace.slotWindowQuickTile%s(); return 1"
+                 % (y_zone[0].upper() + y_zone[1:]))
+        sb.settle(0.3)
+    else:
+        quick_tile(sb, "Y", y_zone)
     sb.open_window("C", g[0] + 700, g[1] + 720, 500, 300)
     sb.open_window("X", g[0] + 200, g[1] + 150, 700, 450)
     if x_tiled:
@@ -4930,6 +4936,132 @@ def s_auto_swap_groups_on(sb_factory):
         check(group_raises(sb, since), "no group raise logged")
 
 
+# ---- size-aware zones (sizeAwareZones) and auto swap's fit check ----------
+
+SIZE_AWARE = {"sizeAwareZones": "true"}
+
+
+def _log_lines(sb, what):
+    """The script's debugLog lines containing `what`, without the prefix."""
+    mark = "[kde-snap-overlay] "
+    return [line[line.index(mark) + len(mark):].strip() for line in sb.log_text().splitlines()
+            if mark + what in line]
+
+
+def s_minsize_popup_quarters_refused(sb_factory):
+    """Size-aware zones: a window with a 900x600 minimum (on 1920x1080) is
+    too tall for every quarter and row: hovering the popup's top-right
+    quarter lights no zone and shows no overlay, and a drop there snaps
+    nothing; the left column (960x1080) still snaps it."""
+    with sb_factory(outputs=1, script_config=SIZE_AWARE) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 200, 300, 950, 650, min_size=(900, 600))
+        mins = sb.probe("var m = win('W').minSize; return [m.width, m.height]")["result"]
+        check(mins == [900, 600], "setup: KWin reports minSize %s, expected 900x600" % mins)
+        p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (g[0] + g[2] / 2, 40), "topRight", "minsize-quarter")
+        check(o is None, "an overlay showed over a zone too small: %s" % (o and o["geo"]))
+        check(w["tile"] is None, "W was tiled into the top-right quarter (tile %s)" % w["tile"])
+        small = _log_lines(sb, "zones too small")
+        check(small and small[-1].startswith("zones too small top,bottom,topLeft,topRight,bottomLeft,bottomRight"),
+              "zones too small lines %s" % small)
+        p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (g[0] + g[2] / 2, 40), "left", "minsize-left")
+        check(o is not None, "no overlay over the left column, which fits")
+        check(w["tile"] is not None and near(rect(w["geo"]), zone_rect(g, "left")),
+              "W not snapped into the left column (at %s)" % w["geo"])
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings from the script: %s" % warnings)
+
+
+def s_minsize_off_by_default(sb_factory):
+    """With the setting at its default (off), the same window snaps into
+    the top-right quarter as in 2.2.0 (KWin tiles it; it spills over), and
+    no zone is reported too small."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 200, 300, 950, 650, min_size=(900, 600))
+        p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (g[0] + g[2] / 2, 40), "topRight", "minsize-off")
+        check(o is not None, "no overlay with the setting off")
+        check(w["tile"] is not None, "W not tiled with the setting off (at %s)" % w["geo"])
+        check(not _log_lines(sb, "zones too small"), "zones reported too small with the setting off")
+
+
+def s_minsize_assist_card(sb_factory):
+    """Size-aware zones and Snap Assist: A dropped on the top-left quarter
+    of the bottom half + top quarters card leaves the top-right quarter
+    (960x540, holding the cards) and the bottom half (1920x540). B, with a
+    1000x300 minimum, is too wide for the quarter: a click on its card
+    places nothing and keeps the assist, a drop on the quarter places
+    nothing, a drag onto the bottom half places it there. C fits: a click
+    places it in the quarter and the assist completes."""
+    config = dict(ASSIST_ON, **SIZE_AWARE, **ALL_CARDS)
+    with sb_factory(outputs=1, script_config=config) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 300, 500, 1050, 450, min_size=(1000, 300))
+        sb.open_window("C", 360, 550, 700, 450)
+        sb.open_window("A", 420, 600, 700, 450)
+        snap_via_popup(sb, "A", titlebar(sb, "A"), (g[0] + g[2] / 2, 40), "topLeft", "minsize-assist",
+                       layout_index=6, cards=7)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "topLeft")), "setup: A not in the top-left quarter")
+        aw = assist_on(sb, ["topRight", "bottom"])
+        check(aw is not None, "assist windows %s, expected topRight and bottom" % sorted(assist_windows(sb)))
+        order = offered(sb, ["A", "B", "C"], ["A"])
+        unfit = _log_lines(sb, "assist unfit")
+        check(unfit and json.loads(unfit[-1][len("assist unfit "):]) == [[c, ["topRight"] if c == "B" else []]
+                                                                        for c in order],
+              "assist unfit lines %s for cards %s" % (unfit, order))
+        b_card = assist_card_centre(aw["topRight"], 2, order.index("B"))
+        shot(sb, "minsize-assist-cards")
+        click(sb, *b_card)
+        time.sleep(0.5)
+        check(sb.window("B")["tile"] is None, "a click on the Oversized card placed B")
+        check(set(assist_windows(sb)) >= {"topRight", "bottom"}, "the assist ended after the click: %s"
+              % sorted(assist_windows(sb)))
+        # Dropped on the quarter it doesn't fit (beside the cards): nothing.
+        tr = lit_rect(g, "topRight")
+        sb.drag([b_card, (b_card[0], b_card[1] + 30), (tr[0] + 40, tr[1] + 40)], hold_ms=300)
+        time.sleep(0.5)
+        check(sb.window("B")["tile"] is None, "B placed in the quarter it doesn't fit")
+        # Dragged onto the bottom half, which it fits: placed there.
+        bottom = centre({"geo": dict(zip("xywh", zone_rect(g, "bottom")))})
+        sb.drag([b_card, (b_card[0], b_card[1] + 200), bottom], hold_ms=300)
+        b = wait_for(lambda: (lambda w: w if w["tile"] is not None else None)(sb.window("B")))
+        check(b is not None and near(rect(b["geo"]), zone_rect(g, "bottom")),
+              "B not placed in the bottom half (at %s)" % sb.window("B")["geo"])
+        aw = wait_for(lambda: (lambda a: a if set(a) == {"topRight"} else None)(assist_windows(sb)))
+        check(aw is not None, "after B: assist windows %s, expected topRight" % sorted(assist_windows(sb)))
+        click(sb, *assist_card_centre(aw["topRight"], 1, 0))
+        c = wait_for(lambda: (lambda w: w if w["tile"] is not None else None)(sb.window("C")))
+        check(c is not None and near(rect(c["geo"]), zone_rect(g, "topRight")),
+              "C not placed in the top-right quarter (at %s)" % sb.window("C")["geo"])
+        check(wait_for(lambda: not assist_windows(sb)), "the assist did not complete")
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings from the script: %s" % warnings)
+
+
+def s_minsize_auto_swap_fit_check(sb_factory):
+    """Auto swap's fit check: Y, with a 1000x300 minimum, is too wide for
+    the left half X leaves: with the check on it stays where it is; with
+    it off (size-aware zones on or not) the two swap as in 2.2.0."""
+    for config, swaps in (({"autoSwap": "true", "autoSwapFitCheck": "true"}, False),
+                          ({"autoSwap": "true", "sizeAwareZones": "true"}, True)):
+        with sb_factory(outputs=1) as sb:
+            g = screen_of(sb, "Virtual-0")
+            _swap_setup(sb, g, config=config, y_min=(1000, 300))
+            right = sb.window("Y")["tile"]
+            snap_via_popup(sb, "X", titlebar(sb, "X"), (g[0] + g[2] / 2, 40), "right", "minsize-swap")
+            time.sleep(0.8)
+            y = sb.window("Y")
+            lines = _auto_swap_lines(sb)
+            if swaps:
+                check(y["tile"] is not None and near(rect(y["tile"]), zone_rect(g, "left")),
+                      "%s: Y not swapped into the left half (tile %s)" % (config, y["tile"]))
+                check(lines == ["auto swap left right tiled"], "%s: auto swap lines %s" % (config, lines))
+            else:
+                check(y["tile"] is not None and near(rect(y["tile"]), rect(right)),
+                      "%s: Y moved (tile %s, was %s)" % (config, y["tile"], right))
+                check(lines == ["auto swap left right too small for it"], "%s: auto swap lines %s" % (config, lines))
+
+
 SCENARIOS = [
     s_side_by_side_each_screen,
     s_cross_monitor_drag,
@@ -5064,6 +5196,10 @@ SCENARIOS = [
     s_auto_swap_none,
     s_auto_swap_none_across_monitors,
     s_auto_swap_groups_on,
+    s_minsize_popup_quarters_refused,
+    s_minsize_off_by_default,
+    s_minsize_assist_card,
+    s_minsize_auto_swap_fit_check,
 ]
 
 

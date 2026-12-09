@@ -40,6 +40,11 @@ Item {
     // badges (one list of strings per window, same order).
     property var windows: []
     property var badges: []
+    // Size-aware zones: for each window (same order), the empty zones it
+    // doesn't fit. Its card is dimmed with a chip (Logic.UNFIT_CHIP) when
+    // the zone holding the cards is one, a click there does nothing, and a
+    // drag drops it only on a lit zone it fits.
+    property var unfit: []
     // The window offered to swap places with the snapped one (null for
     // none): its card has the swap badge.
     property var partner: null
@@ -70,16 +75,23 @@ Item {
         return null
     }
 
-    // The empty zone whose lit rect contains the global point (x, y), ""
-    // when none: a drop in the gap between two lit zones places nothing.
-    function zoneAt(x, y) {
+    // The empty zone whose lit rect contains the global point (x, y) and
+    // that `window` fits, "" when none: a drop in the gap between two lit
+    // zones, or on one too small for the window, places nothing.
+    function zoneAt(window, x, y) {
         for (var i = 0; i < zones.length; i++) {
             var r = zones[i].lit
             if (x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height) {
-                return zones[i].id
+                return fits(window, zones[i].id) ? zones[i].id : ""
             }
         }
         return ""
+    }
+
+    // Whether `window` fits the empty zone `zoneId` (size-aware zones).
+    function fits(window, zoneId) {
+        var i = windows.indexOf(window)
+        return !(i >= 0 && unfit[i] && unfit[i].indexOf(zoneId) >= 0)
     }
 
     // The badges of an offered window ([] for none).
@@ -110,7 +122,7 @@ Item {
             dragSize = Qt.size(Math.round(width * 0.6), Math.round(height * 0.6))
         }
         dragPos = c
-        dragZone = zoneAt(c.x, c.y)
+        dragZone = zoneAt(window, c.x, c.y)
         dragWindow = window
         if (!dragShown) {
             raiseCopy()
@@ -144,7 +156,7 @@ Item {
     // anywhere else (or a cancel), the card simply stays.
     function dragEnd(window, canceled) {
         var c = KWin.Workspace.cursorPos
-        var zone = canceled ? "" : zoneAt(c.x, c.y)
+        var zone = canceled ? "" : zoneAt(window, c.x, c.y)
         dragClear()
         if (zone !== "") {
             pick(window, zone)
@@ -302,7 +314,12 @@ Item {
                                     window: modelData
                                     badges: assist.badges[index] || []
                                     swap: modelData === assist.partner
-                                    onChosen: assist.pick(modelData, zoneWindow.zoneId)
+                                    note: assist.fits(modelData, zoneWindow.zoneId) ? "" : Logic.UNFIT_CHIP
+                                    onChosen: {
+                                        if (note === "") {
+                                            assist.pick(modelData, zoneWindow.zoneId)
+                                        }
+                                    }
                                     onDragStarted: assist.dragMove(modelData, width, height)
                                     onDragMoved: assist.dragMove(modelData, width, height)
                                     onDragEnded: function (canceled) { assist.dragEnd(modelData, canceled) }
@@ -344,6 +361,8 @@ Item {
                 window: assist.dragWindow
                 badges: assist.badgesOf(assist.dragWindow)
                 swap: assist.dragWindow !== null && assist.dragWindow === assist.partner
+                note: assist.dragWindow !== null && assist.zones.length > 0
+                    && !assist.fits(assist.dragWindow, assist.zones[0].id) ? Logic.UNFIT_CHIP : ""
                 interactive: false
             }
         }

@@ -6,7 +6,10 @@
 // painted with Kirigami theme tokens — KWin's trimmed org.kde.plasma.core
 // module does not export FrameSvgItem to scripts. The root is a plain Item
 // (the upstream root is a transparent Rectangle that paints nothing).
+// Size-aware zones: a zone the dragged window doesn't fit is drawn faded
+// with a diagonal stroke (it can't be picked).
 import QtQuick
+import QtQuick.Shapes
 
 import "../../code/main.js" as Logic
 
@@ -15,6 +18,8 @@ Item {
 
     property int activeZone: -1
     property var zones: []
+    // Ids of the zones drawn as unfit (size-aware zones).
+    property var unfit: []
     property real hs: 0.5
     property real vs: 0.5
 
@@ -32,10 +37,13 @@ Item {
             height: frac.fh * indicator.height
 
             Rectangle {
+                id: cell
                 property int padding: 2
+                readonly property bool unfit: indicator.unfit.indexOf(modelData.id) >= 0
 
                 anchors.fill: parent
                 anchors.margins: padding
+                opacity: unfit ? 0.35 : 1
                 color: activeZone === index
                     ? colorHelper.accentColor
                     : colorHelper.buttonColor
@@ -46,6 +54,22 @@ Item {
                 Behavior on color {
                     ColorAnimation {
                         duration: 150
+                    }
+                }
+
+                // The stroke, corner to corner, in the border's colour.
+                Shape {
+                    anchors.fill: parent
+                    visible: cell.unfit
+                    preferredRendererType: Shape.CurveRenderer
+
+                    ShapePath {
+                        strokeColor: cell.border.color
+                        strokeWidth: 1.5
+                        fillColor: "transparent"
+                        capStyle: ShapePath.RoundCap
+                        startX: 4; startY: cell.height - 4
+                        PathLine { x: cell.width - 4; y: 4 }
                     }
                 }
             }

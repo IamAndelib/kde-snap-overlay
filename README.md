@@ -28,7 +28,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
 | ✨ **Two optional extras** | Snap Assist fills the rest of your layout; snap groups bring snapped windows up together. |
-| 🛡️ **Built to be safe** | 283 unit tests and 133 scenarios in a real KWin, plus stress and endurance runs. |
+| 🛡️ **Built to be safe** | 296 unit tests and 137 scenarios in a real KWin, plus stress and endurance runs. |
 
 ## Features
 
@@ -62,6 +62,10 @@ Bring up one snapped window (a click, its taskbar entry, Alt+Tab) and the window
 
 <p align="center"><img src="screenshots/snap-groups.gif" width="900" alt="Kate and Dolphin are snapped side by side under a floating Konsole; clicking Kate brings Dolphin up with it"></p>
 
+### Size-aware zones <sup>opt in</sup>
+
+Some apps can't shrink below a certain size, and KWin tiles them anyway, so they spill over their neighbour. Tick *Dim the zones a window is too big for* and, while you drag such a window, the zones it can't fit are dimmed and can't be picked. In Snap Assist its card is marked *Oversized* where it doesn't fit, and you can still drag it onto a zone that's big enough. Auto swap has a matching option: *Don't swap a window into a zone too small for it*.
+
 ### A settings page
 
 Every option in System Settings, in two tidy columns, each with a sensible range. A matching edge-tiling highlight comes with it, so KWin's own edge preview looks like the zone overlay.
@@ -90,7 +94,7 @@ After an upgrade, log out and back in: KWin keeps running the old version until 
 
 ## Settings
 
-KWin Scripts → *KDE Snap Overlay* → **Configure** (the gear). Snap Assist and snap groups are off until you tick them. Changes apply at your next login, or right away with:
+KWin Scripts → *KDE Snap Overlay* → **Configure** (the gear). Snap Assist, snap groups, auto swap and size-aware zones are off until you tick them. Changes apply at your next login, or right away with:
 
 ```sh
 qdbus6 org.kde.KWin /KWin reconfigure   # qdbus-qt6 on Fedora and its derivatives

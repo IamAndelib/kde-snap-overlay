@@ -24,6 +24,9 @@ Item {
     property int cols: 1
     property int highlightedLayout: -1
     property string highlightedZone: ""
+    // Size-aware zones: the zones the dragged window doesn't fit, dimmed
+    // on every card (they are never hit).
+    property var unfitZones: []
     property real hSplit: 0.5
     property real vSplit: 0.5
     // Extra asymmetric insets compensating the theme frame's shadow borders,
@@ -60,6 +63,7 @@ Item {
             activeZone: index === selector.highlightedLayout
                 ? modelData.zones.findIndex(function (z) { return z.id === selector.highlightedZone })
                 : -1
+            unfit: selector.unfitZones
             hs: selector.hSplit
             vs: selector.vSplit
         }

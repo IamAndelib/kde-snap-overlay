@@ -30,7 +30,9 @@ Verified against KWin's source, branches `Plasma/6.4`, `Plasma/6.5`, `Plasma/6.6
 
 ## The drag/drop lifecycle
 
-**Which windows tile:** `Tile::manage` refuses a window that isn't resizable (`isResizable()`: false when its minimum and maximum sizes match, under a size rule, or fullscreen), so `slotWindowQuickTile*` does nothing for it. KWin's own edge tiling skips such windows too.
+**Which windows tile:** `Tile::manage` refuses a window that isn't resizable (`isResizable()`: false when its minimum and maximum sizes match, under a size rule, or fullscreen), so `slotWindowQuickTile*` does nothing for it. KWin's own edge tiling skips such windows too. It never checks the minimum size: a resizable window whose minimum is larger than the tile is tiled anyway and keeps its minimum, spilling over its neighbour (`Tile::manage`, `src/tiles/tile.cpp`, Plasma/6.8).
+
+**A window's minimum size** (size-aware zones): `Window.minSize` (read-only `Q_PROPERTY`, `src/window.h`) is the *client* minimum: `Window::constrainFrameSize` turns a frame size into a client size, clamps it to `minSize()`/`maxSize()` and adds the decoration back (`constrainClientSize`, `src/window.cpp`). On Wayland `XdgToplevelWindow::minSize` is the client's `set_min_size` (window rules applied), floored at 150 px with a server-side decoration and 20 px without (`src/xdgshellwindow.cpp`); on X11 it is the size hints' minimum (`X11Window::minSize`). So the smallest frame is `minSize` plus `frameGeometry − clientGeometry` (zero for a client-side decorated window). Quick tiles have no padding (`QuickRootTile` sets 0, `src/tiles/quicktile.cpp`), so `Tile::windowGeometry` equals the tile's `absoluteGeometry` (within its output) and that is the frame KWin gives a window tiled there.
 
 **Start without motion:** a titlebar press held still for `startDragTime` starts the move anyway (`Window::startDelayedInteractiveMoveResize`). Cancelling or releasing then leaves the window where it was, so a cancel's `moveResize(initialGeometry)` emits no geometry change.
 

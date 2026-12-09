@@ -592,16 +592,18 @@ class Sandbox:
     # ---- windows ------------------------------------------------------------
 
     def open_window(self, caption, x, y, w, h, fixed_size=False, dialog=False, keys=False, app_id=None,
-                    place=True):
+                    place=True, min_size=None):
         """A test window (window.qml); fixed_size makes it 800x500 and not
         resizable; dialog also opens its non-modal dialog, "<caption> dialog"
         (KWin places it); keys logs the Escapes it gets (escapes()). app_id
         gives it its own Wayland app id (its resourceClass), through app.py
         (PySide6; no keys log). place=False leaves it where KWin (or another
-        script) puts it."""
+        script) puts it. min_size=(w, h) gives it that minimum size."""
         assert not (keys and app_id), "keys needs window.qml"
+        assert not (min_size and app_id), "min_size needs window.qml"
         args = ((["--fixed-size"] if fixed_size else []) + (["--dialog"] if dialog else [])
-                + (["--keys"] if keys else []))
+                + (["--keys"] if keys else [])
+                + (["--min-size=%dx%d" % tuple(min_size)] if min_size else []))
         command = ([sys.executable, str(HERE / "app.py"), app_id] if app_id
                    else [QML, str(HERE / "window.qml"), "--"])
         err = open(self.root / ("keys-" + caption + ".log"), "w") if keys else subprocess.DEVNULL

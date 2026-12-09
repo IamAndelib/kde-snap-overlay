@@ -101,6 +101,24 @@ def main():
             toggle.setChecked(False)
             if enabled():
                 problems.append("not greyed out again with Snap Assist off: " + ", ".join(enabled()))
+        # Auto swap's fit check is greyed out while auto swap is off, the
+        # same way; size-aware zones greys nothing out and is never greyed.
+        swap = form.findChild(QCheckBox, "kcfg_autoSwap")
+        fit = form.findChild(QCheckBox, "kcfg_autoSwapFitCheck")
+        aware = form.findChild(QCheckBox, "kcfg_sizeAwareZones")
+        if swap is None or fit is None or aware is None:
+            problems.append("auto swap, its fit check or size-aware zones is missing")
+        else:
+            if fit.isEnabled():
+                problems.append("the fit check is enabled while auto swap is off")
+            swap.setChecked(True)
+            if not fit.isEnabled():
+                problems.append("the fit check is still greyed out with auto swap on")
+            swap.setChecked(False)
+            if fit.isEnabled():
+                problems.append("the fit check is not greyed out again with auto swap off")
+            if not aware.isEnabled():
+                problems.append("size-aware zones is greyed out")
         height = form.sizeHint().height()
         if height > MAX_HEIGHT:
             problems.append("the form is %d px tall, more than %d (the dialog would fill the screen)"

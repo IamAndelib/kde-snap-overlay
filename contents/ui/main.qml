@@ -141,6 +141,13 @@ PlasmaCore.Dialog {
     // Snap tracking (the windows' zones, telling snaps from moves) runs
     // while Snap Assist or auto swap uses it, and not at all otherwise.
     readonly property bool tracksSnaps: snapAssist || autoSwap
+    // Auto swap leaves the other window where it is when it doesn't fit
+    // the zone left (Logic.fitsZone). Opt in, off by default.
+    readonly property bool autoSwapFitCheck: readSetting("autoSwapFitCheck", false)
+    // Size-aware zones: a dragged window's zones it can't fit are dimmed in
+    // the popup and can't be picked, and a Snap Assist card doesn't place
+    // its window in a zone it can't fit. Opt in, off by default.
+    readonly property bool sizeAwareZones: readSetting("sizeAwareZones", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
     readonly property int cardW: 130
@@ -236,6 +243,12 @@ PlasmaCore.Dialog {
     // only the zone.
     property string highlightedZone: ""
     property int highlightedLayout: -1
+    // Size-aware zones: the dragged window's smallest frame
+    // (Logic.minFrameSize, read as the drag starts) and the zones on the
+    // drag screen it doesn't fit (worked out on every retarget): dimmed on
+    // the cards, never hit. [] with the setting off.
+    property var dragMinFrame: null
+    property var unfitZones: []
     // Dwell-gated zone: the fullscreen overlay is engaged while it is set
     // (it then shows highlightedZone, so zone switches stay instant). Set
     // once the cursor has rested highlightDelay on one zone; cleared as soon
@@ -291,6 +304,9 @@ PlasmaCore.Dialog {
     property var assistEmpty: []
     property var assistWindows: []
     property var assistBadges: []
+    // Size-aware zones: for each offered window (same order), the empty
+    // zones it doesn't fit ([] each with the setting off).
+    property var assistUnfit: []
     property var assistPlaced: []
     // What the open assist was worked out from (recomputed after every
     // placement): the snapped window's zone, the snap source ("card" or
@@ -746,6 +762,9 @@ PlasmaCore.Dialog {
         dragWindow = window
         dropHandled = false
         dragStartPos = Qt.point(window.x, window.y)
+        // Read while the window still has its size (KWin untiles it on the
+        // first step): the decoration is frame minus client.
+        dragMinFrame = sizeAwareZones ? Logic.minFrameSize(window) : null
         // Zone state starts clean every drag; the screen area and KWin's
         // quick tiles are located for the screen under the cursor (the
         // tiles themselves are then read live: hSplit/vSplit/
@@ -771,6 +790,14 @@ PlasmaCore.Dialog {
         clearZoneState()
         refreshScreenArea()
         quickTiles = findQuickTiles()
+        var minFrame = dragMinFrame
+        unfitZones = minFrame ? Logic.unfitZones(minFrame, Logic.ZONE_IDS.map(function (id) {
+            return { id: id, rect: zoneRect(id) }
+        })) : []
+        if (debugLog && unfitZones.length > 0) {
+            console.info("[kde-snap-overlay] zones too small", unfitZones.join(","),
+                "min=" + Math.round(minFrame.width) + "x" + Math.round(minFrame.height))
+        }
         if (debugLog) {
             console.info("[kde-snap-overlay] grid h=" + hSplit.toFixed(3),
                 "v=" + vSplit.toFixed(3),
@@ -896,7 +923,8 @@ PlasmaCore.Dialog {
             // leaving the panel (it retracts to the peek sliver) clears the
             // zone, so a drop off the cards never snaps.
             var found = fullZone
-                ? Logic.hitTestZones(layouts, grid.cols, pos.x, pos.y, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
+                ? Logic.hitTestZones(layouts, grid.cols, pos.x, pos.y, ox, oy, cardW, cardH, gap, pad, hSplit, vSplit,
+                    unfitZones)
                 : null
             var hit = found ? found.zone : ""
             var hitLayout = found ? found.layout : -1
@@ -959,6 +987,8 @@ PlasmaCore.Dialog {
         dragging = false
         pollTimer.stop()
         dragWindow = null
+        dragMinFrame = null
+        unfitZones = []
         clearZoneState()
         retracted = true
         if (flyOut) {
@@ -1053,6 +1083,7 @@ PlasmaCore.Dialog {
                 var card = assistWindows.indexOf(window)
                 if (card >= 0) {
                     assistBadges = assistBadges.filter(function (b, i) { return i !== card })
+                    assistUnfit = assistUnfit.filter(function (u, i) { return i !== card })
                     assistWindows = assistWindows.filter(function (w) { return w !== window })
                 }
                 var placed = assistPlaced.indexOf(window) >= 0
@@ -1430,7 +1461,10 @@ PlasmaCore.Dialog {
             }
         }
         var badges = windows.map(function (w) { return Logic.assistBadges(w, ctx) })
-        return { empty: empty, windows: windows, badges: badges, partner: swap.partner }
+        var unfit = windows.map(function (w) {
+            return sizeAwareZones ? Logic.unfitZones(Logic.minFrameSize(w), empty) : []
+        })
+        return { empty: empty, windows: windows, badges: badges, unfit: unfit, partner: swap.partner }
     }
 
     // debugLog: the empty zones an offer lights, the first holding the
@@ -1441,6 +1475,11 @@ PlasmaCore.Dialog {
             console.info("[kde-snap-overlay] assist offer", JSON.stringify(offer.windows.map(function (w, i) {
                 return [w.caption, offer.badges[i]]
             })))
+            if (offer.unfit.some(function (u) { return u.length > 0 })) {
+                console.info("[kde-snap-overlay] assist unfit", JSON.stringify(offer.windows.map(function (w, i) {
+                    return [w.caption, offer.unfit[i]]
+                })))
+            }
         }
     }
 
@@ -1510,6 +1549,7 @@ PlasmaCore.Dialog {
             assistPlaced = []
             assistEmpty = offer.empty
             assistBadges = offer.badges
+            assistUnfit = offer.unfit
             assistPartner = offer.partner
             assistWindows = offer.windows
             assistFocusTop = Workspace.activeWindow ? layerTop(Workspace.activeWindow) : null
@@ -1540,6 +1580,12 @@ PlasmaCore.Dialog {
         var partner = Logic.swapPartner(fromZone, zone, tiled, Logic.topLayer(zone, tiled).zones)
         var tile = tiles[fromZone]
         if (!partner || !tile || !Logic.isTileable(partner)) {
+            return false
+        }
+        if (autoSwapFitCheck && !Logic.fitsZone(Logic.minFrameSize(partner), tile.absoluteGeometry)) {
+            if (debugLog) {
+                console.info("[kde-snap-overlay] auto swap", fromZone, zone, "too small for it")
+            }
             return false
         }
         var placed = false
@@ -1582,7 +1628,7 @@ PlasmaCore.Dialog {
                 assistCardZones, assistScreen, assistDesktop, assistFromZone)
         } catch (e) {
             // Tile tree gone (its output removed): nothing to offer.
-            offer = { empty: [], windows: [], badges: [], partner: null }
+            offer = { empty: [], windows: [], badges: [], unfit: [], partner: null }
         }
         if (offer.empty.length === 0 || offer.windows.length === 0) {
             endAssist(assistPlaced.length > 0 ? "done" : "empty")
@@ -1598,6 +1644,9 @@ PlasmaCore.Dialog {
         }
         if (!Logic.sameList(assistBadges, offer.badges, Logic.sameList)) {
             assistBadges = offer.badges
+        }
+        if (!Logic.sameList(assistUnfit, offer.unfit, Logic.sameList)) {
+            assistUnfit = offer.unfit
         }
         if (assistPartner !== offer.partner) {
             assistPartner = offer.partner
@@ -1624,6 +1673,15 @@ PlasmaCore.Dialog {
         }
         if (!assistActive || assistArriving || assistWindows.indexOf(window) < 0
             || !assistEmpty.some(function (z) { return z.id === zoneId })) {
+            return false
+        }
+        // Size-aware zones: never into a zone it doesn't fit (its card is
+        // dimmed there; nothing is placed and the assist stays as it is).
+        var unfit = assistUnfit[assistWindows.indexOf(window)]
+        if (unfit && unfit.indexOf(zoneId) >= 0) {
+            if (debugLog) {
+                console.info("[kde-snap-overlay] assist place", zoneId, "too small for it")
+            }
             return false
         }
         var tile = assistTiles[zoneId]
@@ -1816,6 +1874,7 @@ PlasmaCore.Dialog {
         assistEmpty = []
         assistWindows = []
         assistBadges = []
+        assistUnfit = []
         assistPlaced = []
         assistSnappedZone = ""
         assistSource = ""
@@ -2086,6 +2145,7 @@ PlasmaCore.Dialog {
             cols: popup.grid.cols
             highlightedLayout: popup.highlightedLayout
             highlightedZone: popup.highlightedZone
+            unfitZones: popup.unfitZones
             hSplit: popup.hSplit
             vSplit: popup.vSplit
         }
@@ -2196,6 +2256,7 @@ PlasmaCore.Dialog {
                 zones: popup.assistEmpty
                 windows: popup.assistWindows
                 badges: popup.assistBadges
+                unfit: popup.assistUnfit
                 partner: popup.assistPartner
                 onPicked: function (window, zoneId) { popup.placeInZone(window, zoneId) }
                 onDismissed: popup.endAssist("click")

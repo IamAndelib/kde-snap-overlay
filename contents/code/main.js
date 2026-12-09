@@ -369,12 +369,14 @@ function quickTilesOf(tile) {
  * @param {number} pad
  * @param {number} hs
  * @param {number} vs
+ * @param {string[]} [skip] zones never hit (size-aware zones: too small for the window)
  * @returns {ZoneHit | null}
  */
-function hitTestZones(layouts, cols, posX, posY, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
+function hitTestZones(layouts, cols, posX, posY, popupX, popupY, cardW, cardH, gap, pad, hs, vs, skip) {
     for (var li = 0; li < layouts.length; li++) {
         var zones = layouts[li].zones;
         for (var zi = 0; zi < zones.length; zi++) {
+            if (skip && skip.indexOf(zones[zi].id) >= 0) continue;
             var r = zoneRectInPopup(layouts, li, zones[zi].id, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs);
             if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
                 return { layout: li, zone: zones[zi].id };
@@ -912,3 +914,67 @@ function sameZone(a, b) {
     };
     return a.id === b.id && sameRect(a.rect, b.rect) && sameRect(a.lit, b.lit);
 }
+
+// Size-aware zones (`sizeAwareZones`). KWin's Tile::manage never checks a
+// window's minimum size, so a window tiled into a zone smaller than that
+// keeps its size and spills over its neighbour (docs/kwin-notes.md).
+
+// A window's smallest frame: its client's minimum (Window.minSize, in
+// client coordinates) plus its decoration (frameGeometry minus
+// clientGeometry; none for a window that draws its own). {0, 0}, which
+// fits every zone, when KWin reports no minimum.
+/**
+ * @param {{minSize?: {width: number, height: number} | null,
+ *     frameGeometry?: Rect | null, clientGeometry?: Rect | null} | null} w
+ * @returns {{width: number, height: number}}
+ */
+function minFrameSize(w) {
+    var min = w ? w.minSize : null;
+    var mw = min ? Math.max(Number(min.width) || 0, 0) : 0;
+    var mh = min ? Math.max(Number(min.height) || 0, 0) : 0;
+    if (mw === 0 && mh === 0) return { width: 0, height: 0 };
+    var f = w ? w.frameGeometry : null;
+    var c = w ? w.clientGeometry : null;
+    var dw = f && c ? Math.max((Number(f.width) || 0) - (Number(c.width) || 0), 0) : 0;
+    var dh = f && c ? Math.max((Number(f.height) || 0) - (Number(c.height) || 0), 0) : 0;
+    return { width: mw + dw, height: mh + dh };
+}
+
+// How far (px) a zone may be smaller than the window's minimum and still
+// fit: tile geometry is fractional (a 1919 px wide work area splits into
+// 959.5 px halves) and clients round.
+/** @type {number} */
+var FIT_TOLERANCE = 1;
+
+// Whether a window whose smallest frame is `minFrame` fits `rect`, a
+// zone's tile geometry (its quick tile's absoluteGeometry: quick tiles have
+// no padding, so it is the frame KWin gives the window).
+/**
+ * @param {{width: number, height: number}} minFrame
+ * @param {Rect} rect
+ * @returns {boolean}
+ */
+function fitsZone(minFrame, rect) {
+    return minFrame.width <= rect.width + FIT_TOLERANCE && minFrame.height <= rect.height + FIT_TOLERANCE;
+}
+
+// The ids of the zones ({id, rect}) a window whose smallest frame is
+// `minFrame` does not fit, in the given order.
+/**
+ * @param {{width: number, height: number}} minFrame
+ * @param {{id: string, rect: Rect}[]} zones
+ * @returns {string[]}
+ */
+function unfitZones(minFrame, zones) {
+    /** @type {string[]} */
+    var unfit = [];
+    for (var i = 0; i < zones.length; i++) {
+        if (!fitsZone(minFrame, zones[i].rect)) unfit.push(zones[i].id);
+    }
+    return unfit;
+}
+
+// The chip on a Snap Assist card whose window does not fit the zone
+// holding the cards (it may still be dragged onto a lit zone it fits).
+/** @type {string} */
+var UNFIT_CHIP = "Oversized";

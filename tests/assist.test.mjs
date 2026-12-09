@@ -12,7 +12,8 @@ const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, swapPartner, swapFirst, isKeyboardSnap,' +
     ' isAssistCandidate, isTileable, assistOrder, assistBadges, screenLabel, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
-    ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone }')()
+    ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone,' +
+    ' minFrameSize, FIT_TOLERANCE, fitsZone, unfitZones, UNFIT_CHIP }')()
 
 test('zonesOverlap: topology of the quick tiles', () => {
     assert.equal(Logic.zonesOverlap('left', 'topLeft'), true)
@@ -462,4 +463,55 @@ test('sameList and sameZone: an unchanged offer is told from a new one', () => {
     assert.equal(Logic.sameZone(zone('right', 960, 964), zone('left', 960, 964)), false)
     assert.equal(Logic.sameZone(zone('right', 960, 964), zone('right', 900, 964)), false, 'the tile moved')
     assert.equal(Logic.sameZone(zone('right', 960, 964), zone('right', 960, 970)), false, 'the lit rect moved')
+})
+
+// ---- Size-aware zones
+
+test('minFrameSize: the client minimum plus the decoration; nothing reported fits anything', () => {
+    const w = (min, frame, client) => ({ minSize: min, frameGeometry: frame, clientGeometry: client })
+    const frame = { x: 0, y: 0, width: 802, height: 532 }
+    const client = { x: 1, y: 31, width: 800, height: 500 }
+    assert.deepEqual(Logic.minFrameSize(w({ width: 700, height: 400 }, frame, client)), { width: 702, height: 432 },
+        'server-side decoration: 2 px of borders, 32 px of title bar and border')
+    assert.deepEqual(Logic.minFrameSize(w({ width: 700, height: 400 }, frame, frame)), { width: 700, height: 400 },
+        'a window drawing its own decoration (frame = client)')
+    assert.deepEqual(Logic.minFrameSize(w({ width: 0, height: 0 }, frame, client)), { width: 0, height: 0 })
+    assert.deepEqual(Logic.minFrameSize(w(null, frame, client)), { width: 0, height: 0 })
+    assert.deepEqual(Logic.minFrameSize(w({ width: 700, height: 400 }, null, null)), { width: 700, height: 400 },
+        'no geometry: the client minimum alone')
+    assert.deepEqual(Logic.minFrameSize(w({ width: NaN, height: -5 }, frame, client)), { width: 0, height: 0 })
+    assert.deepEqual(Logic.minFrameSize(null), { width: 0, height: 0 })
+    // A frame smaller than its client (mid-change) never subtracts.
+    assert.deepEqual(Logic.minFrameSize(w({ width: 10, height: 10 }, { width: 5, height: 5 }, client)),
+        { width: 10, height: 10 })
+})
+
+test('fitsZone: at least the minimum, within FIT_TOLERANCE', () => {
+    const quarter = { x: 0, y: 0, width: 960, height: 540 }
+    assert.equal(Logic.FIT_TOLERANCE, 1)
+    assert.equal(Logic.fitsZone({ width: 960, height: 540 }, quarter), true, 'exactly')
+    assert.equal(Logic.fitsZone({ width: 961, height: 541 }, quarter), true, 'one px over: rounding')
+    assert.equal(Logic.fitsZone({ width: 962, height: 300 }, quarter), false, 'too wide')
+    assert.equal(Logic.fitsZone({ width: 300, height: 542 }, quarter), false, 'too tall')
+    assert.equal(Logic.fitsZone({ width: 0, height: 0 }, quarter), true)
+    assert.equal(Logic.fitsZone({ width: 960, height: 540 }, { x: 0, y: 0, width: 959.5, height: 539.5 }), true,
+        'a fractional split')
+    // On 1080p: minSize 0, 20 and 150 (KWin's floors) fit every zone.
+    for (const m of [0, 20, 150]) assert.equal(Logic.fitsZone({ width: m, height: m }, quarter), true, String(m))
+})
+
+test('unfitZones: the zones too small, in the given order', () => {
+    const zones = [
+        { id: 'left', rect: { x: 0, y: 0, width: 960, height: 1080 } },
+        { id: 'topRight', rect: { x: 960, y: 0, width: 960, height: 540 } },
+        { id: 'top', rect: { x: 0, y: 0, width: 1920, height: 540 } },
+    ]
+    assert.deepEqual(Logic.unfitZones({ width: 900, height: 600 }, zones), ['topRight', 'top'])
+    assert.deepEqual(Logic.unfitZones({ width: 1000, height: 300 }, zones), ['left', 'topRight'])
+    assert.deepEqual(Logic.unfitZones({ width: 0, height: 0 }, zones), [])
+    assert.deepEqual(Logic.unfitZones({ width: 5000, height: 5000 }, []), [])
+})
+
+test('the unfit card chip is one word', () => {
+    assert.equal(Logic.UNFIT_CHIP, 'Oversized')
 })
