@@ -27,7 +27,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | 🎨 **Looks like Plasma** | A real Plasma dialog in your theme and accent colour, with blur behind it. Light, dark, any accent. |
 | 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
-| ✨ **Two optional extras** | Snap Assist fills the rest of your layout; snap groups bring snapped windows up together. |
+| ✨ **Optional extras** | Snap Assist, snap groups, auto swap and size-aware zones. Each is off until you turn it on. |
 
 ## Features
 
