@@ -60,7 +60,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 20)
+    assert.equal(Object.keys(q).length, 22)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -145,7 +145,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 20)
+    assert.equal(checked, 22)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -211,7 +211,7 @@ test('the swap offer is part of Snap Assist, with no setting of its own', () => 
     assert.doesNotMatch(qml, /swapOffer/, 'not read by the script')
 })
 
-test('snap groups: a check box in its own Snapped windows group, after Snap Assist', () => {
+test('snap groups: a check box in the Snapping group, after Snap Assist', () => {
     assert.equal(entries.snapGroups?.type, 'Bool')
     assert.equal(entries.snapGroups.def, 'false')
     const box = widgetBlock('kcfg_snapGroups')
@@ -221,7 +221,7 @@ test('snap groups: a check box in its own Snapped windows group, after Snap Assi
     assert.equal(prop(box, 'toolTip'), '<table width="300"><tr><td>When you bring up a snapped window (a click, ' +
         'its taskbar entry or Alt+Tab), the windows snapped beside it on that screen come up behind it. ' +
         'Only the window you picked gets the focus.</td></tr></table>')
-    assert.equal(prop(widgetBlock('snapGroupsGroup'), 'title'), 'Snapped windows')
+    assert.equal(prop(widgetBlock('snapGroupsGroup'), 'title'), 'Snapping')
     const at = (n) => ui.indexOf(`name="${n}"`)
     assert.ok(at('kcfg_snapAssistMinimized') < at('snapGroupsGroup') && at('snapGroupsGroup') < at('kcfg_snapGroups')
         && at('kcfg_snapGroups') < at('debugGroup'), 'after the Snap Assist group, before Troubleshooting')
@@ -229,7 +229,7 @@ test('snap groups: a check box in its own Snapped windows group, after Snap Assi
     assert.match(guide, /Bring up snapped windows together/)
 })
 
-test('auto swap: a check box in the Snapped windows group, after snap groups, off by default, never greyed out', () => {
+test('auto swap: a check box in the Snapping group, after snap groups, off by default, never greyed out', () => {
     assert.equal(entries.autoSwap?.type, 'Bool')
     assert.equal(entries.autoSwap.def, 'false')
     const box = widgetBlock('kcfg_autoSwap')
@@ -240,9 +240,43 @@ test('auto swap: a check box in the Snapped windows group, after snap groups, of
     assert.doesNotMatch(ui, /<receiver>kcfg_autoSwap<\/receiver>/, 'not tied to Snap Assist')
     const at = (n) => ui.indexOf(`name="${n}"`)
     assert.ok(at('snapGroupsGroup') < at('kcfg_snapGroups') && at('kcfg_snapGroups') < at('kcfg_autoSwap')
-        && at('kcfg_autoSwap') < at('debugGroup'), 'in the Snapped windows group, under snap groups')
+        && at('kcfg_autoSwap') < at('debugGroup'), 'in the Snapping group, under snap groups')
     assert.match(qml, /readonly property bool autoSwap: readSetting\("autoSwap", false\)/)
     assert.match(guide, /Auto swap windows snapped into the same zone/)
+})
+
+test('auto swap fit check: under auto swap, off by default, greyed out while auto swap is off', () => {
+    assert.equal(entries.autoSwapFitCheck?.type, 'Bool')
+    assert.equal(entries.autoSwapFitCheck.def, 'false')
+    const box = widgetBlock('kcfg_autoSwapFitCheck')
+    assert.ok(box, 'kcfg_autoSwapFitCheck')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), "Don't swap a window into a zone too small for it")
+    assert.match(box, /<property name="enabled"><bool>false<\/bool><\/property>/, 'saved disabled, like its default')
+    assert.match(ui, /<sender>kcfg_autoSwap<\/sender>\s*<signal>toggled\(bool\)<\/signal>\s*<receiver>kcfg_autoSwapFitCheck<\/receiver>\s*<slot>setEnabled\(bool\)<\/slot>/,
+        'follows auto swap')
+    assert.doesNotMatch(ui, /<sender>kcfg_sizeAwareZones<\/sender>/, 'size-aware zones greys nothing out')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('kcfg_autoSwap') < at('autoSwapFitLayout') && at('autoSwapFitLayout') < at('kcfg_autoSwapFitCheck')
+        && at('kcfg_autoSwapFitCheck') < at('debugGroup'), 'indented right under auto swap')
+    assert.match(qml, /readonly property bool autoSwapFitCheck: readSetting\("autoSwapFitCheck", false\)/)
+    assert.match(guide, /Don't swap a window into a zone too small for it/)
+})
+
+test('size-aware zones: the first check box of the Snapping group, off by default, never greyed out', () => {
+    assert.equal(entries.sizeAwareZones?.type, 'Bool')
+    assert.equal(entries.sizeAwareZones.def, 'false')
+    const box = widgetBlock('kcfg_sizeAwareZones')
+    assert.ok(box, 'kcfg_sizeAwareZones')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), 'Dim the zones a window is too big for')
+    assert.doesNotMatch(box, /name="enabled"/, 'on its own')
+    assert.doesNotMatch(ui, /<receiver>kcfg_sizeAwareZones<\/receiver>/, 'tied to nothing')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('snapGroupsGroup') < at('kcfg_sizeAwareZones') && at('kcfg_sizeAwareZones') < at('kcfg_snapGroups'),
+        'first in the Snapping group')
+    assert.match(qml, /readonly property bool sizeAwareZones: readSetting\("sizeAwareZones", false\)/)
+    assert.match(guide, /Dim the zones a window is too big for/)
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {

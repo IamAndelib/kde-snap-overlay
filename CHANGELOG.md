@@ -2,6 +2,22 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
+## [2.3.0] - 2026-12-09
+
+Windows that can't shrink small enough no longer get snapped into zones too small for them, if you turn it on.
+
+**Changes**
+- **Size-aware zones:** a new option, *Dim the zones a window is too big for* (off by default). Some apps can't be made smaller than a certain size, and KWin tiles them anyway, so they spill over their neighbour. With this on, the popup's zones a dragged window can't fit are dimmed and can't be picked, and in Snap Assist a card whose window doesn't fit the zone holding the cards is dimmed and marked *Oversized* (it can still be dragged onto a lit zone it fits). KWin's own edge tiling and Meta+arrow are not affected.
+- **Auto swap:** a new option under it, *Don't swap a window into a zone too small for it* (off by default, greyed out while auto swap is off): auto swap then leaves a window that can't fit the place you left where it is.
+- **Settings:** the *Snapped windows* group is now *Snapping*, and holds the new size-aware option.
+
+**Under the hood**
+- New real-KWin tests for size-aware zones and auto swap's new option, with a test window that has a minimum size.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland. Works with Window Geometry Restore 1.5.0.
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
+
 ## [2.2.0] - 2026-12-08
 
 Snapped windows can swap places by themselves, and the swap offer is now simply part of Snap Assist.

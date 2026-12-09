@@ -469,8 +469,14 @@
        <layout class="QVBoxLayout" name="bottomRightColumn" stretch="0,1">
         <item>
          <widget class="QGroupBox" name="snapGroupsGroup">
-          <property name="title"><string>Snapped windows</string></property>
+          <property name="title"><string>Snapping</string></property>
           <layout class="QVBoxLayout" name="snapGroupsLayout">
+           <item>
+            <widget class="QCheckBox" name="kcfg_sizeAwareZones">
+             <property name="text"><string>Dim the zones a window is too big for</string></property>
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Some apps can't be made smaller than a certain size. While you drag such a window, the popup's zones it can't fit are dimmed and can't be picked. In Snap Assist, its card is dimmed and marked Oversized when it doesn't fit the zone holding the cards; you can still drag it onto a lit zone it fits. KWin's own edge tiling and Meta+arrow are not affected.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+            </widget>
+           </item>
            <item>
             <widget class="QCheckBox" name="kcfg_snapGroups">
              <property name="text"><string>Bring up snapped windows together</string></property>
@@ -482,6 +488,18 @@
              <property name="text"><string>Auto swap windows snapped into the same zone</string></property>
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When you move a snapped window onto another snapped window of the same size (half onto half, quarter onto quarter), that window moves into the place you left at once: the two trade places. With this on you can't stack them that way. Works with Snap Assist on or off.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
             </widget>
+           </item>
+           <item>
+            <layout class="QVBoxLayout" name="autoSwapFitLayout">
+             <property name="leftMargin"><number>24</number></property>
+             <item>
+              <widget class="QCheckBox" name="kcfg_autoSwapFitCheck">
+               <property name="enabled"><bool>false</bool></property>
+               <property name="text"><string>Don't swap a window into a zone too small for it</string></property>
+               <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;When auto swap is on, leave the other window where it is if it can't be made small enough for the place you left (an app with a large minimum size, or a split you resized). Without this, it is swapped anyway and may spill over its neighbour.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+              </widget>
+             </item>
+            </layout>
            </item>
           </layout>
          </widget>
@@ -521,8 +539,8 @@
  </layout>
  </widget>
  <resources/>
- <!-- Snap Assist's own options are greyed out while it is off. They are
-      saved disabled (its default is off); KConfigDialogManager sets the
+ <!-- Snap Assist's own options are greyed out while it is off, and auto
+      swap's while it is off. They are saved disabled (the defaults are off); KConfigDialogManager sets the
       check box from the stored value without blocking its signals. -->
  <connections>
   <connection>
@@ -541,6 +559,12 @@
    <sender>kcfg_snapAssist</sender>
    <signal>toggled(bool)</signal>
    <receiver>kcfg_snapAssistMinimized</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+  <connection>
+   <sender>kcfg_autoSwap</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>kcfg_autoSwapFitCheck</receiver>
    <slot>setEnabled(bool)</slot>
   </connection>
  </connections>

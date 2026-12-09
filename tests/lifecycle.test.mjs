@@ -46,7 +46,8 @@ const fns = extract(qml)
 // QML binding yields.
 const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'peekHeight', 'shadowClearance',
-    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps']
+    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps',
+    'autoSwapFitCheck', 'sizeAwareZones']
 const BINDINGS = ['grid']
 function extractSettings(src) {
     const found = {}
@@ -107,7 +108,7 @@ const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'm
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
     'assistFromZone', 'assistPartner', 'pendingFromTile', 'snapFromTile',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
-    'assistArriveStart', 'assistFocusTop']
+    'assistArriveStart', 'assistFocusTop', 'assistUnfit', 'dragMinFrame', 'unfitZones']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
@@ -362,7 +363,8 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistActive = false, assistEscapeHeld = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistBadges = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
         var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false, assistFromZone = "", assistPartner = null;
-        var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null;
+        var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null, assistUnfit = [];
+        var dragMinFrame = null, unfitZones = [];
         var snapWindow = null, snapSource = "", snapCardZones = [], snapFromTile = null, dragStartTile = null;
         var groupHooks = {}, groupRaised = [], groupRaising = false;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
@@ -2476,10 +2478,12 @@ test('an offered window closing during an arrival wait leaves the cards at once'
     assert.equal(st(env, 'assistArriving'), c, 'setup: c on its way')
     assert.deepEqual(st(env, 'assistWindows'), [d, c, b], 'setup: no refresh yet')
     env.rt.set('assistBadges', [['d'], ['c'], ['b']])
+    env.rt.set('assistUnfit', [['dz'], ['cz'], ['bz']])
     d.deleted = true
     env.Workspace.windowRemoved.emit(d)
     assert.deepEqual(st(env, 'assistWindows'), [c, b], 'its card is gone before the wait ends')
     assert.deepEqual(st(env, 'assistBadges'), [['c'], ['b']], 'and its badges, the others kept in step')
+    assert.deepEqual(st(env, 'assistUnfit'), [['cz'], ['bz']], 'and its unfit zones (size-aware), in step too')
     assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft', 'bottomRight'], 'the arriving zone stays lit')
     env.applyTile(c)
     assert.deepEqual(st(env, 'assistWindows'), [b])
@@ -3777,4 +3781,128 @@ test('reconfigure connects and disconnects', () => {
     assert.deepEqual(Object.keys(st(env, 'groupHooks')), [])
     keySnap(env, B, 'right')
     assert.equal(hooks(B), 0, 'and none comes back while it is off')
+})
+
+// ---- Size-aware zones (sizeAwareZones) and auto swap's fit check
+// (autoSwapFitCheck). On 1920x1080: quarters 960x540, columns 960x1080,
+// rows 1920x540.
+
+// The client's minimum (Window.minSize) and a server-side decoration of
+// `deco` px in height: clientGeometry is the frame minus it.
+function withMinSize(w, width, height, deco = 0) {
+    w.minSize = { width, height }
+    Object.defineProperty(w, 'clientGeometry', { configurable: true,
+        get() { return { x: this.x, y: this.y + deco, width: this.width, height: this.height - deco } } })
+    return w
+}
+
+test('size-aware zones: the popup never lights, overlays or snaps a zone the window can\'t fit', () => {
+    const env = setup({ config: { sizeAwareZones: true } })
+    const w = withMinSize(addWindow(env), 900, 600)
+    env.Workspace._active = w
+    w.move = true
+    w.interactiveMoveResizeStarted.emit()
+    w.x = 700
+    assert.deepEqual(st(env, 'unfitZones'), ['top', 'bottom', 'topLeft', 'topRight', 'bottomLeft', 'bottomRight'],
+        'quarters and rows are too low for 600 px; the columns fit')
+    hoverAt(env, overTopRight(env.rt))
+    assert.equal(st(env, 'highlightedZone'), '', 'the quarter is not hit')
+    assert.equal(st(env, 'overlayZone'), '', 'nor overlaid')
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [], 'a drop there snaps nothing')
+    assert.deepEqual(st(env, 'unfitZones'), [], 'forgotten with the drag')
+    // A zone it fits snaps as always (moved away first: a drop where the
+    // drag started is a cancel).
+    w.x = 100
+    dropOnCard(env, w, 0, 'left')
+    assert.deepEqual(env.calls, [{ slot: 'Left', window: w }])
+})
+
+test('size-aware zones: the decoration counts, and with the setting off nothing changes', () => {
+    {
+        // 520 px of client plus a 30 px title bar: 550 px, taller than a quarter.
+        const env = setup({ config: { sizeAwareZones: true } })
+        const w = withMinSize(addWindow(env), 400, 520, 30)
+        startDrag(env, w)
+        assert.ok(st(env, 'unfitZones').includes('topRight'), 'the frame, not the client, is compared')
+        const fits = withMinSize(addWindow(env), 400, 520, 0)
+        finish(w)
+        startDrag(env, fits)
+        assert.deepEqual(st(env, 'unfitZones'), [], 'without a decoration it fits')
+    }
+    {
+        const env = setup()
+        const w = withMinSize(addWindow(env), 900, 600)
+        dragOntoCard(env, w)
+        finish(w)
+        fireCommit(env)
+        assert.deepEqual(env.calls, [{ slot: 'TopRight', window: w }], 'setting off: snapped as in 2.2.0')
+    }
+})
+
+test('size-aware zones: a zone a resized split made big enough fits again', () => {
+    const env = setup({ config: { sizeAwareZones: true } })
+    const w = withMinSize(addWindow(env), 1100, 300)
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    // A tiled window there: the drag reads KWin's quick tiles, not the
+    // default grid.
+    keySnap(env, addWindow(env), 'right')
+    startDrag(env, w)
+    assert.ok(st(env, 'unfitZones').includes('left'), 'setup: 960 px is too narrow')
+    finish(w)
+    // The vertical split moved to 60 %: the left column is 1152 px wide.
+    tiles.left.absoluteGeometry = { x: 0, y: 0, width: 1152, height: 1080 }
+    startDrag(env, w)
+    assert.ok(!st(env, 'unfitZones').includes('left'), 'the live tile geometry is used')
+    assert.ok(st(env, 'unfitZones').includes('right'), 'the narrower right column does not fit')
+})
+
+test('size-aware zones: Snap Assist never places a window in a zone it can\'t fit, and keeps it offered', () => {
+    const { env, b, c } = openOnRight({ config: { sizeAwareZones: true } })
+    withMinSize(b, 1000, 300)
+    call(env, 'refreshAssist')
+    const unfitOf = (w) => st(env, 'assistUnfit')[st(env, 'assistWindows').indexOf(w)]
+    assert.deepEqual(unfitOf(b), ['right'], 'b is too wide for the right half')
+    assert.deepEqual(unfitOf(c), [], 'c fits')
+    assert.equal(call(env, 'placeInZone', b, 'right'), false, 'refused')
+    assert.equal(b.tile, null)
+    assert.equal(st(env, 'assistActive'), true, 'the assist stays')
+    assert.ok(st(env, 'assistWindows').includes(b), 'b is still offered (not excluded)')
+    assert.equal(call(env, 'placeInZone', c, 'right'), true, 'a window that fits is placed')
+})
+
+test('size-aware zones off: Snap Assist works out no unfit zones', () => {
+    const { env, b } = openOnRight()
+    withMinSize(b, 1000, 300)
+    call(env, 'refreshAssist')
+    assert.ok(st(env, 'assistUnfit').every((u) => u.length === 0))
+    assert.equal(call(env, 'placeInZone', b, 'right'), true, 'placed as in 2.2.0')
+})
+
+test('auto swap fit check: a window too big for the zone left is not swapped; off, it is', () => {
+    {
+        const { env, x, y, tiles } = swapPair({ autoSwap: true, autoSwapFitCheck: true, debugLog: true })
+        withMinSize(y, 1000, 300)
+        keySnap(env, x, 'right')
+        settle(env)
+        assert.equal(x.tile, tiles.right)
+        assert.equal(y.tile, tiles.right, 'y stays where it is, under x')
+        assert.deepEqual(env.manages, [])
+        assert.deepEqual(swapLines(env), ['[kde-snap-overlay] auto swap left right too small for it'])
+    }
+    {
+        const { env, x, y, tiles } = swapPair({ autoSwap: true, autoSwapFitCheck: true })
+        withMinSize(y, 900, 300)
+        keySnap(env, x, 'right')
+        settle(env)
+        assert.equal(y.tile, tiles.left, 'a window that fits is swapped')
+    }
+    {
+        const { env, x, y, tiles } = swapPair({ autoSwap: true, sizeAwareZones: true })
+        withMinSize(y, 1000, 300)
+        keySnap(env, x, 'right')
+        settle(env)
+        assert.equal(y.tile, tiles.left, 'without the fit check it is swapped, size-aware zones or not')
+    }
 })

@@ -109,6 +109,14 @@
             <label>Auto swap windows snapped into the same zone</label>
             <default>false</default>
         </entry>
+        <entry name="autoSwapFitCheck" type="Bool">
+            <label>Auto swap: don't swap a window into a zone too small for it</label>
+            <default>false</default>
+        </entry>
+        <entry name="sizeAwareZones" type="Bool">
+            <label>Dim the zones a window is too big for</label>
+            <default>false</default>
+        </entry>
         <entry name="debugLog" type="Bool">
             <label>Log diagnostics to the journal</label>
             <default>false</default>

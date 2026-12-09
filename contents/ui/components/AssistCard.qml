@@ -1,6 +1,8 @@
 // One Snap Assist card: a window's live picture over its icon, its
 // caption, badges for a window from elsewhere, and the swap badge (two
-// arrows, ⇄) for the window offered to swap places. A click picks it; a
+// arrows, ⇄) for the window offered to swap places. A card with a note
+// (size-aware zones: Oversized) is dimmed, the note on a chip at the
+// bottom of its picture; its owner ignores its click. A click picks it; a
 // press moved past the drag threshold drags it instead (the owner,
 // SnapAssist, follows the cursor and drops it).
 // KWin's WindowThumbnail needs OpenGL compositing: without it nothing is
@@ -23,6 +25,9 @@ Item {
     // The window offered to swap places with the snapped one: the swap
     // badge in the middle of the picture.
     property bool swap: false
+    // Size-aware zones: "" or the chip saying it doesn't fit the zone
+    // holding the cards; the card is dimmed then.
+    property string note: ""
     // false for the drag copy: no mouse handling, no hover.
     property bool interactive: true
     // How far (px) a press must move before it becomes a drag.
@@ -55,6 +60,7 @@ Item {
         y: 8
         width: parent.width - 16
         height: parent.height - Logic.ASSIST_CAPTION_H - 8
+        opacity: card.note !== "" ? 0.4 : 1
 
         Kirigami.Icon {
             anchors.centerIn: parent
@@ -155,9 +161,39 @@ Item {
         }
     }
 
+    // The note's chip, at full strength over the dimmed picture, in the
+    // badges' style.
+    Rectangle {
+        id: noteChip
+        visible: card.note !== ""
+        anchors.horizontalCenter: picture.horizontalCenter
+        anchors.bottom: picture.bottom
+        anchors.bottomMargin: 6
+        width: noteText.width + 14
+        height: noteText.implicitHeight + 6
+        radius: height / 2
+        color: Kirigami.Theme.highlightColor
+        border.width: 1
+        border.color: colorHelper.getBorderColor(color)
+
+        Text {
+            id: noteText
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, picture.width - 26)
+            text: card.note
+            font.family: Kirigami.Theme.smallFont.family
+            font.pointSize: Kirigami.Theme.smallFont.pointSize
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            color: Kirigami.Theme.highlightedTextColor
+        }
+    }
+
     Text {
         x: 10
         y: parent.height - Logic.ASSIST_CAPTION_H
+        opacity: card.note !== "" ? 0.6 : 1
         width: parent.width - 20
         height: Logic.ASSIST_CAPTION_H
         verticalAlignment: Text.AlignVCenter

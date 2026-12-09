@@ -149,6 +149,17 @@ test('hitTestZones finds the zone on the card under the cursor', () => {
     assert.equal(hit(layouts, 2, [300 + 14 + 135, 40 + 30], 300, 40), null)
 })
 
+test('hitTestZones skips the zones it is told to (size-aware zones)', () => {
+    const layouts = Logic.slotLayouts([2, 3, 7, 7, 7, 7, 7])
+    const at = zoneCentre(layouts, 0, 'topRight', 2, 300, 40)
+    assert.equal(Logic.hitTestZones(layouts, 2, at[0], at[1], 300, 40, ...M, 0.5, 0.5, ['topRight']), null,
+        'never hit, and nothing else is hit in its place')
+    assert.deepEqual(Logic.hitTestZones(layouts, 2, at[0], at[1], 300, 40, ...M, 0.5, 0.5, ['left']),
+        { layout: 0, zone: 'topRight' }, 'other zones skipped change nothing here')
+    assert.deepEqual(Logic.hitTestZones(layouts, 2, at[0], at[1], 300, 40, ...M, 0.5, 0.5, []),
+        { layout: 0, zone: 'topRight' })
+})
+
 test('hitTestZones reaches the second row', () => {
     const layouts = Logic.LAYOUTS
     // Absolute: card 5 sits at (210, 80) in the grid (a centred 3-card row).
