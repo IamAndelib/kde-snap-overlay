@@ -285,7 +285,10 @@ class Run:
             if bad_line(line):
                 self.sticky.append("kwin.log: " + line.strip()[:400])
             if "[kde-snap-overlay] auto swap " in line:
-                self.stats["auto swap" if line.rstrip().endswith(" tiled") else "auto swap refused"] += 1
+                tiled = line.rstrip().endswith(" tiled")
+                self.stats["auto swap" if tiled else "auto swap refused"] += 1
+                if tiled:
+                    self.on_auto_swap(line)
                 continue
             m = OPEN_RE.search(line)
             if m:
@@ -398,6 +401,22 @@ class Run:
         changed = a is not self.read_assist or a["offer"] != self.read_offer
         self.pending.append({"assist": a, "zone": zone, "target": self.target, "changed": changed,
                              "screen_geo": self.screen_geo(world, a["screen"])})
+
+    def on_auto_swap(self, line):
+        """`auto swap <from> <to> tiled`: the window right under the one
+        snapped into <to> went into <from>, the zone the snapped one left
+        (logged before the assist opens, so last_snap is still that snap).
+        A placement still on its way into <to> there (its client frozen, not
+        yet judged) was that window: it must now arrive in <from>."""
+        parts = line[line.index("auto swap ") + len("auto swap "):].split()
+        if len(parts) < 3:
+            return
+        src, dst = parts[0], parts[1]
+        screen = self.last_snap["screen"] if self.last_snap else None
+        for p in self.pending:
+            if p["zone"] == dst and (screen is None or p["assist"]["screen"] == screen):
+                p["zone"] = src
+                self.note("auto swap moved %s, placed in %s, on into %s" % (p["target"], dst, src))
 
     def on_offer(self, cards, where):
         if self.assist is None:
