@@ -273,6 +273,13 @@ PlasmaCore.Dialog {
     // Where the dragged window was when the drag started. A window back
     // there at the drop was cancelled with Escape or never moved.
     property point dragStartPos: Qt.point(0, 0)
+    // Where the cursor was then, and whether the window was maximized and
+    // is still to be let go (letGoMaximized).
+    property point dragStartCursor: Qt.point(0, 0)
+    property bool dragHeldMaximized: false
+    // The window came off maximized during the drag, so a cancel maximizes
+    // it again (dropHandled): its position has nothing to tell.
+    property bool dragUnmaximized: false
     // Window being dragged right now; used to abort a stuck drag if it is
     // closed without ever finishing the move.
     property var dragWindow: null
@@ -644,6 +651,11 @@ PlasmaCore.Dialog {
             }
             connectSignal(window, "requestedTileChanged", handledByKWin)
             connectSignal(window, "maximizedAboutToChange", handledByKWin)
+            connectSignal(window, "maximizedAboutToChange", function(mode) {
+                if (dragging && dragWindow === window && window.move) {
+                    dragUnmaximized = mode === 0
+                }
+            })
             // Snap Assist and auto swap: keyboard snaps and the snapped
             // window leaving its tile. While either is on, the window's zone
             // is remembered from the start.
@@ -762,6 +774,9 @@ PlasmaCore.Dialog {
         dragWindow = window
         dropHandled = false
         dragStartPos = Qt.point(window.x, window.y)
+        dragStartCursor = Qt.point(Workspace.cursorPos.x, Workspace.cursorPos.y)
+        dragHeldMaximized = !!window.maximizeMode
+        dragUnmaximized = false
         // Read while the window still has its size (KWin untiles it on the
         // first step): the decoration is frame minus client.
         dragMinFrame = sizeAwareZones ? Logic.minFrameSize(window) : null
@@ -953,6 +968,9 @@ PlasmaCore.Dialog {
             if (hit !== highlightedZone) {
                 highlightedZone = hit
             }
+            if (dragHeldMaximized && highlightedZone !== "") {
+                letGoMaximized(pos)
+            }
             // Dwell gating for the fullscreen overlay: track the candidate
             // zone and (re)arm the dwell timer only when it changes — the
             // cursor moving within one zone neither resets nor blocks the
@@ -976,6 +994,23 @@ PlasmaCore.Dialog {
             clearZoneState()
             retracted = true
         }
+    }
+
+    // KWin holds a dragged maximized window in place until the drag has gone
+    // about 1/16 of the screen (Workspace::adjustWindowPosition), and the
+    // popup's nearest cards are closer than that. Dropped there it has not
+    // moved, and an Escape cancel looks exactly the same (KWin has nothing to
+    // restore, so it signals nothing). Once the cursor has travelled to a
+    // card, take the window off maximized as KWin would a little further on:
+    // a cancel then maximizes it again, which is seen (dropHandled). Asked
+    // once a drag (a window rule may refuse), and never for a press held
+    // still, which is no drag.
+    function letGoMaximized(pos) {
+        if (Math.abs(pos.x - dragStartCursor.x) < 10 && Math.abs(pos.y - dragStartCursor.y) < 10) {
+            return
+        }
+        dragHeldMaximized = false
+        dragWindow.setMaximize(false, false)
     }
 
     // End the drag. flyOut=true: nothing was dropped on a layout (or the
@@ -1003,8 +1038,9 @@ PlasmaCore.Dialog {
         // Never snap a drop KWin already handled (see connectWindow), nor a
         // window that ends where it started: KWin cancelled the move
         // (Escape puts it back) or it never moved (a press held until KWin
-        // started the move, then released or cancelled in place).
-        var unmoved = Math.abs(window.x - dragStartPos.x) < 1 && Math.abs(window.y - dragStartPos.y) < 1
+        // started the move, then released or cancelled in place). One that
+        // came off maximized is no such window: its cancel is dropHandled.
+        var unmoved = !dragUnmaximized && Math.abs(window.x - dragStartPos.x) < 1 && Math.abs(window.y - dragStartPos.y) < 1
         var chosen = dropHandled || unmoved ? "" : highlightedZone
         // The card the zone was chosen on (cleared with the drag below).
         var chosenCard = chosen !== "" ? layouts[highlightedLayout] : null

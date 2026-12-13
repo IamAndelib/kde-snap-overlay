@@ -736,6 +736,66 @@ def s_escape_never_snaps(sb_factory):
               % (w["geo"], w["tile"]))
 
 
+def s_maximized_held_drop(sb_factory):
+    """A maximized window dropped on a card close to the grab point snaps.
+    KWin holds a dragged maximized window in place for about 1/16 of the
+    screen, so it has not moved there; Escape at the same spot leaves it
+    maximized, and so does a press held still over a card."""
+    with sb_factory(outputs=1) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 700, 400, 500, 400)
+
+        def maximize():
+            sb.probe("win('W').setMaximize(true, true); return 1")
+            check(wait_for(lambda: near(rect(sb.window("W")["geo"]), g)), "setup: W not maximized")
+
+        maximize()
+        grab = (g[0] + g[2] / 2 - 30, g[1] + 14)
+        sb.drag([grab, (grab[0], grab[1] + 8)], release=False)
+        time.sleep(0.3)
+        target = zone_point(popup(sb), "top")
+        check(abs(target[0] - grab[0]) < g[2] / 16 and abs(target[1] - grab[1]) < g[3] / 16,
+              "setup: the card %s is not within KWin's hold of %s" % (target, grab))
+        sb.hover(*target, ms=450)
+        check(overlay(sb) is not None, "setup: overlay not engaged")
+        sb.release()
+        check(wait_for(lambda: near(rect(sb.window("W")["geo"]), zone_rect(g, "top"))),
+              "dropped on the top card: W at %s, tile %s" % (sb.window("W")["geo"], sb.window("W")["tile"]))
+        # Dragged off again, it has the size it had before it was maximized.
+        sb.drag([titlebar(sb, "W"), (g[0] + 900, g[1] + 500)])
+        check(wait_for(lambda: near(rect(sb.window("W")["geo"])[2:], (500, 400))),
+              "W lost its size from before the maximize: %s" % sb.window("W")["geo"])
+
+        maximize()
+        sb.drag([grab, (grab[0], grab[1] + 8)], release=False)
+        sb.hover(*target, ms=450)
+        check(overlay(sb) is not None, "setup: overlay not engaged before Escape")
+        sb.pointer.key(True, KEY_ESC)
+        sb.pointer.key(False, KEY_ESC)
+        time.sleep(0.2)
+        sb.release()
+        time.sleep(0.4)
+        w = sb.window("W")
+        check(w["tile"] is None and near(rect(w["geo"]), g), "after Escape: W at %s, tile %s" % (w["geo"], w["tile"]))
+
+    with sb_factory(outputs=1, script_config={"topGap": "0"}) as sb:
+        sb.open_window("W", 700, 400, 500, 400)
+        sb.probe("win('W').setMaximize(true, true); return 1")
+        check(wait_for(lambda: near(rect(sb.window("W")["geo"]), g)), "setup: W not maximized")
+        sb.pointer.move(grab[0], g[1] + 24)
+        time.sleep(0.05)
+        sb.pointer.button(True)
+        time.sleep(1.0)                      # longer than KWin's startDragTime
+        check(sb.window("W")["move"], "setup: KWin did not start the move")
+        check(overlay(sb) is not None, "setup: no zone highlighted under the held press")
+        held = rect(sb.window("W")["geo"])
+        sb.release()
+        time.sleep(0.4)
+        w = sb.window("W")
+        check(near(held, g) and w["tile"] is None and near(rect(w["geo"]), g),
+              "a held press changed W: %s, then %s, tile %s" % (held, w["geo"], w["tile"]))
+
+
 def s_fixed_size_window(sb_factory):
     """KWin can't tile a window that isn't resizable, so it gets no popup."""
     with sb_factory(outputs=1) as sb:
@@ -5083,6 +5143,7 @@ SCENARIOS = [
     s_no_shadow_line,
     s_first_drag_no_flash,
     s_escape_never_snaps,
+    s_maximized_held_drop,
     s_fixed_size_window,
     s_top_gap_max,
     s_offset_heights,

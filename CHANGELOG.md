@@ -2,6 +2,20 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
+## [2.3.1] - 2026-12-14
+
+Maximized windows now snap from the popup wherever you grab them.
+
+**Fixes**
+- Dragging a maximized window by the middle of its title bar and dropping it on one of the popup's nearest zones did nothing, although the preview showed. KWin keeps a maximized window in place for the first part of a drag (about 1/16 of the screen), and the drop was taken for a cancelled one. The window now comes off maximized as soon as you reach a zone, and snaps there. **Escape** still puts it back maximized, and a long press on the title bar still does nothing.
+
+**Under the hood**
+- A new real-KWin test for it. KWin's *Snap windows: Only when overlapping* setting was checked too: it makes no difference to the popup or Snap Assist.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland. Works with Window Geometry Restore 1.5.0.
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
+
 ## [2.3.0] - 2026-12-09
 
 Windows that can't shrink small enough no longer get snapped into zones too small for them, if you turn it on.
