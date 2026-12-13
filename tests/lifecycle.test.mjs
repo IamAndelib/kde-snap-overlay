@@ -108,7 +108,8 @@ const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'm
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
     'assistFromZone', 'assistPartner', 'pendingFromTile', 'snapFromTile',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
-    'assistArriveStart', 'assistFocusTop', 'assistUnfit', 'dragMinFrame', 'unfitZones']
+    'assistArriveStart', 'assistFocusTop', 'assistUnfit', 'dragMinFrame', 'unfitZones',
+    'dragStartCursor', 'dragHeldMaximized', 'dragUnmaximized']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
@@ -367,7 +368,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var dragMinFrame = null, unfitZones = [];
         var snapWindow = null, snapSource = "", snapCardZones = [], snapFromTile = null, dragStartTile = null;
         var groupHooks = {}, groupRaised = [], groupRaising = false;
-        var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragWindow = null, dragScreen = null, quickTiles = null;
+        var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragStartCursor = { x: 0, y: 0 }, dragHeldMaximized = false, dragUnmaximized = false, dragWindow = null, dragScreen = null, quickTiles = null;
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
         var assistTimer = timers.assist, assistArriveTimer = timers.arrive;
@@ -615,6 +616,71 @@ test('a held press released or cancelled in place over a card does not snap', ()
     assert.equal(env.rt.get('highlightedZone'), 'topRight')
     finish(w)
     fireCommit(env)
+    assert.deepEqual(env.calls, [])
+})
+
+// KWin holds a dragged maximized window in place until the drag has gone
+// about 1/16 of the screen (Workspace::adjustWindowPosition), past the
+// popup's first cards (tests/kwin: s_maximized_held_drop). `setMaximize`
+// behaves as XdgToplevelWindow::maximize: the mode is announced at once and
+// only if it changes (never under a rule keeping it: `ruled`), the geometry
+// waits for the client's ack (here it never comes).
+function dragHeldMaximized(env, { from, ruled = false }) {
+    const w = addWindow(env, { x: 0, y: 0, width: 1920, height: 1080 })
+    w.maximizeMode = 3
+    let requested = 3
+    w.asked = []
+    w.setMaximize = (v, h) => {
+        const mode = (v ? 1 : 0) | (h ? 2 : 0)
+        w.asked.push(mode)
+        if (ruled || mode === requested) return
+        w.maximizedAboutToChange.emit(mode)
+        requested = mode
+    }
+    env.Workspace._active = w
+    env.Workspace.cursorPos = from
+    w.move = true
+    w.interactiveMoveResizeStarted.emit()
+    hoverAt(env, overTopRight(env.rt))
+    assert.equal(env.rt.get('highlightedZone'), 'topRight')
+    return w
+}
+
+test('a maximized window KWin still holds in place snaps when dropped on a card', () => {
+    const env = setup()
+    const w = dragHeldMaximized(env, { from: { x: 1000, y: 14 } })
+    assert.deepEqual([w.x, w.y], [0, 0], 'it never moved')
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [{ slot: 'TopRight', window: w }])
+    assert.deepEqual(w.asked, [0], 'taken off maximized once')
+})
+
+test('Escape on that window (KWin maximizes it again) does not snap', () => {
+    const env = setup()
+    const w = dragHeldMaximized(env, { from: { x: 1000, y: 14 } })
+    finish(w, () => w.setMaximize(true, true))
+    fireCommit(env)
+    assert.deepEqual(env.calls, [])
+})
+
+test('a held press on a maximized window under a card leaves it maximized', () => {
+    const env = setup()
+    const at = overTopRight(env.rt)
+    const w = dragHeldMaximized(env, { from: { x: at.x - 4, y: at.y - 4 } })
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(w.asked, [])
+    assert.deepEqual(env.calls, [])
+})
+
+test('a window a rule keeps maximized is asked once and, still held, does not snap', () => {
+    const env = setup()
+    const w = dragHeldMaximized(env, { from: { x: 1000, y: 14 }, ruled: true })
+    env.rt.onTick()
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(w.asked, [0])
     assert.deepEqual(env.calls, [])
 })
 
