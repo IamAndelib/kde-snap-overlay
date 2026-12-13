@@ -2,7 +2,7 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
-## [2.3.1] - 2026-12-13
+## [2.3.1] - 2026-12-14
 
 Maximized windows now snap from the popup wherever you grab them.
 
