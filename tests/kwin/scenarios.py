@@ -957,6 +957,20 @@ def s_custom_card_per_desktop(sb_factory):
         check(near(rect(sb.window("W")["geo"]), custom_rect(g, rows[1])), "desktop 2: W at %s" % sb.window("W")["geo"])
 
 
+def s_custom_card_nested(sb_factory):
+    """Tiles inside tiles: a left column, and a right one split into a top
+    row and two tiles below it. Each drop lands in the tile drawn there."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        set_custom_tiles(sb, COLUMNS, [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], padding=20)
+        sb.probe("var r = workspace.rootTile(workspace.screens[0], workspace.desktops[0]);"
+                 " r.tiles[1].split(%d); r.tiles[1].tiles[1].split(%d); return 1" % (ROWS, COLUMNS))
+        sb.open_window("W", 300, 400, 700, 450)
+        for i, tile in enumerate(([0, 0, 0.5, 1], [0.5, 0, 0.5, 0.5], [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5])):
+            lit, w = drop_on_custom(sb, "W", g, tile[0] + tile[2] / 2, tile[1] + tile[3] / 2, "custom-nested-%d" % i)
+            check_custom_drop(sb, "nested tile %d" % i, lit, w, custom_rect(g, tile, 20))
+
+
 def s_custom_card_floating(sb_factory):
     """Overlapping floating tiles: the one on top is picked where they
     overlap, the one below where it shows, and size-aware zones dims the
@@ -5508,6 +5522,7 @@ SCENARIOS = [
     s_custom_card_drop,
     s_custom_card_per_monitor,
     s_custom_card_per_desktop,
+    s_custom_card_nested,
     s_custom_card_floating,
     s_custom_card_tile_deleted,
     s_custom_card_wraps,

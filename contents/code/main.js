@@ -223,9 +223,9 @@ function customLayoutOf(root) {
     var zones = [];
     /** @type {Object<string, Tile>} */
     var tiles = {};
-    /** @type {function(Tile | null): void} */
+    /** @type {function(Tile): void} */
     var collect = function (parent) {
-        var kids = parent && parent.tiles || [];
+        var kids = parent.tiles || [];
         for (var i = 0; i < kids.length; i++) {
             var tile = kids[i];
             var g = tile && tile.relativeGeometry;
@@ -237,10 +237,10 @@ function customLayoutOf(root) {
             var id = "tile" + zones.length;
             tiles[id] = tile;
             zones.unshift({ id: id, frac: { fx: g.x, fy: g.y, fw: g.width, fh: g.height },
-                floating: !!parent && parent.layoutDirection === 0 });
+                floating: parent.layoutDirection === 0 });
         }
     };
-    collect(root);
+    if (root) collect(root);
     return zones.length < 2 ? null : { card: { id: "custom", zones: zones, apart: true }, tiles: tiles };
 }
 

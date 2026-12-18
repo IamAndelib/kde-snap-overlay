@@ -29,7 +29,7 @@ Verified against KWin's source, branches `Plasma/6.4`, `Plasma/6.5`, `Plasma/6.6
 - `Tile::windowGeometry()`, the frame a tiled window gets, isn't exposed. It is `absoluteGeometry` less the padding: whole at the edges of the work area, half elsewhere. `padding` is the same for the whole layout (4 px by default).
 - KWin's own Shift-drop picks, where tiles overlap, the one whose centre is nearest to the cursor (`RootTile::pick`); the card picks the one drawn on top, the later child.
 - *Add Floating Tile* inside a normal tile makes that tile a layout, so nothing lies under it: only the tiles of an all-floating layout overlap.
-- KWin owns its tiles whatever a script holds: `RootTile` is parented to its `TileManager`, and `Tile`'s constructor sets `CppOwnership`, so the script engine never collects one `rootTile` returned.
+- KWin owns its tiles whatever a script holds: `RootTile` is parented to its `TileManager` (6.4 on; 6.8's `Tile` constructor sets `CppOwnership` too), so the script engine never collects one `rootTile` returned.
 - A deleted tile's JS wrapper stays: its properties and methods read `undefined`.
 
 **`window.tile`** (`src/window.h`) is `Q_PROPERTY(Tile *tile READ requestedTile … NOTIFY tileChanged)`:

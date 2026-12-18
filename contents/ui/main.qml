@@ -324,7 +324,8 @@ PlasmaCore.Dialog {
     property var quickTiles: null
     // The drag screen's and desktop's Meta+T layout as a card with KWin's
     // tiles (Logic.customLayoutOf), or null: setting off, or fewer than two
-    // tiles. Read on every retarget.
+    // tiles. Read on every retarget, and kept in between: its shapes are a
+    // copy, so the hidden popup follows nothing.
     property var customLayout: null
 
     // ---- Snap Assist state ----

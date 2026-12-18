@@ -14,7 +14,7 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 **Under the hood**
 - A little less work in the background: the script no longer listens to every step of every window's move or resize, and the hidden popup no longer follows KWin's tiles between drags.
 - Simpler code in places, with no change in what it does.
-- The real-KWin test bed can rotate monitors. New tests for portrait, rotated and ultrawide monitors, and for cards that wrap differently on two monitors.
+- The real-KWin test bed can rotate monitors. New tests for portrait, rotated and ultrawide monitors, for cards that wrap differently on two monitors, and for the Meta+T card (nested, floating, deleted and per-desktop layouts).
 
 ## [2.3.1] - 2026-12-14
 
