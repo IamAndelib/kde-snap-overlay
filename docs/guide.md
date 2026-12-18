@@ -35,7 +35,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `layoutSlot6`        | 7       | 0–7 | The 6th card |
 | `layoutSlot7`        | 7       | 0–7 | The 7th card |
 | `activationDistance` | 150     | 100–400 | Band below the top edge (px) in which the popup appears |
-| `topGap`             | 25      | 0–(activationDistance−84−frame) | Resting offset between the top edge and the popup panel. The maximum keeps the whole card row inside the trigger band: 84 px of cards and padding plus the theme's dialog frame (4 px with Breeze, so 62 by default) |
+| `topGap`             | 25      | 0–(activationDistance−84−frame) | Resting offset between the top edge and the popup panel. The maximum keeps the whole card row inside the trigger band: 84 px of cards (at their smallest) and padding plus the theme's dialog frame (4 px with Breeze, so 62 by default) |
 | `showDistance`       | 75      | topGap+10–activationDistance−10 | Cursor distance from the top edge below which the popup fully drops (beyond it, only the peek sliver shows). Default matches KZones' trigger distance |
 | `peekHeight`         | 15      | 10–78 | Height of the popup sliver that peeks over the top edge while peeking |
 | `activationMargin`   | 60      | 0–500 | How far (px) the trigger band reaches beyond the popup on each side, so the popup only wakes near itself and drags toward the top corners are left to KWin's corner tiling (a margin large enough to reach the screen edges gives that up). `0` limits the band to the popup itself |
@@ -69,6 +69,8 @@ right half top half   bottom half
 │   │   │  │   │   │  │       │
 └───┴───┘  └───┴───┘  └───────┘
 ```
+
+Every card has the shape of the monitor you are dragging on (without its panels), so its zones look like the places they stand for: wide cards on an ultrawide monitor, tall ones on a monitor turned on its side. Drag to a monitor of another shape and the cards change with it.
 
 Seven cards on a wide screen sit in one row. On a screen too narrow for that, the cards wrap into balanced rows (seven cards that fit six per row become 4 + 3), the popup stays centred, and a shorter last row is centred too. While you drag, the trigger band includes the popup itself, so the second row stays reachable.
 

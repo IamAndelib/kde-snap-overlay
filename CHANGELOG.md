@@ -2,6 +2,17 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
+## [Unreleased]
+
+**Changes**
+- **Cards shaped like your monitor:** the popup's cards now have the shape of the monitor you are dragging on, so their zones look like the places they stand for: wide on an ultrawide monitor, tall on one turned on its side. On a 16:9 monitor they look almost the same as before.
+
+**Fixes**
+- With many cards and two monitors of different widths, dragging from one monitor to the other could leave the popup the wrong size: too wide for the smaller monitor, with the second row of cards cut off. It now takes the right size on each monitor.
+
+**Under the hood**
+- The real-KWin test bed can rotate monitors. New tests for portrait, rotated and ultrawide monitors, and for cards that wrap differently on two monitors.
+
 ## [2.3.1] - 2026-12-14
 
 Maximized windows now snap from the popup wherever you grab them.

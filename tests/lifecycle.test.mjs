@@ -41,20 +41,21 @@ const fns = extract(qml)
 // The popup's metrics and config settings, taken verbatim from main.qml's
 // `readonly property` declarations (continuation lines included), in an
 // order that satisfies their dependencies. BINDINGS also depend on state
-// that changes without a reconfigure (the drag screen), so they are
-// re-evaluated on every read, which for these pure expressions is what a
-// QML binding yields.
-const SETTINGS = ['cardW', 'cardH', 'gap', 'pad', 'popupH', 'activationDistance', 'topGap', 'showDistance',
-    'activationMargin', 'highlightDelay', 'overlayFadeIn', 'peekHeight', 'shadowClearance',
+// that changes without a reconfigure, the drag screen's work area, so they
+// are also re-evaluated whenever screenArea is assigned. LIVE ones follow
+// the dialog's own size and are evaluated at every read.
+const SETTINGS = ['gap', 'pad', 'activationDistance', 'topGapWanted',
+    'activationMargin', 'highlightDelay', 'overlayFadeIn', 'shadowClearance',
     'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps',
     'autoSwapFitCheck', 'sizeAwareZones']
-const BINDINGS = ['grid']
+const BINDINGS = ['cardSize', 'cardW', 'cardH', 'popupH', 'topGap', 'showDistance', 'peekHeight', 'grid']
+const LIVE = ['fittedW', 'fittedH', 'revealW', 'revealH', 'reveal']
 function extractSettings(src) {
     const found = {}
     const lines = src.split('\n')
     for (let i = 0; i < lines.length; i++) {
         const m = /^    readonly property \w+ (\w+): (.*)$/.exec(lines[i])
-        if (!m || !SETTINGS.concat(BINDINGS).includes(m[1])) continue
+        if (!m || !SETTINGS.concat(BINDINGS, LIVE).includes(m[1])) continue
         let expr = m[2]
         while (i + 1 < lines.length && /^ {5,}\S/.test(lines[i + 1])) expr += ' ' + lines[++i].trim()
         found[m[1]] = expr
@@ -68,9 +69,9 @@ function extractSettings(src) {
     // Each setting is a value cached per configRevision, like a QML binding
     // that depends on it through readSetting: re-evaluated only when
     // configRevision changed since its last read.
-    return SETTINGS.concat(BINDINGS).map((n) => {
+    return SETTINGS.concat(BINDINGS, LIVE).map((n) => {
         assert.ok(found[n], 'harness drift: main.qml no longer declares ' + n)
-        const define = BINDINGS.includes(n) ? 'defineBinding' : 'defineSetting'
+        const define = LIVE.includes(n) ? 'defineLive' : BINDINGS.includes(n) ? 'defineBinding' : 'defineSetting'
         return `${define}(${JSON.stringify(n)}, function () { return ${found[n]}; });`
     }).join('\n')
 }
@@ -340,7 +341,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
     const env = new Function('Workspace', 'KWin', 'Qt', 'console', 'timers', 'Options', `
         ${logicSrc}
         var Logic = { ${logicNames.map((n) => `${n}: ${n}`).join(', ')} };
-        var compensateLeft = 0, compensateTop = 0, cardInsetTop = 0, frameWidth = 0;  // no dialog frame here
+        var compensateLeft = 0, compensateTop = 0, cardInsetTop = 0, frameWidth = 0, frameHeight = 0;  // no dialog frame here
         var configRevision = 0, S = {};
         function defineSetting(name, evaluate) {
             var seen = -1, value;
@@ -348,16 +349,22 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
                 if (seen !== configRevision) { value = evaluate(); seen = configRevision }
                 return value } });
         }
-        function defineBinding(name, evaluate) {
+        function defineLive(name, evaluate) {
             Object.defineProperty(S, name, { get: evaluate });
+        }
+        function defineBinding(name, evaluate) {
+            var seen = -1, area = null, value;
+            Object.defineProperty(S, name, { get: function () {
+                if (seen !== configRevision || area !== screenArea) { value = evaluate(); seen = configRevision; area = screenArea }
+                return value } });
         }
         with (S) {
         ${settingsSrc}
         var debugLog = true;
         var screenArea = { x: 0, y: 0, width: 1920, height: 1080 };
         var screenGeometry = { x: 0, y: 0, width: 1920, height: 1080 }, otherScreens = [], placeInstantly = false;
-        // The popup dialog's own width: 0 until libplasma first maps it.
-        var width = 0;
+        // The popup dialog's own size: 0 until libplasma first maps it.
+        var width = 0, height = 0;
         var dragging = false, fullZone = false, retracted = true, visible = false;
         var highlightedZone = "", highlightedLayout = -1, overlayZone = "", dwellCandidate = "", pendingZone = "", pendingWindow = null;
         var pendingScreen = null, pendingCardZones = [], pendingFromTile = null, kwinSnapWindow = null, lastQuickZones = {}, maximizedFromZones = {}, windowsBeingAdded = [];
@@ -383,6 +390,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
             get width() { return grid.cols * cardW + (grid.cols - 1) * gap + 2 * pad },
             get implicitWidth() { return this.width + compensateLeft },
             get height() { return grid.rows * cardH + (grid.rows - 1) * gap + 2 * pad },
+            get implicitHeight() { return this.height + compensateTop },
             mapToGlobal: function () {
                 var x = screenArea.x + Math.floor((screenArea.width - this.width) / 2);
                 var r = Logic.revealPositions(screenGeometry, otherScreens, x, this.width, this.height,
@@ -811,6 +819,54 @@ test('trigger band: from the dialog once it is mapped, from the cards plus the f
     assert.equal(revealsAt(env, edge - 1), false, 'and the band ends at the same place')
 })
 
+test('the mapped popup is resized to its cards, one dimension per tick', () => {
+    // A landscape, B portrait: 3 cards of 130x73, then of 56x100.
+    const env = setup({ screens: [mkOutput('A', 0, 0, 1920, 1080), mkOutput('B', 1920, 0, 1080, 1920)] })
+    env.rt.set('frameWidth', 8)
+    env.rt.set('frameHeight', 8)
+    const size = () => [env.rt.get('width'), env.rt.get('height')]
+    startDrag(env, addWindow(env))
+    revealsAt(env, 960, 40)
+    assert.deepEqual(size(), [0, 0], 'not mapped yet: its first size is libplasma\'s')
+    env.rt.set('width', 446)
+    env.rt.set('height', 109)
+    revealsAt(env, 960, 40)
+    assert.deepEqual(size(), [446, 109], 'already the size of its cards: left alone')
+    revealsAt(env, 1920 + 540, 40)
+    assert.deepEqual(size(), [224, 109], 'on the portrait screen: the width first')
+    revealsAt(env, 1920 + 540, 40)
+    assert.deepEqual(size(), [224, 136], 'then the height')
+    // Qt put the old height back (a move in between): asked for again.
+    env.rt.set('height', 109)
+    revealsAt(env, 1920 + 540, 40)
+    assert.deepEqual(size(), [224, 136], 'again until it took')
+})
+
+test('a popup about to grow hides where its new size is hidden too', () => {
+    // P portrait beside W landscape; U above W's right part: over the spot
+    // of W's 446 px popup (737 to 1183 on it), not of P's 224 px one.
+    const env = setup({ screens: [mkOutput('P', 0, 1080, 1080, 1920), mkOutput('W', 1080, 1080, 1920, 1080),
+        mkOutput('U', 1080 + 1150, 0, 1920, 1080)] })
+    env.rt.set('frameWidth', 8)
+    env.rt.set('frameHeight', 8)
+    startDrag(env, addWindow(env, { x: 200, y: 1700, width: 600, height: 400 }))
+    revealsAt(env, 540, 1500)
+    assert.equal(env.rt.get('reveal').retracted, 1080 - env.rt.get('shadowClearance'),
+        'not mapped yet, no size: the new one doesn\'t count')
+    env.rt.set('width', 224)
+    env.rt.set('height', 136)
+    assert.equal(env.rt.get('reveal').shared, false, 'nothing above the portrait screen')
+    env.Workspace.cursorPos = { x: 1080 + 960, y: 1700 }
+    env.rt.onTick()
+    env.rt.set('width', 224)   // Qt hasn't reported the new size yet
+    assert.equal(env.rt.get('reveal').shared, true, 'the wide popup would reach under U: parked above every screen')
+    assert.equal(env.rt.get('reveal').retracted, 0 - 136 - env.rt.get('shadowClearance'))
+    // Growing taller (more rows): hidden by the new height at once.
+    env.rt.set('width', 446)
+    env.rt.set('height', 60)
+    assert.equal(env.rt.get('revealH'), 109)
+})
+
 test('trigger band on another screen is measured from that screen\'s popup', () => {
     const env = setup({ screens: twoScreens() })
     startDrag(env, addWindow(env))
@@ -957,7 +1013,7 @@ test('config: defaults, fallback for non-numbers, clamping to each range', () =>
     assert.equal(hi.get('activationMargin'), 500)
     assert.equal(runtime({ config: { activationMargin: -5 } }).rt.get('activationMargin'), 0)
     assert.equal(hi.get('showDistance'), 40, 'at least topGap + 10')
-    assert.equal(hi.get('peekHeight'), 78, 'popup height (98) - 20')
+    assert.equal(hi.get('peekHeight'), 81, 'popup height (101 on 16:9) - 20')
     assert.equal(hi.get('highlightDelay'), 0)
     // topGap keeps the card row inside the band: at most activationDistance - (pad + cardH).
     assert.equal(runtime({ config: { activationDistance: 100, topGap: 90 } }).rt.get('topGap'), 16)
@@ -966,6 +1022,48 @@ test('config: defaults, fallback for non-numbers, clamping to each range', () =>
     assert.equal(runtime({ config: { snapAssistScope: 9 } }).rt.get('snapAssistScope'), 3)
     assert.equal(runtime({ config: { snapAssistScope: -2 } }).rt.get('snapAssistScope'), 0)
     assert.equal(runtime({ config: { snapAssistScope: 'abc' } }).rt.get('snapAssistScope'), 0)
+})
+
+// The cards take the drag screen's shape, read at every retarget.
+test('cards follow the drag screen: crossing to a portrait monitor, and a rotation between two drags', () => {
+    const land = mkOutput('A', 0, 0, 1920, 1080)
+    const port = mkOutput('B', 1920, 0, 1080, 1920)
+    const env = setup({ screens: [land, port] })
+    const w = addWindow(env)
+    const size = () => [env.rt.get('cardW'), env.rt.get('cardH')]
+    hoverCard(env, w, 0, 'left')
+    assert.deepEqual(size(), [130, 73])
+    assert.equal(env.rt.get('highlightedZone'), 'left')
+    env.Workspace.cursorPos = { x: port.geometry.x + 540, y: 30 }
+    env.rt.onTick()
+    assert.deepEqual(size(), [56, 100])
+    // The middle of the portrait card's bottom half is hit where it is drawn.
+    hoverAt(env, overZone(env.rt, 1, 'bottom'))
+    assert.deepEqual([env.rt.get('highlightedLayout'), env.rt.get('highlightedZone')], [1, 'bottom'])
+    w.interactiveMoveResizeFinished.emit()
+    // B turned back to landscape: the next drag there has landscape cards.
+    port.geometry = { x: 1920, y: 0, width: 1920, height: 1080 }
+    env.Workspace.cursorPos = { x: 2880, y: 500 }
+    w.move = true
+    w.interactiveMoveResizeStarted.emit()
+    assert.deepEqual(size(), [130, 73])
+})
+
+test('the gap above the popup wins over taller cards, and the card row stays in the band', () => {
+    const portrait = (config) => {
+        const env = setup({ screens: [mkOutput('A', 0, 0, 1080, 1920)], config })
+        env.rt.get('refreshScreenArea')()
+        return [env.rt.get('cardH'), env.rt.get('topGap')]
+    }
+    assert.deepEqual(portrait({}), [100, 25])
+    assert.deepEqual(portrait({ topGap: 50 }), [86, 50])
+    assert.deepEqual(portrait({ topGap: 999 }), [70, 66])
+    assert.deepEqual(portrait({ activationDistance: 100 }), [70, 16])
+    for (const topGap of [0, 10, 40, 66]) {
+        const [h, g] = portrait({ topGap })
+        assert.equal(g, topGap)
+        assert.ok(g + 14 + h <= 150, `topGap ${topGap}: the cards end at ${g + 14 + h}`)
+    }
 })
 
 test('the zone overlay fill is the fixed OVERLAY_FILL_ALPHA', () => {
@@ -1105,7 +1203,7 @@ test('leave hysteresis holds the zone of the highlighted card', () => {
     // 3 px past the left zone's right edge, into the card's topRight: held.
     const r = env.rt.get('Logic').zoneRectInPopup(env.rt.get('layouts'), 3, 'left', env.rt.get('grid').cols,
         env.rt.get('zoneSelector').mapToGlobal().x, env.rt.get('zoneSelector').mapToGlobal().y,
-        130, 70, 10, 14, 0.5, 0.5)
+        env.rt.get('cardW'), env.rt.get('cardH'), 10, 14, 0.5, 0.5)
     env.Workspace.cursorPos = { x: r.x + r.width + 3, y: r.y + 10 }
     env.rt.onTick()
     assert.equal(env.rt.get('highlightedLayout'), 3)
@@ -1154,7 +1252,7 @@ test('a reconfigure that changes the slot order changes the cards\' order, and t
 })
 
 test('moving to a narrower screen re-wraps and clears the selection', () => {
-    const env = setup({ screens: [mkOutput('A', 0, 0, 1920, 1080), mkOutput('B', 1920, 0, 960, 1080)],
+    const env = setup({ screens: [mkOutput('A', 0, 0, 1920, 1080), mkOutput('B', 1920, 0, 960, 540)],
         config: ALL_CARDS })
     const w = addWindow(env)
     hoverCard(env, w, 6, 'topRight')
@@ -1165,7 +1263,7 @@ test('moving to a narrower screen re-wraps and clears the selection', () => {
     // gap): the cursor is in reach of B's popup, so only retarget() can
     // clear the old selection (the leave-margin hysteresis would otherwise
     // hold the zone).
-    const onB = setup({ screens: [mkOutput('B', 1920, 0, 960, 1080)], config: ALL_CARDS })
+    const onB = setup({ screens: [mkOutput('B', 1920, 0, 960, 540)], config: ALL_CARDS })
     hoverCard(onB, addWindow(onB), 0, 'left')  // a drag on B lays its popup out
     const zone = overZone(onB.rt, 6, 'topRight')
     env.Workspace.cursorPos = { x: zone.x + 32.5 + 3, y: zone.y }
@@ -1176,7 +1274,9 @@ test('moving to a narrower screen re-wraps and clears the selection', () => {
     assert.equal(env.rt.get('highlightedLayout'), -1)
     // A first-row card on the wrapped popup selects and snaps there (once
     // the popup, peeking on B, has dropped fully under the cursor).
-    hoverAt(env, overZone(env.rt, 3, 'left'))
+    const first = overZone(env.rt, 3, 'left')
+    hoverAt(env, { x: first.x, y: 10 })
+    hoverAt(env, first)
     assert.equal(env.rt.get('highlightedLayout'), 3)
     finish(w)
     fireCommit(env)
@@ -1184,8 +1284,8 @@ test('moving to a narrower screen re-wraps and clears the selection', () => {
 })
 
 test('a zone on the second row keeps the popup up and snaps', () => {
-    const env = setup({ screens: [mkOutput('A', 0, 0, 960, 1080)], config: ALL_CARDS })
-    const w = addWindow(env, { width: 200 })
+    const env = setup({ screens: [mkOutput('A', 0, 0, 960, 540)], config: ALL_CARDS })
+    const w = addWindow(env, { width: 200, height: 200 })
     assert.deepEqual(env.rt.get('grid'), { cols: 4, rows: 2 })
     hoverCard(env, w, 5, 'bottomLeft')
     // Below the 150 px trigger band: only the popup itself holds it up.
@@ -1201,8 +1301,8 @@ test('a zone on the second row keeps the popup up and snaps', () => {
 // A two-row popup: seven cards on a 960 px screen, fully shown with the
 // cursor on card 5's bottomLeft zone (second row, below the band).
 function twoRowPopupUp() {
-    const env = setup({ screens: [mkOutput('A', 0, 0, 960, 1080)], config: ALL_CARDS })
-    const w = addWindow(env, { width: 200 })   // its centre stays on the screen
+    const env = setup({ screens: [mkOutput('A', 0, 0, 960, 540)], config: ALL_CARDS })
+    const w = addWindow(env, { width: 200, height: 200 })   // its centre stays on the screen
     hoverCard(env, w, 5, 'bottomLeft')
     assert.deepEqual(env.rt.get('grid'), { cols: 4, rows: 2 })
     assert.equal(env.rt.get('highlightedLayout'), 5, 'setup: card 5 selected')

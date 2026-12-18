@@ -62,7 +62,7 @@ On one 1920x1080 monitor with 8 windows open: 200 scripted window moves and resi
 | File | Role |
 | --- | --- |
 | `sandbox.py` | `Sandbox`: one `kwin_wayland --virtual --output-count N` with its own D-Bus bus and HOME/XDG dirs, the script installed and enabled with `debugLog`. Drives the pointer through `org_kde_kwin_fake_input` (pywayland), reads KWin's state by loading small JS probe scripts over D-Bus, and captures screenshots through ScreenShot2. |
-| `outputctl.c` | Moves, rescales and disables outputs through `kde_output_management_v2`. It is C because KWin (6.7 and later) announces output devices with a server-created object, which pywayland can't receive. Built on the fly. |
+| `outputctl.c` | Moves, rescales, rotates and disables outputs through `kde_output_management_v2`. It is C because KWin (6.7 and later) announces output devices with a server-created object, which pywayland can't receive. Built on the fly. |
 | `window.qml` | A plain test window (Breeze-decorated by KWin, so drags start on a real titlebar); `open_window(..., dialog=True)` also opens a non-modal dialog transient for it, `<caption> dialog`; `open_window(..., min_size=(w, h))` gives it a minimum size (`--min-size=WxH`, for size-aware zones). |
 | `app.py` | Runs `window.qml` with its own Wayland app id (`open_window(..., app_id=...)`, PySide6): Qt's `qml` tool always reports `org.qt-project.qml`. For the joint scenarios. |
 | `panel.qml` | A layer-shell top panel with an exclusive zone, standing in for a Plasma panel. |

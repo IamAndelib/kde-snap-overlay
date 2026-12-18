@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { LAYOUTS, ZONE_IDS, zoneSlot, zoneRectFrac, SLOT_KEYS, SLOT_DEFAULTS, slotLayouts, cardGrid, cardOrigin,' +
+    '\nreturn { LAYOUTS, ZONE_IDS, zoneSlot, zoneRectFrac, SLOT_KEYS, SLOT_DEFAULTS, slotLayouts, cardSize, cardGrid, cardOrigin,' +
     ' zoneRectInPopup, hitTestZones }')()
 
 const ids = (layouts) => layouts.map((l) => l.id)
@@ -123,7 +123,42 @@ test('cardOrigin: rows and a centred last row', () => {
     assert.deepEqual(o(6), { x: 350, y: 80 })
 })
 
-// Popup metrics as in main.qml: card 130 x 70, gap 10, padding 14.
+test('cardSize: a card has the shape of the work area, 130 px wide or 70 to 100 px high', () => {
+    const size = (w, h, maxH = 107) => Logic.cardSize(w, h, maxH)
+    // 1080p with a 44 px panel: the card as it always was.
+    assert.deepEqual(size(1920, 1036), { width: 130, height: 70 })
+    assert.deepEqual(size(1920, 1080), { width: 130, height: 73 })
+    assert.deepEqual(size(1920, 1200), { width: 130, height: 81 })
+    assert.deepEqual(size(3440, 1440), { width: 167, height: 70 })
+    assert.deepEqual(size(5120, 1440), { width: 249, height: 70 })
+    assert.deepEqual(size(1080, 1920), { width: 56, height: 100 })
+    assert.deepEqual(size(1440, 2560), { width: 56, height: 100 })
+    // Rotating a monitor is only its width and height swapped.
+    for (const [w, h] of [[1920, 1080], [1920, 1036], [3440, 1440], [5120, 1440], [1080, 1920], [1600, 1200], [1000, 1000]]) {
+        const c = size(w, h)
+        assert.ok(c.height >= 70 && c.height <= 100, `${w}x${h}: height ${c.height}`)
+        assert.ok(Math.abs(c.width - c.height * w / h) <= 0.5 * w / h + 0.5, `${w}x${h}: ${c.width}x${c.height} is the screen's shape`)
+    }
+})
+
+test('cardSize: a low ceiling shortens the card and keeps its shape; never below 70 px', () => {
+    assert.deepEqual(Logic.cardSize(1080, 1920, 84.6), { width: 47, height: 84 })
+    assert.deepEqual(Logic.cardSize(1920, 1080, 70), { width: 124, height: 70 })
+    assert.deepEqual(Logic.cardSize(1080, 1920, -50), { width: 40, height: 70 })
+    assert.deepEqual(Logic.cardSize(1080, 1920, 400), { width: 56, height: 100 })
+    assert.deepEqual(Logic.cardSize(0, 1080, 107), { width: 130, height: 70 }, 'no area yet')
+})
+
+test('cardSize: a work area that is hardly a screen still gives a card of a sane size', () => {
+    assert.deepEqual(Logic.cardSize(1920, 50, 107), { width: 320, height: 70 })
+    assert.deepEqual(Logic.cardSize(1920, 1, 107), { width: 320, height: 70 })
+    assert.deepEqual(Logic.cardSize(5, 1920, 107), { width: 40, height: 100 })
+    // The widest and the narrowest common monitors are within the limits.
+    assert.deepEqual(Logic.cardSize(5120, 1396, 107), { width: 257, height: 70 })
+    assert.deepEqual(Logic.cardSize(1080, 2560, 107), { width: 42, height: 100 })
+})
+
+// A popup with cards of 130 x 70, gap 10, padding 14 (as in main.qml).
 const M = [130, 70, 10, 14]
 // Centre of a zone on a card, the popup's card area starting at (px, py).
 function zoneCentre(layouts, li, zoneId, cols, px, py, hs = 0.5, vs = 0.5) {

@@ -178,6 +178,36 @@ function slotLayouts(values) {
     return out.length > 0 ? out : LAYOUTS.slice(0, DEFAULT_LAYOUT_COUNT);
 }
 
+// A layout card's width on an ordinary wide screen, and the height it is kept
+// within: 70 px at least on ultrawides, where the card grows wider instead,
+// and 100 px at most on portrait screens, where a one-row popup must still
+// fit the trigger band's default height.
+var CARD_W = 130;
+var CARD_MIN_H = 70;
+var CARD_MAX_H = 100;
+// Limits for a work area that is hardly a screen any more (a panel covering
+// most of it); the shapes from 9:21 to 32:9, panels included, lie within.
+var CARD_LEAST_W = 40;
+var CARD_MOST_W = 320;
+
+// The size (whole px) of a layout card on a screen whose work area is
+// areaW x areaH: a small picture of it, so with its proportions. maxH is the
+// room the popup has for a card in the trigger band; it lowers the ceiling
+// but never below CARD_MIN_H.
+/**
+ * @param {number} areaW
+ * @param {number} areaH
+ * @param {number} maxH
+ * @returns {{width: number, height: number}}
+ */
+function cardSize(areaW, areaH, maxH) {
+    if (!(areaW > 0 && areaH > 0)) return { width: CARD_W, height: CARD_MIN_H };
+    var ceiling = Math.min(CARD_MAX_H, Math.floor(maxH));
+    var h = Math.max(CARD_MIN_H, Math.min(ceiling, CARD_W * areaH / areaW));
+    var w = Math.max(CARD_LEAST_W, Math.min(CARD_MOST_W, h * areaW / areaH));
+    return { width: Math.round(w), height: Math.round(h) };
+}
+
 // Columns and rows of the card grid. Cards keep their size; as many as fit
 // the area (less `chrome`, the popup's frame, padding and side margin) go in
 // one row, and when they do not all fit the rows are balanced (7 cards that

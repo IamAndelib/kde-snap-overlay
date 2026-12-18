@@ -93,10 +93,12 @@ PlasmaCore.Dialog {
         }
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
-    // topGap is the popup's resting offset below the top edge. Clamped so
-    // the whole card row (cardInsetTop + pad + cardH below the popup's top)
-    // always lands inside the band.
-    readonly property int topGap: Logic.clampNumber(readSetting("topGap", 25), 25, 0,
+    // topGap is the popup's resting offset below the top edge: the setting,
+    // clamped so the whole card row (cardInsetTop + pad + cardH below the
+    // popup's top) always lands inside the band. cardSize leaves room for
+    // the setting first, so only a card at its smallest clamps it.
+    readonly property int topGapWanted: Logic.clampNumber(readSetting("topGap", 25), 25, 0, activationDistance)
+    readonly property int topGap: Math.min(topGapWanted,
         Math.max(activationDistance - (cardInsetTop + pad + cardH), 0))
     // Cursor distance from the screen top below which the popup fully drops
     // (two-stage KZones-style reveal: peek sliver beyond this, full panel
@@ -150,8 +152,13 @@ PlasmaCore.Dialog {
     readonly property bool sizeAwareZones: readSetting("sizeAwareZones", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
-    readonly property int cardW: 130
-    readonly property int cardH: 70
+    // Every card has the shape of the drag screen's work area (portrait,
+    // ultrawide, rotated: screenArea is read again at every retarget), as
+    // tall as the band has room for below topGap.
+    readonly property var cardSize: Logic.cardSize(screenArea.width, screenArea.height,
+        activationDistance - (cardInsetTop + pad) - topGapWanted)
+    readonly property int cardW: cardSize.width
+    readonly property int cardH: cardSize.height
     readonly property int gap: 10
     readonly property int pad: 14
     readonly property int popupH: cardH + 2 * pad
@@ -182,8 +189,18 @@ PlasmaCore.Dialog {
     // maps (libplasma sizes a hidden dialog only on show, so the hidden
     // position jumps from a 0-height guess to the real one).
     property bool placeInstantly: false
+    // The dialog's size with the cards as they are now (see fitPopup).
+    readonly property int fittedW: Math.round(zoneSelector.implicitWidth + frameWidth)
+    readonly property int fittedH: Math.round(zoneSelector.implicitHeight + frameHeight)
+    // A popup about to grow (fitPopup) counts with its new size, so it never
+    // hangs below its hidden spot or over a monitor above. Not while it has
+    // no size yet: a move during the first show makes libplasma size the
+    // cards from the empty window (DialogPrivate::slotWindowPositionChanged).
+    readonly property int revealW: height > 0 ? Math.max(width, fittedW) : width
+    readonly property int revealH: height > 0 ? Math.max(height, fittedH) : height
     readonly property var reveal: Logic.revealPositions(screenGeometry, otherScreens,
-        x, width, height, peekHeight, shadowClearance)
+        screenArea.x + Math.floor((screenArea.width - revealW) / 2), revealW, revealH,
+        peekHeight, shadowClearance)
     property bool dragging: false
     // Cursor within showDistance of the screen top: the selector is fully
     // expanded; hovering the selector also keeps it expanded (KZones).
@@ -223,6 +240,13 @@ PlasmaCore.Dialog {
     readonly property real frameWidth: {
         try {
             return popup.margins.left + popup.margins.right
+        } catch (e) {
+            return 0
+        }
+    }
+    readonly property real frameHeight: {
+        try {
+            return popup.margins.top + popup.margins.bottom
         } catch (e) {
             return 0
         }
@@ -869,6 +893,26 @@ PlasmaCore.Dialog {
         fullZone = false
     }
 
+    // Keep the mapped dialog the size of its cards, which change with the
+    // drag screen (their shape, their rows) and the settings. libplasma only
+    // sizes it to the Selector when it is first shown: after that,
+    // Dialog::resizeEvent has written the window's size into the Selector,
+    // which then no longer follows its implicit size. Last in the tick, and
+    // again on the next ones until it took: QWindow's setters send the whole
+    // geometry as Qt last knew it, and Qt learns a new size only with the
+    // next event, so any setter in between sends the old size back (hence
+    // also one dimension at a time).
+    function fitPopup() {
+        if (!visible || width <= 0) {
+            return
+        }
+        if (width !== fittedW) {
+            width = fittedW
+        } else if (height !== fittedH) {
+            height = fittedH
+        }
+    }
+
     function onTick() {
         if (!dragging) {
             return
@@ -994,6 +1038,7 @@ PlasmaCore.Dialog {
             clearZoneState()
             retracted = true
         }
+        fitPopup()
     }
 
     // KWin holds a dragged maximized window in place until the drag has gone
