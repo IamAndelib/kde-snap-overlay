@@ -83,7 +83,7 @@ Works with [Window Geometry Restore](https://github.com/IamAndelib/window-geomet
 
 **From the KDE Store:** System Settings → Window Management → KWin Scripts → **Get New Scripts…**, search for *KDE Snap Overlay*, install, tick it and press **Apply**.
 
-**From a file:** download `kde-snap-overlay-2.3.1.kwinscript` from the [latest release](https://github.com/IamAndelib/kde-snap-overlay/releases/latest), then KWin Scripts → **Install from File…**, tick *KDE Snap Overlay* and press **Apply**.
+**From a file:** download `kde-snap-overlay-2.4.0.kwinscript` from the [latest release](https://github.com/IamAndelib/kde-snap-overlay/releases/latest), then KWin Scripts → **Install from File…**, tick *KDE Snap Overlay* and press **Apply**.
 
 **With the installer** (also sets up the matching edge-tiling highlight):
 
