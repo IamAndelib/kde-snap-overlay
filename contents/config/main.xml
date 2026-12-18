@@ -46,7 +46,7 @@
             <max>7</max>
         </entry>
         <entry name="customCard" type="Bool">
-            <label>Show your Meta+T layout</label>
+            <label>Show your Meta+T layout (Snap Assist not supported)</label>
             <default>false</default>
         </entry>
         <entry name="activationDistance" type="Int">

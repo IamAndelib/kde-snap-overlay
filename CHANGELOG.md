@@ -7,7 +7,7 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 The tiling layout you made with Meta+T is now in the popup, if you turn it on, and the popup's cards have the shape of your monitor.
 
 **Changes**
-- **Your Meta+T layout in the popup:** a new option, *Show your Meta+T layout* (off by default, under *7th card*), adds the tiling layout you made with KDE's own editor as the last card, after a thin line. It shows the layout of the monitor and virtual desktop you are dragging on, with any columns, rows and floating tiles, and the window lands with the gaps you set there. Floating tiles that overlap are drawn further apart on the card, so each is easy to hit, and a window dropped in a tile at the back goes behind the windows in front. Press Meta+T to edit it. Needs Plasma 6.4 or later.
+- **Your Meta+T layout in the popup:** a new option, *Show your Meta+T layout* (off by default, under *7th card*), adds the tiling layout you made with KDE's own editor as the last card, after a thin line. It shows the layout of the monitor and virtual desktop you are dragging on, with any columns, rows and floating tiles, and the window lands with the gaps you set there. Floating tiles that overlap are drawn further apart on the card, so each is easy to hit, and a window dropped in a tile at the back goes behind the windows in front. Press Meta+T to edit it. Snap Assist, auto swap and snap groups only work with the other cards. Needs Plasma 6.4 or later.
 - **Cards shaped like your monitor:** the popup's cards now have the shape of the monitor you are dragging on, so their zones look like the places they stand for: wide on an ultrawide monitor, tall on one turned on its side. On a 16:9 monitor they look almost the same as before.
 
 **Fixes**
