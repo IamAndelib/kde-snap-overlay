@@ -67,7 +67,7 @@ Some apps can't shrink below a certain size, and KWin tiles them anyway, so they
 
 ### Your Meta+T layout <sup>opt in</sup>
 
-Tick *Show your Meta+T layout* and the popup gets one more card: the tiling layout you made with KDE's own editor (Meta+T), with any columns, rows and floating tiles in it. It follows the monitor and virtual desktop you drag on, and windows land with your gaps. Press Meta+T to change it.
+Tick *Show your Meta+T layout* and the popup gets one more card: the tiling layout you made with KDE's own editor (Meta+T), with any columns, rows and floating tiles in it. It follows the monitor and virtual desktop you drag on, and windows land with your gaps. Floating tiles stacked on each other are drawn apart so each is easy to hit, and a window dropped in the back one stays behind those in front. Press Meta+T to change it.
 
 ### A settings page
 

@@ -111,7 +111,7 @@ const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'm
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
     'assistArriveStart', 'assistFocusTop', 'assistUnfit', 'dragMinFrame', 'unfitZones',
     'dragStartCursor', 'dragHeldMaximized', 'dragUnmaximized',
-    'customLayout', 'pendingCustomTile']
+    'customLayout', 'pendingCustomTile', 'previewCovers']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
@@ -377,7 +377,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var dragMinFrame = null, unfitZones = [];
         var snapWindow = null, snapSource = "", snapCardZones = [], snapFromTile = null, dragStartTile = null;
         var groupHooks = {}, groupRaised = [], groupRaising = false;
-        var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragStartCursor = { x: 0, y: 0 }, dragHeldMaximized = false, dragUnmaximized = false, dragWindow = null, dragScreen = null, quickTiles = null, customLayout = null, pendingCustomTile = null;
+        var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragStartCursor = { x: 0, y: 0 }, dragHeldMaximized = false, dragUnmaximized = false, dragWindow = null, dragScreen = null, quickTiles = null, customLayout = null, pendingCustomTile = null, previewCovers = [];
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
         var assistTimer = timers.assist, assistArriveTimer = timers.arrive;
@@ -4250,7 +4250,7 @@ test('Meta+T card: read for the monitor and the desktop dragged on', () => {
     assert.equal(wide - st(env, 'fittedW'), st(env, 'cardW') + 10 + 11, 'the popup is a card and the divider narrower')
 })
 
-test('Meta+T card: a floating tile over the lit one is picked at once, and left only 6 px clear of it', () => {
+test('Meta+T card: a floating tile over the lit one is picked at once, and left 2 px clear of it', () => {
     let root
     const env = customSetup((e) => root || (root = customRoot(e,
         [[0, 0, 1, 1], [0.3, 0.3, 0.2, 0.15]], { floating: true })))
@@ -4267,8 +4267,8 @@ test('Meta+T card: a floating tile over the lit one is picked at once, and left 
     hoverShown(env, { x: on.x - halfW - 20, y: on.y })
     assert.equal(st(env, 'highlightedZone'), below)
     assert.equal(at(1 - halfW), above, 'the small tile on top')
-    assert.equal(at(-halfW - 3), above, 'a trembling hand keeps it')
-    assert.equal(at(-halfW - 7), below)
+    assert.equal(at(-halfW - 1.5), above, 'a trembling hand keeps it')
+    assert.equal(at(-halfW - 2.5), below)
 })
 
 test('Meta+T card: size-aware zones measure its tiles as KWin fills them', () => {
@@ -4284,4 +4284,92 @@ test('Meta+T card: size-aware zones measure its tiles as KWin fills them', () =>
     assert.equal(st(env, 'unfitZones').filter((z) => /^tile/.test(z)).length, 3, '960 px less the gaps is too narrow')
     hoverShown(env, overZone(env.rt, 3, customZone(env, root, 1)))
     assert.equal(st(env, 'highlightedZone'), '')
+})
+
+// Four floating tiles, each 6% further right and down, the last in front, and
+// a fifth apart from them.
+const STACK = [0, 1, 2, 3].map((i) => [0.05 + i * 0.06, 0.05 + i * 0.06, 0.4, 0.4]).concat([[0.75, 0.75, 0.2, 0.2]])
+// A window in each tile of STACK listed in `held`, then a drag of another.
+function stackSetup(held, prepare = () => {}, config = {}) {
+    let root
+    const env = customSetup((e) => root || (root = customRoot(e, STACK, { floating: true })), { highlightDelay: 0, ...config })
+    env.Workspace.rootTile()
+    const inTile = {}
+    for (const i of held) {
+        inTile[i] = addWindow(env)
+        env.placeInTile(inTile[i], root.tiles[i])
+        Object.assign(inTile[i], { x: root.tiles[i].absoluteGeometry.x, y: root.tiles[i].absoluteGeometry.y,
+            width: root.tiles[i].absoluteGeometry.width, height: root.tiles[i].absoluteGeometry.height })
+    }
+    const w = addWindow(env, { x: 100, y: 600 })
+    prepare(env, inTile)
+    env.raises.length = 0
+    startDrag(env, w)
+    w.x = 700
+    // Over the top left corner of a tile: what shows of it, on the card.
+    const cornerOf = (i) => {
+        const c = overZone(env.rt, 3, customZone(env, root, i))
+        const f = st(env, 'customLayout').card.zones.find((z) => z.id === customZone(env, root, i)).frac
+        return { x: c.x - f.fw * st(env, 'cardW') / 2 + 5, y: c.y - f.fh * st(env, 'cardH') / 2 + 5 }
+    }
+    const lit = () => root.tiles.indexOf(st(env, 'customLayout').tiles[st(env, 'highlightedZone')])
+    return { env, w, inTile, root, cornerOf, lit }
+}
+
+test('Meta+T card: in a stack of four every tile is picked from every other one', () => {
+    const { env, cornerOf, lit } = stackSetup([])
+    hoverShown(env, cornerOf(3))
+    for (const from of [0, 1, 2, 3]) {
+        for (const to of [0, 1, 2, 3]) {
+            hoverAt(env, cornerOf(from))
+            assert.equal(lit(), from)
+            hoverAt(env, cornerOf(to))
+            assert.equal(lit(), to, `from tile ${from} to tile ${to}`)
+        }
+    }
+})
+
+test('Meta+T card: a window dropped in a stack goes behind the windows in front, and so does its preview', () => {
+    for (const to of [0, 1, 2, 3]) {
+        const { env, w, inTile, root, cornerOf } = stackSetup([2, 0, 3, 1, 4])
+        hoverShown(env, cornerOf(to))
+        const front = [1, 2, 3].filter((i) => i > to).map((i) => inTile[i])
+        assert.deepEqual(st(env, 'previewCovers'), front.map((f) => f.frameGeometry), 'the preview leaves them uncovered')
+        finish(w)
+        fireCommit(env)
+        assert.equal(w.tile, root.tiles[to])
+        assert.deepEqual(env.raises, front, 'lowest first, the tile apart from the stack untouched')
+        assert.deepEqual(env.Workspace.stackingOrder.slice(-1 - front.length), [w, ...front])
+        assert.equal(env.Workspace._active, w, 'the dropped window has the focus')
+    }
+})
+
+test('Meta+T card: only windows in view come up in front, and never all over the dropped one', () => {
+    const raised = (held, prepare, to = 0) => {
+        const { env, w, inTile, cornerOf } = stackSetup(held, prepare)
+        hoverShown(env, cornerOf(to))
+        finish(w)
+        fireCommit(env)
+        assert.equal(env.Workspace._active, w)
+        return env.raises.map((r) => Object.keys(inTile).find((i) => inTile[i] === r))
+    }
+    assert.deepEqual(raised([1, 2], (env, t) => { t[1].minimized = true }), ['2'], 'minimized')
+    assert.deepEqual(raised([1, 2], (env, t) => { t[1].desktops = [D2] }), ['2'], 'on another desktop')
+    assert.deepEqual(raised([1, 2], (env) => { addWindow(env, { x: 0, y: 0, width: 1920, height: 1080 }) }), [],
+        'under a window filling the screen')
+    assert.deepEqual(raised([1, 2], (env) => { addWindow(env, { x: 0, y: 0, width: 1920, height: 1080 }).pid = -1 }), ['1', '2'],
+        'the preview, a window of the script itself, fills the screen too')
+    assert.deepEqual(raised([1], (env, t) => { Object.assign(t[1], { x: 0, y: 0, width: 1900, height: 1000 }) }), [],
+        'too big for its tile, it would hide the dropped window')
+    assert.deepEqual(raised([1], (env) => { env.Workspace.raiseWindow = undefined }), [], 'no raiseWindow')
+})
+
+test('Meta+T card: a refused drop raises nothing', () => {
+    const { env, w, cornerOf } = stackSetup([1, 2])
+    w.unmanageable = true
+    hoverShown(env, cornerOf(0))
+    finish(w)
+    fireCommit(env)
+    assert.equal(w.tile, null)
+    assert.deepEqual(env.raises, [])
 })

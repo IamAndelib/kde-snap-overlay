@@ -83,6 +83,7 @@ Off by default. Tick *Show your Meta+T layout* under *7th card* (or set `customC
 
 - **Which layout.** KWin (Plasma 6.4 or later) keeps one for every monitor and virtual desktop, and the card shows the one where you are dragging. A layout you never edited is KWin's own 25 / 50 / 25. With fewer than two tiles there is no card.
 - **Dropping.** The window lands in that tile just as with KWin's Shift-drop, with the gaps you set in the editor; the preview shows exactly where. Floating tiles are outlined, and where tiles overlap you pick the one on top.
+- **Stacked tiles.** When floating tiles lie so close on top of each other that one is hard to hit, the card draws them a little further apart. Only the card does: windows land exactly where your layout says. A window dropped in a tile at the back goes behind the windows in the tiles in front of it, and the preview shows that too.
 - **With the other options.** Size-aware zones dims these tiles too. Snap Assist, auto swap and snap groups are for the other cards' zones only.
 
 ## Snap Assist

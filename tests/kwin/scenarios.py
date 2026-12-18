@@ -992,6 +992,83 @@ def s_custom_card_floating(sb_factory):
         check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
 
 
+# Four floating tiles, each 6% further right and down, the last in front,
+# and where the card shows the corner of each (it moves them apart).
+STACK = [[0.05 + i * 0.06, 0.05 + i * 0.06, 0.4, 0.4] for i in range(4)]
+STACK_POINTS = [(0.07, 0.08), (0.18, 0.28), (0.29, 0.48), (0.5, 0.69)]
+
+
+def put_in_tile(sb, caption, path):
+    """Tile an open window in the Meta+T tile at `path` (child indices)."""
+    sb.probe("win('%s').tile; workspace.rootTile(workspace.screens[0], workspace.desktops[0])%s.manage(win('%s'));"
+             " return 1" % (caption, "".join(".tiles[%d]" % i for i in path), caption))
+
+
+def s_custom_card_stack(sb_factory):
+    """Four floating tiles in a stack with a window in each of the front
+    three: a window goes to every one of them in turn, from the back, behind
+    the windows of the tiles in front, whatever was on top before, and keeps
+    the focus."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        set_custom_tiles(sb, FLOATING, STACK)
+        for i in (3, 1, 2):
+            sb.open_window("T%d" % i, 900, 500, 500, 300)
+            put_in_tile(sb, "T%d" % i, [i])
+        sb.open_window("W", 1000, 600, 600, 350)
+        for to in range(4):
+            lit, w = drop_on_custom(sb, "W", g, *STACK_POINTS[to], "custom-stack-%d" % to)
+            check_custom_drop(sb, "tile %d" % to, lit, w, custom_rect(g, STACK[to]))
+            front = ["T%d" % i for i in (1, 2, 3) if i > to]
+            order = stacking(sb, ["W", "T1", "T2", "T3"])
+            check(order[-1 - len(front):] == ["W"] + front, "tile %d: stacked %s, expected W then %s" % (to, order, front))
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+def s_custom_card_stack_preview(sb_factory):
+    """Two overlapping floating tiles inside a column (125 % scale), a window
+    in the front one: the preview of the back tile is tinted all over, with
+    no seam, and leaves the window in front as it is; after the drop that
+    window is still in front."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        sb.layout(**{"Virtual-0": {"scale": 1.25}})
+        g = screen_of(sb, "Virtual-0")
+        set_custom_tiles(sb, COLUMNS, [[0, 0, 0.4, 1], [0.4, 0, 0.6, 1]])
+        back, front = [0.05, 0.05, 0.3, 0.25], [0.1, 0.1, 0.3, 0.25]
+        sb.probe("""
+            var c = workspace.rootTile(workspace.screens[0], workspace.desktops[0]).tiles[0];
+            c.split(%d); c.tiles[0].split(%d); c.tiles[0].tiles[0].split(%d);
+            %s.forEach(function (t, i) {
+                c.tiles[0].tiles[i].relativeGeometry = {x: t[0], y: t[1], width: t[2], height: t[3]}; });
+            return 1""" % (ROWS, FLOATING, FLOATING, json.dumps([back, front])))
+        sb.open_window("F", 700, 400, 500, 300)
+        put_in_tile(sb, "F", [0, 0, 1])
+        f = rect(sb.window("F")["geo"])
+        check(near(f, custom_rect(g, front)), "setup: F at %s" % (f,))
+        sb.open_window("W", 800, 450, 500, 300)
+        before = sb.capture()
+        top = (g[0] + g[2] / 2, g[1] + 40)
+        sb.drag([titlebar(sb, "W"), (top[0], top[1] + 150), top], release=False)
+        sb.hover(*custom_point(settled_popup(sb, top[1]), 0.05, 0.15), ms=600)
+        shot(sb, "custom-stack-preview")
+        cap = sb.capture()
+        b = custom_rect(g, back)
+        tint = rgba_at(cap, b[0] + 30, b[1] + 30)
+        check(tint[3] > 0 and not same_colour(tint, rgba_at(before, b[0] + 30, b[1] + 30)), "no preview: %s" % (tint,))
+        # Down the strip left of F, past F's top edge, and along the one above it.
+        for x, y in ([(b[0] + 30, y / 2) for y in range(int(2 * f[1]) - 20, int(2 * f[1]) + 20)]
+                     + [(x / 2, b[1] + 12) for x in range(int(2 * f[0]) - 20, int(2 * f[0]) + 20)]):
+            check(same_colour(rgba_at(cap, x, y), tint), "at %s,%s: %s, expected %s" % (x, y, rgba_at(cap, x, y), tint))
+        for x, y in ((f[0] + 40, f[1] + 60), (f[0] + 8, f[1] + 60), (b[0] + b[2] - 12, b[1] + b[3] - 12)):
+            check(same_colour(rgba_at(cap, x, y), rgba_at(before, x, y)), "the window in front is tinted at %s,%s" % (x, y))
+        sb.release()
+        time.sleep(0.3)
+        w = sb.window("W")
+        check(near(rect(w["geo"]), b) and w["active"], "W at %s, expected %s, active" % (w["geo"], b))
+        check(stacking(sb, ["W", "F"]) == ["W", "F"], "W came out in front of F")
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
 def s_custom_card_tile_deleted(sb_factory):
     """The tiles under the cursor are deleted mid-drag: a drop there does
     nothing, with no script warnings, and the next drag shows what is left."""
@@ -5524,6 +5601,8 @@ SCENARIOS = [
     s_custom_card_per_desktop,
     s_custom_card_nested,
     s_custom_card_floating,
+    s_custom_card_stack,
+    s_custom_card_stack_preview,
     s_custom_card_tile_deleted,
     s_custom_card_wraps,
     s_no_shadow_line,

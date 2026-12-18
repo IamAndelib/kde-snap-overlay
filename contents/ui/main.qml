@@ -220,6 +220,9 @@ PlasmaCore.Dialog {
     // moves. Screen-space rect of the highlighted zone; a plain binding, so
     // it only changes when the zone, the grid splits or the screen do.
     readonly property rect zoneOutlineRect: zoneRect(highlightedZone)
+    // The frames of the windows the dropped one goes behind (windowsInFront):
+    // the preview leaves them uncovered.
+    property var previewCovers: []
 
     // Theme dialog frames have asymmetric shadow borders (heavier at the
     // bottom/right). Compensate the content insets by half the difference
@@ -509,7 +512,7 @@ PlasmaCore.Dialog {
     function findCustomLayout() {
         try {
             if (customCard && dragScreen) {
-                return Logic.customLayoutOf(Workspace.rootTile(dragScreen, desktopFor(dragScreen)))
+                return Logic.customLayoutOf(Workspace.rootTile(dragScreen, desktopFor(dragScreen)), cardW, cardH)
             }
         } catch (e) {
             // Tile tree not reachable here: no card.
@@ -1013,11 +1016,15 @@ PlasmaCore.Dialog {
             // well inside the panel padding and the gap between cards, so it
             // never holds a zone off-panel or over another card. Well inside
             // the zone itself, another hit is a floating tile lying on top:
-            // that one commits at once.
+            // that one commits at once. A floating tile beside the lit one
+            // (two in a stack show strips of 10 px or so) takes 2px.
             if ((hit !== highlightedZone || hitLayout !== highlightedLayout) && highlightedZone !== "") {
                 var r = Logic.zoneRectInPopup(layouts, highlightedLayout, highlightedZone, grid.cols,
                     ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
-                var margin = 6
+                var floating = customLayout !== null && customLayout.card.zones.some(function (z) {
+                    return z.id === hit && z.floating
+                })
+                var margin = floating ? 2 : 6
                 if (pointInRect(pos, r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin)
                         && !pointInRect(pos, r.x + 1, r.y + 1, r.width - 2, r.height - 2)) {
                     hit = highlightedZone
@@ -1028,6 +1035,10 @@ PlasmaCore.Dialog {
                 highlightedLayout = hitLayout
             }
             if (hit !== highlightedZone) {
+                previewCovers = windowsInFront(hit, dragWindow).map(function (w) {
+                    var g = w.frameGeometry
+                    return { x: g.x, y: g.y, width: g.width, height: g.height }
+                })
                 highlightedZone = hit
             }
             if (dragHeldMaximized && highlightedZone !== "") {
@@ -1248,6 +1259,8 @@ PlasmaCore.Dialog {
         if (customTile ? !customTile.manage : slot === "" || !Workspace[slot]) {
             return
         }
+        // Read before the activation raises the window over them.
+        var front = windowsInFront(zone, window)
         // KWin's quick-tile slots tile the *active* window
         // (Workspace::quickTileWindow), and a Meta+drag moves a window
         // without activating it. Activate the dropped window first, and
@@ -1268,7 +1281,11 @@ PlasmaCore.Dialog {
         moveToScreen(window, screen)
         if (customTile) {
             // No quick tile: Snap Assist, auto swap and snap groups stay out.
-            tileWindow(customTile, window)
+            // Tiles have no front and back in KWin: the windows in front
+            // come up over this one, which keeps the focus.
+            if (tileWindow(customTile, window)) {
+                front.forEach(function (w) { Workspace.raiseWindow(w) })
+            }
             return
         }
         Workspace[slot]()
@@ -1278,6 +1295,38 @@ PlasmaCore.Dialog {
         if (quickZoneOf(window) !== "") {
             onSnap(window, "card", cardZones, fromTile)
         }
+    }
+
+    // The windows `window`, dropped on zone `id`, goes behind, lowest first:
+    // those in the Meta+T tiles in front of that one (Logic.tilesInFront)
+    // that can be seen now. None for a quick tile, nor if nothing of the
+    // zone would show behind them: a drop never hides the window.
+    function windowsInFront(id, window) {
+        var front = []
+        if (!customLayout || !customLayout.tiles[id] || !Workspace.raiseWindow) {
+            return front
+        }
+        var desktop = desktopFor(dragScreen)
+        // Bottom to top, less what can't be seen. An internal window (pid -1,
+        // see isAssistWindow) hides none: the preview itself fills the screen.
+        var seen = []
+        var order = Workspace.stackingOrder
+        for (var i = 0; i < order.length; i++) {
+            var w = order[i]
+            if (w && w !== window && w.normalWindow && w.pid !== -1 && !w.minimized && !w.deleted
+                    && isOnDesktop(w, desktop)) {
+                seen.push(w)
+            }
+        }
+        seen = seen.filter(function (w, i) {
+            return Logic.uncoveredParts(w.frameGeometry,
+                seen.slice(i + 1).map(function (above) { return above.frameGeometry })).length > 0
+        })
+        Logic.tilesInFront(customLayout, id).forEach(function (tile) {
+            front = front.concat(seen.filter(function (w) { return w.tile === tile }))
+        })
+        var shows = Logic.uncoveredParts(zoneRect(id), front.map(function (w) { return w.frameGeometry }))
+        return shows.length > 0 ? front : []
     }
 
     // Put a window in one of KWin's tiles; true if KWin tiled it. A tile can
@@ -2340,16 +2389,29 @@ PlasmaCore.Dialog {
                 // Highlight, positioned by the zone geometry. No geometry
                 // animation: FancyZones redraws zone switches by repainting
                 // instantly, so the highlight is placed directly at its new
-                // rect.
-                Rectangle {
-                    x: popup.zoneOutlineRect.x - popup.screenArea.x
-                    y: popup.zoneOutlineRect.y - popup.screenArea.y
-                    width: popup.zoneOutlineRect.width
-                    height: popup.zoneOutlineRect.height
-                    radius: 12
-                    color: overlayHelper.overlayFill
-                    border.color: overlayHelper.overlayBorder
-                    border.width: 2
+                // rect. One whole rectangle, seen through the parts of it no
+                // window in front covers: usually one part, all of it.
+                Repeater {
+                    model: Logic.uncoveredParts(popup.zoneOutlineRect, popup.previewCovers)
+
+                    Item {
+                        x: modelData.x - popup.screenArea.x
+                        y: modelData.y - popup.screenArea.y
+                        width: modelData.width
+                        height: modelData.height
+                        clip: popup.previewCovers.length > 0
+
+                        Rectangle {
+                            x: popup.zoneOutlineRect.x - modelData.x
+                            y: popup.zoneOutlineRect.y - modelData.y
+                            width: popup.zoneOutlineRect.width
+                            height: popup.zoneOutlineRect.height
+                            radius: 12
+                            color: overlayHelper.overlayFill
+                            border.color: overlayHelper.overlayBorder
+                            border.width: 2
+                        }
+                    }
                 }
 
                 Components.ColorHelper {
