@@ -161,7 +161,6 @@ PlasmaCore.Dialog {
     readonly property int cardH: cardSize.height
     readonly property int gap: 10
     readonly property int pad: 14
-    readonly property int popupH: cardH + 2 * pad
     // The layout cards to show (the settings' seven card positions, left to
     // right; the first three when every position is None) and their grid on
     // the drag screen: one row, or balanced rows when the screen is too narrow
@@ -171,7 +170,7 @@ PlasmaCore.Dialog {
     readonly property var grid: Logic.cardGrid(layouts.length, screenArea.width, cardW, gap,
         2 * pad + frameWidth + 20)
     // Visible sliver while the popup peeks (KZones showed 15px of panel).
-    readonly property int peekHeight: Logic.clampNumber(readSetting("peekHeight", 15), 15, 10, popupH - 20)
+    readonly property int peekHeight: Logic.clampNumber(readSetting("peekHeight", 15), 15, 10, 78)
     // Extra room above the edge for the retracted dialog: the theme shadow
     // (Breeze: about 10px below the frame) is painted outside the window.
     readonly property int shadowClearance: 40
@@ -313,7 +312,8 @@ PlasmaCore.Dialog {
     // KWin's eight quick tiles for the drag's screen and desktop, keyed by
     // zone id (Logic.quickTilesOf), or null when no window there is
     // quick-tiled. Found at drag start; kept after the drop so the cards do
-    // not jump back to the default grid during the fly-out.
+    // not jump back to the default grid during the fly-out, and let go once
+    // the popup is hidden (hidePopup).
     property var quickTiles: null
 
     // ---- Snap Assist state ----
@@ -382,12 +382,14 @@ PlasmaCore.Dialog {
     // on the first step): a drop back into it is a cancel, not a snap.
     property var dragStartTile: null
     // Each quick-tiled window's quick zone and its tile ({zone, tile}), by
-    // internalId, while Snap Assist is on (a window not listed has none): a
-    // tile change outside a drag is a snap only when it changes the zone.
+    // internalId, while Snap Assist or auto swap is on (a window not listed
+    // has none): a tile change outside a drag is a snap only when it changes
+    // the zone.
     property var lastQuickZones: ({})
     // The quick zone each window was maximized from, by internalId, while
-    // it is maximized and until the app confirms the restore (Snap Assist
-    // on only): going back into it without a drag is a restore, not a snap.
+    // it is maximized and until the app confirms the restore (Snap Assist or
+    // auto swap on only): going back into it without a drag is a restore,
+    // not a snap.
     property var maximizedFromZones: ({})
     // Windows KWin is announcing (onWindowAdded), until the next pass of
     // the event loop: tiled meanwhile, they were not snapped.
@@ -465,25 +467,13 @@ PlasmaCore.Dialog {
         try {
             var wins = Workspace.stackingOrder
             var desktop = desktopFor(dragScreen)
-            var desktopId = desktop ? desktop.id : null
             for (var i = 0; i < wins.length; i++) {
                 var w = wins[i]
                 if (!w || !w.normalWindow || !w.tile || (dragScreen && w.output !== dragScreen)) {
                     continue
                 }
-                // (w.desktops builds a new array on every read.)
-                var desktops = desktopId !== null && !w.onAllDesktops ? w.desktops : null
-                if (desktops) {
-                    var onDesktop = false
-                    for (var k = 0; k < desktops.length; k++) {
-                        if (desktops[k].id === desktopId) {
-                            onDesktop = true
-                            break
-                        }
-                    }
-                    if (!onDesktop) {
-                        continue
-                    }
+                if (desktop && !isOnDesktop(w, desktop)) {
+                    continue
                 }
                 var tiles = Logic.quickTilesOf(w.tile)
                 if (tiles) {
@@ -673,13 +663,6 @@ PlasmaCore.Dialog {
                     kwinSnapWindow = quickZoneOf(window) !== "" ? window : null
                 }
             }
-            connectSignal(window, "requestedTileChanged", handledByKWin)
-            connectSignal(window, "maximizedAboutToChange", handledByKWin)
-            connectSignal(window, "maximizedAboutToChange", function(mode) {
-                if (dragging && dragWindow === window && window.move) {
-                    dragUnmaximized = mode === 0
-                }
-            })
             // Snap Assist and auto swap: keyboard snaps and the snapped
             // window leaving its tile. While either is on, the window's zone
             // is remembered from the start.
@@ -687,20 +670,19 @@ PlasmaCore.Dialog {
                 rememberQuickZone(window)
             }
             connectSignal(window, "requestedTileChanged", function() {
+                handledByKWin()
                 syncGroupHook(window)
                 onTileRequested(window)
             })
             connectSignal(window, "maximizedAboutToChange", function(mode) {
+                handledByKWin()
+                if (dragging && dragWindow === window && window.move) {
+                    dragUnmaximized = mode === 0
+                }
                 onMaximizeRequested(window, mode)
             })
             connectSignal(window, "maximizedChanged", function() {
                 onMaximizeConfirmed(window)
-            })
-            // Snap Assist: a window it placed reaching its tile.
-            connectSignal(window, "frameGeometryChanged", function() {
-                if (window === assistArriving) {
-                    onAssistArrival(false)
-                }
             })
             // Snap Assist: any window being minimized or leaving the desktop
             // or monitor while it is open (an offered one leaves the cards,
@@ -1074,8 +1056,15 @@ PlasmaCore.Dialog {
         if (flyOut) {
             hideTimer.restart()
         } else {
-            visible = false
+            hidePopup()
         }
+    }
+
+    // Unmap the popup and stop following KWin's tiles: their splits move
+    // with every resize of a tiled window, and would redraw the hidden cards.
+    function hidePopup() {
+        visible = false
+        quickTiles = null
     }
 
     function onDrop() {
@@ -1186,7 +1175,7 @@ PlasmaCore.Dialog {
     }
 
     // debugLog: how much the script remembers per window (lastQuickZones,
-    // kept for each quick-tiled window while Snap Assist is on) and for the
+    // kept for each quick-tiled window while snaps are tracked) and for the
     // open assist, next to how many windows KWin has: none may outgrow that
     // (the test bed's endurance run, tests/kwin/stress.py --endurance,
     // reads it). Logged when a window goes away and when an assist ends.
@@ -1276,8 +1265,7 @@ PlasmaCore.Dialog {
     }
 
     // Remember a window's quick zone now; one with none needs no entry
-    // (onTileRequested reads a missing one as ""), which also keeps a
-    // closing window out, KWin's tiles having dropped it already.
+    // (onTileRequested reads a missing one as "").
     function rememberQuickZone(window) {
         var zone = quickZoneOf(window)
         if (zone !== "") {
@@ -1288,14 +1276,16 @@ PlasmaCore.Dialog {
         return zone
     }
 
-    // Snap Assist turned on: the zone of every window, as remembering them
+    // Snap Assist or auto swap turned on: the zone of every window, as remembering them
     // all along would have it. A zone is told by its tile's edges
-    // (Logic.quickZoneFor), so a split moved since changes none.
+    // (Logic.quickZoneFor), so a split moved since changes none. Not a
+    // closing window's: it keeps its tile (docs/kwin-notes.md), and its
+    // windowRemoved, which would forget it, has passed.
     function rememberQuickZones() {
         lastQuickZones = ({})
         var order = Workspace.stackingOrder
         for (var i = 0; i < order.length; i++) {
-            if (order[i] && order[i].normalWindow) {
+            if (order[i] && order[i].normalWindow && !order[i].deleted) {
                 rememberQuickZone(order[i])
             }
         }
@@ -1314,6 +1304,12 @@ PlasmaCore.Dialog {
         } catch (e) {
             return ""
         }
+    }
+
+    // The zone `tile` is in a tile tree's quick tiles (Logic.quickTilesOf):
+    // "" for none, or for a tile of another monitor or desktop.
+    function zoneOfTile(tiles, tile) {
+        return (tiles && tile && Logic.ZONE_IDS.find(function (id) { return tiles[id] === tile })) || ""
     }
 
     // Whether a window is shown on a desktop.
@@ -1474,14 +1470,8 @@ PlasmaCore.Dialog {
                 if (!w || w === snapped || held.indexOf(w) >= 0 || w.minimized || !isOnDesktop(w, desktop)) {
                     continue
                 }
-                var zone = id
-                for (var t = 0; t < Logic.ZONE_IDS.length; t++) {
-                    if (tiles[Logic.ZONE_IDS[t]] && tiles[Logic.ZONE_IDS[t]] === w.tile) {
-                        zone = Logic.ZONE_IDS[t]
-                    }
-                }
                 held.push(w)
-                heldZones.push(zone)
+                heldZones.push(zoneOfTile(tiles, w.tile) || id)
             }
         }
         var tiled = []
@@ -1599,12 +1589,7 @@ PlasmaCore.Dialog {
             }
             endAssist("snap")
             assistExcluded = []
-            var fromZone = ""
-            for (var i = 0; fromTile && i < Logic.ZONE_IDS.length; i++) {
-                if (tiles[Logic.ZONE_IDS[i]] === fromTile && Logic.ZONE_IDS[i] !== zone) {
-                    fromZone = Logic.ZONE_IDS[i]
-                }
-            }
+            var fromZone = fromTile !== window.tile ? zoneOfTile(tiles, fromTile) : ""
             if (autoSwap && fromZone !== "" && autoSwapInto(window, tiles, zone, fromZone, desktop)) {
                 fromZone = ""
             }
@@ -1837,7 +1822,7 @@ PlasmaCore.Dialog {
     // state and the desktops it had (a copy: a list read from a property
     // can follow it), and the monitor it left (null if not sent). Stops
     // early if a window rule keeps it minimized. Run inside the
-    // own-placement guard (placeInZone); returns `saved`.
+    // own-placement guard (placeInZone).
     function bringHere(window, saved) {
         saved.minimized = !!window.minimized
         var desktops = []
@@ -1848,7 +1833,7 @@ PlasmaCore.Dialog {
         if (window.minimized) {
             window.minimized = false
             if (window.minimized) {
-                return saved
+                return
             }
         }
         if (!isOnDesktop(window, assistDesktop)) {
@@ -1859,7 +1844,6 @@ PlasmaCore.Dialog {
             saved.output = window.output
             Workspace.sendClientToScreen(window, assistScreen)
         }
-        return saved
     }
 
     // Put a window KWin would not tile back where bringHere found it: its
@@ -1917,18 +1901,6 @@ PlasmaCore.Dialog {
     // window placed that is still shown there (activating a minimized one
     // would unminimize it, one on another desktop switch to it). State is
     // cleared first, so that activation is no focus change to react to.
-    // Escape is let go a pass after the assist ends, unless one opened
-    // again meanwhile (a new snap replaces an open assist within one call,
-    // openAssist): the Escape handler then stays. Destroying it and making
-    // a new one in the same pass would let the old one's late removal
-    // (deleteLater, then KGlobalAccel's setInactive for the same name)
-    // unregister the key under the new one (docs/kwin-notes.md).
-    function releaseAssistEscape() {
-        if (!assistActive) {
-            assistEscapeHeld = false
-        }
-    }
-
     function endAssist(reason) {
         if (!assistActive) {
             return
@@ -1941,9 +1913,7 @@ PlasmaCore.Dialog {
         // client has acked its new size.
         var tiles = assistTiles
         var shown = reason === "done" ? assistPlaced.filter(function (w) {
-            return !w.minimized && isOnDesktop(w, desktop) && Logic.ZONE_IDS.some(function (id) {
-                return tiles && tiles[id] && tiles[id] === w.tile
-            })
+            return !w.minimized && isOnDesktop(w, desktop) && zoneOfTile(tiles, w.tile) !== ""
         }) : []
         var last = shown.length > 0 ? shown[shown.length - 1] : null
         assistActive = false
@@ -1973,6 +1943,18 @@ PlasmaCore.Dialog {
         logSizes("end")
         if (last) {
             Workspace.activeWindow = last
+        }
+    }
+
+    // Escape is let go a pass after the assist ends, unless one opened
+    // again meanwhile (a new snap replaces an open assist within one call,
+    // openAssist): the Escape handler then stays. Destroying it and making
+    // a new one in the same pass would let the old one's late removal
+    // (deleteLater, then KGlobalAccel's setInactive for the same name)
+    // unregister the key under the new one (docs/kwin-notes.md).
+    function releaseAssistEscape() {
+        if (!assistActive) {
+            assistEscapeHeld = false
         }
     }
 
@@ -2200,6 +2182,14 @@ PlasmaCore.Dialog {
             function onAbsoluteGeometryChanged() { Qt.callLater(popup.refreshAssist) }
         }
 
+        // Snap Assist: a window it placed reaching its tile. Connected to
+        // that window alone, while it is on its way: every step of every
+        // window's move or resize emits this.
+        Connections {
+            target: popup.assistArriving
+            function onFrameGeometryChanged() { popup.onAssistArrival(false) }
+        }
+
         // Snap Assist under a hover focus policy: the active window raised
         // (a click on it, autoraise) ends the assist. Connected only while
         // one is open under such a policy, to the active window alone.
@@ -2415,7 +2405,7 @@ PlasmaCore.Dialog {
             onTriggered: {
                 // retracted is already true whenever no drag is running.
                 if (!dragging) {
-                    visible = false
+                    hidePopup()
                 }
             }
         }

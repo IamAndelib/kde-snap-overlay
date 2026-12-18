@@ -32,10 +32,10 @@ KDE Snap Overlay is a declarative KWin script (`X-Plasma-API: declarativescript`
 4. **Functions** (all at 4-space indent, which the unit-test harness relies on):
    - startup and signal hookup: `startup`, `connectSignal`, `onWindowAdded` and `windowsAdded` (a new window is "being added" until the next event-loop pass), `connectWindow` (it skips Snap Assist's own windows, `isAssistWindow`, after `keepOnAssistDesktop`);
    - screens and desktops: `screenAt`, `screenForCursor`, `desktopFor`, `refreshScreenArea`, `retarget`, `onDesktopChanged`;
-   - KWin's tiles: `findQuickTiles`, `zoneRect`, `tileEdge`;
+   - KWin's tiles: `findQuickTiles`, `zoneRect`, `tileEdge`, `zoneOfTile`;
    - Snap Assist (its own group, after `moveToScreen`): `rememberQuickZone` and `rememberQuickZones` (each quick-tiled window's zone in `lastQuickZones`, kept only while Snap Assist is on), `onTileRequested`, `onMaximizeRequested`, `onMaximizeConfirmed` (`maximizedFromZones`) and `onSnap` (snap detection), `openAssist`, `assistOffer`, `logOffer`, `refreshAssist`, `placeInZone`, `bringHere`, `sendBack`, `onAssistArrival`, `endAssist`, `onWindowActivated`;
    - snap groups (after Snap Assist's hover-focus helpers): `syncGroupHook` and `dropGroupHook` (each quick-tiled window's `stackingOrderChanged` hookup in `groupHooks`, kept only while the setting is on), `onGroupRestack` (the hookup's handler) and `groupPass` (the deferred group raise);
-   - the drag lifecycle: `onDragStarted`, `onTick` (the 16 ms cursor poll), `onDrop`, `onCommit`, `fitPopup` (keeps the mapped dialog the size of its cards), `moveToScreen`, `onWindowRemoved`, `logSizes` (the `sizes` debugLog line), `resetDrag`, `clearSelection` (the selection only: what a reconfigure drops), `clearZoneState` (the selection and the full reveal), `clearPending`.
+   - the drag lifecycle: `onDragStarted`, `onTick` (the 16 ms cursor poll), `onDrop`, `onCommit`, `fitPopup` (keeps the mapped dialog the size of its cards), `hidePopup` (unmaps it and lets KWin's tiles go), `moveToScreen`, `onWindowRemoved`, `logSizes` (the `sizes` debugLog line), `resetDrag`, `clearSelection` (the selection only: what a reconfigure drops), `clearZoneState` (the selection and the full reveal), `clearPending`.
 5. **Children:** the `Selector` card grid, the `Connections` to `Options` (inside the inner `Item`), the overlay dialog and the timers (`pollTimer`, `commitTimer`, `dwellTimer`, `hideTimer`, and Snap Assist's `assistTimer` and `assistArriveTimer`), and the `Loader` for the assist's windows.
 
 ## Behaviour contract

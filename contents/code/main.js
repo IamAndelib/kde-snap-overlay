@@ -103,6 +103,8 @@ var OVERLAY_BORDER_ALPHA = 0.85;
 /** @type {string[]} */
 var ZONE_IDS = ["left", "right", "top", "bottom",
     "topLeft", "topRight", "bottomLeft", "bottomRight"];
+/** @type {string[]} */
+var QUARTERS = ZONE_IDS.slice(4);
 
 // The KWin slot that applies each zone.
 /** @type {Object<string, string>} */
@@ -119,7 +121,7 @@ var ZONE_SLOTS = {
 
 // The config keys of the seven card positions, left to right in the popup,
 // and their defaults. A slot holds a card's catalogue index (0 = columns ...
-// 6 = bottomHalfTopQuarters) or SLOT_NONE (7). Position 1 offers no None in
+// 6 = bottomHalfTopQuarters) or 7 for None ("no card here"). Position 1 offers no None in
 // the settings page (the popup always has a card), so None sits last in the
 // lists of positions 2-7 and every position stores the same numbers. By
 // default the first three cards in catalogue order, as before the cards
@@ -129,9 +131,6 @@ var SLOT_KEYS = ["layoutSlot1", "layoutSlot2", "layoutSlot3", "layoutSlot4",
     "layoutSlot5", "layoutSlot6", "layoutSlot7"];
 /** @type {number[]} */
 var SLOT_DEFAULTS = [0, 1, 2, 7, 7, 7, 7];
-// A slot's value for "no card here".
-/** @type {number} */
-var SLOT_NONE = 7;
 // How many cards show when no slot holds one (the first ones, the old popup).
 /** @type {number} */
 var DEFAULT_LAYOUT_COUNT = 3;
@@ -556,7 +555,7 @@ function assistZones(source, snapped, cardZones, occupied) {
         var opposite = OPPOSITE_HALF[snapped];
         out = free(opposite) ? [opposite] : HALF_QUARTERS[opposite].filter(free);
     } else {
-        out = ["topLeft", "topRight", "bottomLeft", "bottomRight"].filter(function (z) {
+        out = QUARTERS.filter(function (z) {
             return z !== snapped && free(z);
         });
     }
@@ -606,9 +605,8 @@ function topLayer(snappedZone, tiled) {
  * @returns {AssistWindow | null}
  */
 function swapPartner(from, to, tiled, occupied) {
-    var quarters = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
     var sameShape = OPPOSITE_HALF[from] === to ||
-        (from !== to && quarters.indexOf(from) >= 0 && quarters.indexOf(to) >= 0);
+        (from !== to && QUARTERS.indexOf(from) >= 0 && QUARTERS.indexOf(to) >= 0);
     if (!sameShape || occupied.some(function (z) { return zonesOverlap(z, from); })) return null;
     for (var i = 0; i < tiled.length; i++) {
         if (zonesOverlap(tiled[i].zone, to)) {
@@ -858,20 +856,16 @@ function assistCardGrid(count, width, height) {
     if (count <= 0) return { cols: 0, rows: 0, cardW: 0, cardH: 0, scroll: false };
     var innerW = width - 2 * ASSIST_PADDING;
     var innerH = height - 2 * ASSIST_PADDING;
-    /** @type {AssistGrid} */
-    var grid = { cols: 1, rows: count, cardW: ASSIST_CARD_MIN_W,
-        cardH: Math.floor(ASSIST_CARD_MIN_W * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H), scroll: true };
-    for (var cardW = ASSIST_CARD_MAX_W; cardW >= ASSIST_CARD_MIN_W; cardW--) {
-        var cardH = Math.floor(cardW * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H);
-        var cols = Math.min(count, Math.floor((innerW + ASSIST_GAP) / (cardW + ASSIST_GAP)));
-        if (cols < 1) continue;
+    /** @type {function(number): AssistGrid} */
+    var gridFor = function (cardW) {
+        var cols = Math.max(1, Math.min(count, Math.floor((innerW + ASSIST_GAP) / (cardW + ASSIST_GAP))));
         var rows = Math.ceil(count / cols);
-        if (rows * cardH + (rows - 1) * ASSIST_GAP <= innerH) {
-            return { cols: cols, rows: rows, cardW: cardW, cardH: cardH, scroll: false };
-        }
-    }
-    grid.cols = Math.max(1, Math.min(count, Math.floor((innerW + ASSIST_GAP) / (ASSIST_CARD_MIN_W + ASSIST_GAP))));
-    grid.rows = Math.ceil(count / grid.cols);
+        var cardH = Math.floor(cardW * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H);
+        return { cols: cols, rows: rows, cardW: cardW, cardH: cardH,
+            scroll: cardW > innerW || rows * cardH + (rows - 1) * ASSIST_GAP > innerH };
+    };
+    var grid = gridFor(ASSIST_CARD_MAX_W);
+    for (var w = ASSIST_CARD_MAX_W - 1; grid.scroll && w >= ASSIST_CARD_MIN_W; w--) grid = gridFor(w);
     return grid;
 }
 

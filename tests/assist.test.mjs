@@ -348,7 +348,7 @@ test('screenLabel: make and model, the connector added for twins, the connector 
 
 test('a card\'s pills use the accent colour with its paired text colour (legible on any thumbnail)', () => {
     const card = readFileSync(ROOT + '/contents/ui/components/AssistCard.qml', 'utf8')
-    const chip = card.slice(card.indexOf('id: chip'), card.indexOf('maximumLineCount', card.indexOf('id: chip')) + 200)
+    const chip = card.slice(card.indexOf('component Chip:'), card.indexOf('// The picture area'))
     assert.match(chip, /^\s*color: Kirigami\.Theme\.highlightColor$/m, 'pill fill')
     assert.match(chip, /^\s*color: Kirigami\.Theme\.highlightedTextColor$/m, 'pill text')
 })

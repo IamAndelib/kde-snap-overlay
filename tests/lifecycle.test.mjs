@@ -48,7 +48,7 @@ const SETTINGS = ['gap', 'pad', 'activationDistance', 'topGapWanted',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'shadowClearance',
     'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps',
     'autoSwapFitCheck', 'sizeAwareZones']
-const BINDINGS = ['cardSize', 'cardW', 'cardH', 'popupH', 'topGap', 'showDistance', 'peekHeight', 'grid']
+const BINDINGS = ['cardSize', 'cardW', 'cardH', 'topGap', 'showDistance', 'peekHeight', 'grid']
 const LIVE = ['fittedW', 'fittedH', 'revealW', 'revealH', 'reveal']
 function extractSettings(src) {
     const found = {}
@@ -560,6 +560,10 @@ const setup = (opts) => {
 const addWindow = (env, opts) => {
     const w = mkWindow(env.Workspace, opts)
     env.Workspace.windowAdded.emit(w)
+    // main.qml's Connections on assistArriving.
+    w.frameGeometryChanged.connect(() => {
+        if (env.rt && env.rt.get('assistArriving') === w) env.rt.get('onAssistArrival')(false)
+    })
     if (env.rt) env.rt.get('windowsAdded')()
     return w
 }
@@ -1013,7 +1017,7 @@ test('config: defaults, fallback for non-numbers, clamping to each range', () =>
     assert.equal(hi.get('activationMargin'), 500)
     assert.equal(runtime({ config: { activationMargin: -5 } }).rt.get('activationMargin'), 0)
     assert.equal(hi.get('showDistance'), 40, 'at least topGap + 10')
-    assert.equal(hi.get('peekHeight'), 81, 'popup height (101 on 16:9) - 20')
+    assert.equal(hi.get('peekHeight'), 78)
     assert.equal(hi.get('highlightDelay'), 0)
     // topGap keeps the card row inside the band: at most activationDistance - (pad + cardH).
     assert.equal(runtime({ config: { activationDistance: 100, topGap: 90 } }).rt.get('topGap'), 16)
@@ -1682,6 +1686,40 @@ test('setting off remembers no zones; turned on, it knows every window\'s zone',
     assert.equal(env.timers.assist.running, false)
 })
 
+test('KWin\'s tiles are let go once the popup is hidden, not during the fly-out', () => {
+    const env = setup()
+    const tiled = addWindow(env)
+    env.tilesOf(env.Workspace.screens[0]).left.manage(tiled)
+    const w = addWindow(env)
+    startDrag(env, w)
+    assert.ok(env.rt.get('quickTiles'), 'setup: found through the tiled window')
+    env.Workspace.cursorPos = { x: 960, y: 900 }
+    env.rt.onTick()
+    finish(w)
+    assert.ok(env.rt.get('quickTiles'), 'kept while the popup flies out')
+    assert.equal(env.timers.hide.running, true)
+    env.rt.get('hidePopup')()
+    assert.equal(env.rt.get('quickTiles'), null)
+    assert.equal(env.rt.get('visible'), false)
+    // A snap hides it at once.
+    const other = addWindow(env)
+    dragOntoCard(env, other)
+    finish(other)
+    assert.equal(env.rt.get('quickTiles'), null)
+})
+
+test('turning Snap Assist on remembers no closing window', () => {
+    const env = setup()
+    const open = addWindow(env), closing = addWindow(env)
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    tiles.left.manage(open)
+    tiles.right.manage(closing)
+    closing.deleted = true   // still in the stack, with its tile, until its animation ends
+    env.config.snapAssist = true
+    env.rt.onSettingsChanged()
+    assert.deepEqual(Object.keys(st(env, 'lastQuickZones')), [open.internalId])
+})
+
 // lastQuickZones is keyed by window: a quick-tiled window closing (no
 // requestedTileChanged then: Window::requestTile returns early for a
 // deleted window) must leave no entry behind, or it grows with every
@@ -1830,7 +1868,7 @@ test('the assist\'s own windows get no per-window hooks', () => {
     env.Workspace.windowAdded.emit(ours)
     assert.deepEqual(ours.desktops, [D1], 'kept on the assist\'s desktop')
     for (const s of ['interactiveMoveResizeStarted', 'interactiveMoveResizeFinished', 'requestedTileChanged',
-        'maximizedAboutToChange', 'frameGeometryChanged', 'minimizedChanged', 'desktopsChanged']) {
+        'maximizedAboutToChange', 'minimizedChanged', 'desktopsChanged']) {
         assert.equal(ours[s].hs.length, 0, s + ' not connected')
     }
     assert.equal(ours.outputChanged.hs.length, 1, 'only keepOnAssistDesktop follows its output')
@@ -1848,7 +1886,6 @@ test('the assist\'s own windows get no per-window hooks', () => {
     env.Workspace.windowAdded.emit(client)
     assert.notEqual(client.keepAbove, true, 'a client window titled so is left alone')
     assert.equal(client.interactiveMoveResizeStarted.hs.length, 1, 'a client window gets its hooks')
-    assert.equal(client.frameGeometryChanged.hs.length, 1)
     // Not kept on the assist's desktop: a client's desktops are its own.
     assert.deepEqual(client.desktops, [D1, D2], 'a client window\'s desktops left alone')
     assert.equal(client.outputChanged.hs.length, 1, 'and no desktop follower on its output')
@@ -2286,6 +2323,13 @@ test('click to focus: a focus change ends it, raised or not', () => {
     const n = openHover(0)
     n.env.Workspace.activeWindow = null
     assert.equal(st(n.env, 'assistActive'), false, 'even of nothing')
+})
+
+test('main.qml watches the geometry of no window but the one being placed', () => {
+    const watch = connectionsBlocks(qml).find((b) => /onFrameGeometryChanged[\s\S]*onAssistArrival\(false\)/.test(b))
+    assert.ok(watch, 'no Connections calling onAssistArrival(false) on frameGeometryChanged')
+    assert.match(watch, /^\s*target: popup\.assistArriving$/m)
+    assert.doesNotMatch(qml, /connectSignal\(\w+, "frameGeometryChanged"/)
 })
 
 // The restack watch is connected only while an assist is open under a

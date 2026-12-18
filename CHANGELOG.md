@@ -11,6 +11,8 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 - With many cards and two monitors of different widths, dragging from one monitor to the other could leave the popup the wrong size: too wide for the smaller monitor, with the second row of cards cut off. It now takes the right size on each monitor.
 
 **Under the hood**
+- Less work in the background: nothing runs any more when you move or resize a window away from the popup, and the hidden popup no longer follows KWin's tiles between drags. Memory stays level over hundreds of drags, snaps and opened windows.
+- Simpler code in places, with no change in what it does.
 - The real-KWin test bed can rotate monitors. New tests for portrait, rotated and ultrawide monitors, and for cards that wrap differently on two monitors.
 
 ## [2.3.1] - 2026-12-14

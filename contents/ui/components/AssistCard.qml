@@ -43,6 +43,32 @@ Item {
 
     readonly property bool hovered: interactive && mouse.containsMouse
 
+    // A pill with one line of text, elided past maxTextWidth: the accent
+    // colour with its paired text colour (as Plasma draws a selected item),
+    // so it stands out on any thumbnail and stays legible in any theme.
+    component Chip: Rectangle {
+        property alias text: label.text
+        property real maxTextWidth
+
+        width: label.width + 14
+        height: label.implicitHeight + 6
+        radius: height / 2
+        color: Kirigami.Theme.highlightColor
+        border.width: 1
+
+        Text {
+            id: label
+            anchors.centerIn: parent
+            width: Math.min(implicitWidth, parent.maxTextWidth)
+            font.family: Kirigami.Theme.smallFont.family
+            font.pointSize: Kirigami.Theme.smallFont.pointSize
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+            maximumLineCount: 1
+            color: Kirigami.Theme.highlightedTextColor
+        }
+    }
+
     Rectangle {
         anchors.fill: parent
         radius: 8
@@ -130,32 +156,12 @@ Item {
             Repeater {
                 model: card.badges
 
-                Rectangle {
-                    id: chip
+                Chip {
                     required property string modelData
 
-                    // The accent colour with its paired text colour (as
-                    // Plasma draws a selected item), so the pill stands out
-                    // on any thumbnail and stays legible in any theme.
-                    width: chipText.width + 14
-                    height: chipText.implicitHeight + 6
-                    radius: height / 2
-                    color: Kirigami.Theme.highlightColor
-                    border.width: 1
+                    text: modelData
+                    maxTextWidth: chips.width - 14
                     border.color: colorHelper.getBorderColor(color)
-
-                    Text {
-                        id: chipText
-                        anchors.centerIn: parent
-                        width: Math.min(implicitWidth, chips.width - 14)
-                        text: chip.modelData
-                        font.family: Kirigami.Theme.smallFont.family
-                        font.pointSize: Kirigami.Theme.smallFont.pointSize
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                        maximumLineCount: 1
-                        color: Kirigami.Theme.highlightedTextColor
-                    }
                 }
             }
         }
@@ -163,31 +169,14 @@ Item {
 
     // The note's chip, at full strength over the dimmed picture, in the
     // badges' style.
-    Rectangle {
-        id: noteChip
+    Chip {
         visible: card.note !== ""
         anchors.horizontalCenter: picture.horizontalCenter
         anchors.bottom: picture.bottom
         anchors.bottomMargin: 6
-        width: noteText.width + 14
-        height: noteText.implicitHeight + 6
-        radius: height / 2
-        color: Kirigami.Theme.highlightColor
-        border.width: 1
+        text: card.note
+        maxTextWidth: picture.width - 26
         border.color: colorHelper.getBorderColor(color)
-
-        Text {
-            id: noteText
-            anchors.centerIn: parent
-            width: Math.min(implicitWidth, picture.width - 26)
-            text: card.note
-            font.family: Kirigami.Theme.smallFont.family
-            font.pointSize: Kirigami.Theme.smallFont.pointSize
-            font.weight: Font.DemiBold
-            elide: Text.ElideRight
-            maximumLineCount: 1
-            color: Kirigami.Theme.highlightedTextColor
-        }
     }
 
     Text {
