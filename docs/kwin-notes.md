@@ -24,6 +24,14 @@ Verified against KWin's source, branches `Plasma/6.4`, `Plasma/6.5`, `Plasma/6.6
 
 **Reaching the quick-tile root:** `TileManager::quickRootTile()` isn't invokable, and `Workspace.rootTile(output, desktop)` returns the *custom* (Meta+T) layout root. The only way in from a script is a quick-tiled window's `window.tile.parent`. `CustomTile` is the only tile type exposing `layoutDirection`, which is how custom tiles are rejected.
 
+**Custom (Meta+T) tiles** (`src/tiles/customtile.cpp`, `src/tiles/tile.cpp`, Plasma/6.8), the Meta+T card:
+- `Workspace.rootTile(output, desktop)` (Plasma 6.4 on; `tilingForScreen` is deprecated) is the layout of that output and desktop; KWin keeps one for each, 25/50/25 until it is edited (`TileManager::readSettings`). Windows go in the tiles without children (`isLayout` false). A tile's children float when its `layoutDirection` is 0, else they are side by side (1) or stacked (2).
+- `Tile::windowGeometry()`, the frame a tiled window gets, isn't exposed. It is `absoluteGeometry` less the padding: whole at the edges of the work area, half elsewhere. `padding` is the same for the whole layout (4 px by default).
+- KWin's own Shift-drop picks, where tiles overlap, the one whose centre is nearest to the cursor (`RootTile::pick`); the card picks the one drawn on top, the later child.
+- *Add Floating Tile* inside a normal tile makes that tile a layout, so nothing lies under it: only the tiles of an all-floating layout overlap.
+- KWin owns its tiles whatever a script holds: `RootTile` is parented to its `TileManager`, and `Tile`'s constructor sets `CppOwnership`, so the script engine never collects one `rootTile` returned.
+- A deleted tile's JS wrapper stays: its properties and methods read `undefined`.
+
 **`window.tile`** (`src/window.h`) is `Q_PROPERTY(Tile *tile READ requestedTile … NOTIFY tileChanged)`:
 - `Window::requestTile` updates `m_requestedTile` synchronously and emits **`requestedTileChanged`** synchronously.
 - `tileChanged` is emitted later (`Window::setTile`), once the client acknowledges.

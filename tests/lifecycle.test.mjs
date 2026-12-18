@@ -41,14 +41,14 @@ const fns = extract(qml)
 // The popup's metrics and config settings, taken verbatim from main.qml's
 // `readonly property` declarations (continuation lines included), in an
 // order that satisfies their dependencies. BINDINGS also depend on state
-// that changes without a reconfigure, the drag screen's work area, so they
-// are also re-evaluated whenever screenArea is assigned. LIVE ones follow
+// that changes without a reconfigure, the drag screen's work area and Meta+T
+// layout, so they are also re-evaluated whenever one of those is assigned. LIVE ones follow
 // the dialog's own size and are evaluated at every read.
 const SETTINGS = ['gap', 'pad', 'activationDistance', 'topGapWanted',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'shadowClearance',
-    'layouts', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps',
+    'customCard', 'slotCards', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps',
     'autoSwapFitCheck', 'sizeAwareZones']
-const BINDINGS = ['cardSize', 'cardW', 'cardH', 'topGap', 'showDistance', 'peekHeight', 'grid']
+const BINDINGS = ['cardSize', 'cardW', 'cardH', 'topGap', 'showDistance', 'peekHeight', 'layouts', 'grid']
 const LIVE = ['fittedW', 'fittedH', 'revealW', 'revealH', 'reveal']
 function extractSettings(src) {
     const found = {}
@@ -80,7 +80,7 @@ const settingsSrc = extractSettings(qml)
 const logicNames = [...logicSrc.matchAll(/^(?:function|var) (\w+)/gm)].map((m) => m[1])
 for (const n of ['startup', 'connectSignal', 'screenAt', 'screenForCursor', 'refreshScreenArea', 'connectWindow', 'onWindowAdded',
     'onDragStarted', 'retarget', 'onDesktopChanged', 'pointInRect', 'clearSelection', 'clearZoneState', 'onTick', 'resetDrag',
-    'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'zoneRect', 'tileEdge', 'desktopFor',
+    'onDrop', 'onWindowRemoved', 'onCommit', 'findQuickTiles', 'findCustomLayout', 'tileWindow', 'zoneRect', 'tileEdge', 'desktopFor',
     'moveToScreen', 'onSnap', 'openAssist', 'refreshAssist', 'placeInZone', 'endAssist', 'onTileRequested',
     'fillsTile', 'onAssistArrival', 'bringHere', 'sendBack', 'logOffer']) {
     assert.ok(fns[n], 'harness drift: main.qml no longer defines ' + n)
@@ -110,7 +110,8 @@ const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'm
     'assistFromZone', 'assistPartner', 'pendingFromTile', 'snapFromTile',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
     'assistArriveStart', 'assistFocusTop', 'assistUnfit', 'dragMinFrame', 'unfitZones',
-    'dragStartCursor', 'dragHeldMaximized', 'dragUnmaximized']
+    'dragStartCursor', 'dragHeldMaximized', 'dragUnmaximized',
+    'customLayout', 'pendingCustomTile']
 for (const n of ASSIST_STATE) {
     assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'harness drift: main.qml no longer declares ' + n)
 }
@@ -353,9 +354,10 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
             Object.defineProperty(S, name, { get: evaluate });
         }
         function defineBinding(name, evaluate) {
-            var seen = -1, area = null, value;
+            var seen = -1, area = null, custom = null, value;
             Object.defineProperty(S, name, { get: function () {
-                if (seen !== configRevision || area !== screenArea) { value = evaluate(); seen = configRevision; area = screenArea }
+                if (seen !== configRevision || area !== screenArea || custom !== customLayout) {
+                    value = evaluate(); seen = configRevision; area = screenArea; custom = customLayout }
                 return value } });
         }
         with (S) {
@@ -375,7 +377,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var dragMinFrame = null, unfitZones = [];
         var snapWindow = null, snapSource = "", snapCardZones = [], snapFromTile = null, dragStartTile = null;
         var groupHooks = {}, groupRaised = [], groupRaising = false;
-        var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragStartCursor = { x: 0, y: 0 }, dragHeldMaximized = false, dragUnmaximized = false, dragWindow = null, dragScreen = null, quickTiles = null;
+        var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragStartCursor = { x: 0, y: 0 }, dragHeldMaximized = false, dragUnmaximized = false, dragWindow = null, dragScreen = null, quickTiles = null, customLayout = null, pendingCustomTile = null;
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
         var assistTimer = timers.assist, assistArriveTimer = timers.arrive;
@@ -387,7 +389,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         // work area. The slide is instant: each tick sees the popup where
         // the previous tick sent it.
         var zoneSelector = {
-            get width() { return grid.cols * cardW + (grid.cols - 1) * gap + 2 * pad },
+            get width() { return Logic.gridWidth(layouts, grid.cols, cardW, gap) + 2 * pad },
             get implicitWidth() { return this.width + compensateLeft },
             get height() { return grid.rows * cardH + (grid.rows - 1) * gap + 2 * pad },
             get implicitHeight() { return this.height + compensateTop },
@@ -483,8 +485,8 @@ function overZone(rt, layoutIndex, zoneId) {
     const [Logic, layouts, grid] = [rt.get('Logic'), rt.get('layouts'), rt.get('grid')]
     assert.ok(layouts[layoutIndex].zones.some((z) => z.id === zoneId), `card ${layoutIndex} has no ${zoneId}`)
     const g = restingOrigin(rt)
-    const o = Logic.cardOrigin(layoutIndex, layouts.length, grid.cols, cardW, cardH, gap)
-    const f = Logic.zoneRectFrac(zoneId, rt.get('hSplit'), rt.get('vSplit'))
+    const o = Logic.cardOrigin(layouts, layoutIndex, grid.cols, cardW, cardH, gap)
+    const f = Logic.zoneFrac(layouts[layoutIndex].zones.find((z) => z.id === zoneId), rt.get('hSplit'), rt.get('vSplit'))
     return { x: g.x + pad + o.x + (f.fx + f.fw / 2) * cardW, y: g.y + pad + o.y + (f.fy + f.fh / 2) * cardH }
 }
 // The topRight zone of the third (quadrants) card, with the default cards.
@@ -4115,4 +4117,171 @@ test('auto swap fit check: a window too big for the zone left is not swapped; of
         settle(env)
         assert.equal(y.tile, tiles.left, 'without the fit check it is swapped, size-aware zones or not')
     }
+})
+
+// ---- the Meta+T card ----
+
+// KWin's Meta+T layout (Workspace.rootTile) on a screen: `fracs` as columns,
+// or floating tiles in KWin's order (the last on top). Custom tiles know
+// their layoutDirection, and manage() as quick tiles do.
+function customRoot(env, fracs, { floating = false, padding = 0, area = env.Workspace.screens[0].geometry } = {}) {
+    const root = { parent: null, layoutDirection: floating ? 0 : 1, tiles: [] }
+    root.tiles = fracs.map(([x, y, width, height], i) => {
+        const tile = { name: 'custom' + i, parent: root, tiles: [], layoutDirection: 1, padding, windows: [],
+            relativeGeometry: { x, y, width, height },
+            absoluteGeometry: { x: area.x + x * area.width, y: area.y + y * area.height,
+                width: width * area.width, height: height * area.height },
+            manage(w) {
+                env.manages.push({ zone: tile.name, window: w })
+                if (w.unmanageable) return false
+                if (tile.windows.includes(w)) return true
+                if (w.ruleKeepsMaximized) {
+                    tile.windows = tile.windows.concat([w])
+                    return true
+                }
+                env.placeInTile(w, tile)
+                return true
+            },
+            unmanage(w) {
+                tile.windows = tile.windows.filter((x) => x !== w)
+                if (w.tile === tile) env.placeInTile(w, null)
+                return true
+            } }
+        return tile
+    })
+    return root
+}
+const THIRDS = [[0, 0, 0.25, 1], [0.25, 0, 0.5, 1], [0.75, 0, 0.25, 1]]
+// A runtime with the card on; `roots(screen, desktop)` answers rootTile.
+function customSetup(roots, config = {}, opts = {}) {
+    const env = setup({ ...opts, config: { customCard: true, ...config } })
+    env.Workspace.rootTile = (screen, desktop) => roots(env, screen, desktop)
+    return env
+}
+// The popup fully dropped, then the cursor at `pt` on it (a full-height
+// tile's centre lies below showDistance, where only a popup already under
+// the cursor stays down).
+function hoverShown(env, pt) {
+    hoverAt(env, { x: pt.x, y: 30 })
+    hoverAt(env, pt)
+}
+// The zone id of KWin's `index`th tile on the shown Meta+T card.
+const customZone = (env, root, index) => Object.entries(st(env, 'customLayout').tiles)
+    .find(([, t]) => t === root.tiles[index])[0]
+
+test('Meta+T card: last after the chosen cards, only with the setting on and at least two tiles', () => {
+    const shown = (env) => {
+        const w = addWindow(env)
+        startDrag(env, w)
+        const ids = st(env, 'layouts').map((l) => l.id)
+        finish(w)
+        return ids
+    }
+    const builtIn = ['columns', 'rows', 'quadrants']
+    assert.deepEqual(shown(customSetup((env) => customRoot(env, THIRDS))), [...builtIn, 'custom'])
+    assert.deepEqual(shown(customSetup((env) => customRoot(env, [[0, 0, 1, 1]]))), builtIn, 'one tile')
+    assert.deepEqual(shown(customSetup(() => null)), builtIn, 'no layout there')
+    assert.deepEqual(shown(customSetup(() => { throw new Error('gone') })), builtIn)
+    assert.deepEqual(shown(setup({ config: { customCard: true } })), builtIn, 'before Plasma 6.4: no rootTile')
+    let asked = 0
+    assert.deepEqual(shown(customSetup(() => { asked++ }, { customCard: false })), builtIn)
+    assert.equal(asked, 0, 'off: the layout is not even read')
+})
+
+test('Meta+T card: a drop puts the window in that tile with Tile.manage, activated, and starts nothing else', () => {
+    let root
+    const env = customSetup((e) => root || (root = customRoot(e, THIRDS, { padding: 8 })),
+        { snapAssist: true, autoSwap: true, snapGroups: true, highlightDelay: 0 })
+    const w = addWindow(env)
+    addWindow(env)
+    startDrag(env, w)
+    w.x = 700
+    hoverShown(env, overZone(env.rt, 3, customZone(env, root, 1)))
+    assert.equal(st(env, 'highlightedLayout'), 3)
+    assert.notEqual(st(env, 'overlayZone'), '')
+    const r = env.rt.get('zoneRect')(st(env, 'highlightedZone'))
+    assert.deepEqual([r.x, r.y, r.width, r.height], [484, 8, 952, 1064], 'the preview leaves the gap out')
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.manages, [{ zone: 'custom1', window: w }])
+    assert.deepEqual(env.calls, [], 'no quick-tile slot')
+    assert.equal(w.tile, root.tiles[1])
+    assert.equal(env.Workspace._active, w)
+    assert.equal(st(env, 'snapWindow'), null, 'no snap for Snap Assist or auto swap')
+    assert.equal(env.timers.assist.running, false)
+    assert.equal(st(env, 'pendingCustomTile'), null)
+})
+
+test('Meta+T card: a tile deleted before the commit, a refused window or a stale listing', () => {
+    const drop = (prepare) => {
+        let root
+        const env = customSetup((e) => root || (root = customRoot(e, THIRDS)))
+        const w = addWindow(env)
+        startDrag(env, w)
+        w.x = 700
+        hoverShown(env, overZone(env.rt, 3, customZone(env, root, 2)))
+        finish(w)
+        prepare(root.tiles[2], w)
+        fireCommit(env)
+        return { env, w, tile: root.tiles[2] }
+    }
+    const gone = drop((t) => { for (const k of Object.keys(t)) delete t[k] })
+    assert.deepEqual([gone.env.manages, gone.env.calls, gone.w.tile], [[], [], null])
+    const kept = drop((t, w) => { w.ruleKeepsMaximized = true })
+    assert.deepEqual([kept.tile.windows, kept.w.tile], [[], null], 'no listing left behind')
+    const stale = drop((t, w) => { t.windows = [w] })
+    assert.equal(stale.w.tile, stale.tile, 'a listed but untiled window is tiled all the same')
+})
+
+test('Meta+T card: read for the monitor and the desktop dragged on', () => {
+    const env = customSetup((e, screen, desktop) => (screen.name === 'A'
+        ? customRoot(e, desktop === D1 ? THIRDS : THIRDS.slice(0, 2)) : null), {}, { screens: twoScreens() })
+    const w = addWindow(env)
+    startDrag(env, w)
+    const tiles = () => (st(env, 'customLayout') ? st(env, 'customLayout').card.zones.length : 0)
+    assert.equal(tiles(), 3)
+    const wide = st(env, 'fittedW')
+    env.Workspace.currentDesktop = D2
+    env.Workspace.currentDesktopChanged.emit(D1, D2, null)
+    assert.equal(tiles(), 2, 'another desktop')
+    env.Workspace.cursorPos = { x: 2500, y: 600 }
+    env.rt.onTick()
+    assert.equal(tiles(), 0, 'another monitor, without a layout')
+    assert.equal(wide - st(env, 'fittedW'), st(env, 'cardW') + 10 + 11, 'the popup is a card and the divider narrower')
+})
+
+test('Meta+T card: a floating tile over the lit one is picked at once, and left only 6 px clear of it', () => {
+    let root
+    const env = customSetup((e) => root || (root = customRoot(e,
+        [[0, 0, 1, 1], [0.3, 0.3, 0.2, 0.15]], { floating: true })))
+    const w = addWindow(env)
+    startDrag(env, w)
+    const [below, above] = [customZone(env, root, 0), customZone(env, root, 1)]
+    const on = overZone(env.rt, 3, above)
+    const halfW = 0.1 * st(env, 'cardW')
+    const at = (dx) => {
+        env.Workspace.cursorPos = { x: on.x + dx, y: on.y }
+        env.rt.onTick()
+        return st(env, 'highlightedZone')
+    }
+    hoverShown(env, { x: on.x - halfW - 20, y: on.y })
+    assert.equal(st(env, 'highlightedZone'), below)
+    assert.equal(at(1 - halfW), above, 'the small tile on top')
+    assert.equal(at(-halfW - 3), above, 'a trembling hand keeps it')
+    assert.equal(at(-halfW - 7), below)
+})
+
+test('Meta+T card: size-aware zones measure its tiles as KWin fills them', () => {
+    let root
+    const env = customSetup((e) => root || (root = customRoot(e, THIRDS, { padding: 40 })), { sizeAwareZones: true })
+    const w = withMinSize(addWindow(env), 900, 300)
+    startDrag(env, w)
+    assert.deepEqual(st(env, 'unfitZones').filter((z) => /^tile/.test(z)).map((z) => st(env, 'customLayout').tiles[z]),
+        [root.tiles[0], root.tiles[2]], 'the 920 px middle one fits')
+    finish(w)
+    const wide = withMinSize(addWindow(env), 940, 300)
+    startDrag(env, wide)
+    assert.equal(st(env, 'unfitZones').filter((z) => /^tile/.test(z)).length, 3, '960 px less the gaps is too narrow')
+    hoverShown(env, overZone(env.rt, 3, customZone(env, root, 1)))
+    assert.equal(st(env, 'highlightedZone'), '')
 })

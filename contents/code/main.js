@@ -3,8 +3,8 @@
 // Types: JSDoc comments, checked by tests/typecheck.mjs (KWin ignores them).
 /** @typedef {{x: number, y: number, width: number, height: number}} Rect */
 /** @typedef {{fx: number, fy: number, fw: number, fh: number}} FracRect */
-/** @typedef {{id: string}} ZoneDef */
-/** @typedef {{id: string, zones: ZoneDef[]}} LayoutDef */
+/** @typedef {{id: string, frac?: FracRect, floating?: boolean}} ZoneDef */
+/** @typedef {{id: string, zones: ZoneDef[], apart?: boolean}} LayoutDef */
 /** @typedef {{layout: number, zone: string}} ZoneHit */
 /**
  * The KWin Window properties Snap Assist reads. A missing one counts as failing.
@@ -16,14 +16,16 @@
 /** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
 /**
  * The parts of a KWin Tile read here: its Q_PROPERTYs (docs/kwin-notes.md).
- * Only custom (Meta+T) tiles have layoutDirection.
- * @typedef {{relativeGeometry?: Rect | null, parent?: Tile | null,
- *     tiles?: (Tile | null)[] | null, layoutDirection?: number}} Tile
+ * Only custom (Meta+T) tiles have layoutDirection (0: floating).
+ * @typedef {{relativeGeometry?: Rect | null, absoluteGeometry?: Rect | null,
+ *     padding?: number, parent?: Tile | null, tiles?: (Tile | null)[] | null,
+ *     layoutDirection?: number}} Tile
  */
 
 // The layout cards the popup can show, KZones-style. Each card is one
 // diagram; hovering one of its zones snaps the window to that zone. Every
-// zone is one of KWin's eight quick tiles, and a card's zones never overlap
+// zone here is one of KWin's eight quick tiles (customLayoutOf makes the card
+// of the user's Meta+T layout), and a card's zones never overlap
 // and together cover the screen. Zone geometry is resolved live from the
 // current KWin tile-grid splits (hSplit/vSplit) via zoneRectFrac, never from
 // static percentages, so the diagrams and the overlay track the real grid
@@ -207,6 +209,60 @@ function cardSize(areaW, areaH, maxH) {
     return { width: Math.round(w), height: Math.round(h) };
 }
 
+// The card of the user's own Meta+T layout, from KWin's root tile of it, and
+// its tiles by zone id; null with fewer than two tiles. Its zones carry
+// their own shape (frac) and are listed topmost first, the order a hit
+// tests them in: KWin draws a later tile over an earlier one, and floating
+// tiles can overlap. `apart`: a divider sets the card off from the others.
+/**
+ * @param {Tile | null} root
+ * @returns {{card: LayoutDef, tiles: Object<string, Tile>} | null}
+ */
+function customLayoutOf(root) {
+    /** @type {ZoneDef[]} */
+    var zones = [];
+    /** @type {Object<string, Tile>} */
+    var tiles = {};
+    /** @type {function(Tile | null): void} */
+    var collect = function (parent) {
+        var kids = parent && parent.tiles || [];
+        for (var i = 0; i < kids.length; i++) {
+            var tile = kids[i];
+            var g = tile && tile.relativeGeometry;
+            if (!tile || !g) continue;
+            if (tile.tiles && tile.tiles.length > 0) {
+                collect(tile);
+                continue;
+            }
+            var id = "tile" + zones.length;
+            tiles[id] = tile;
+            zones.unshift({ id: id, frac: { fx: g.x, fy: g.y, fw: g.width, fh: g.height },
+                floating: !!parent && parent.layoutDirection === 0 });
+        }
+    };
+    collect(root);
+    return zones.length < 2 ? null : { card: { id: "custom", zones: zones, apart: true }, tiles: tiles };
+}
+
+// Where KWin puts a window in a tile (Tile::windowGeometry, which scripts
+// can't read): the tile less its padding, whole at the work area's edges and
+// half between tiles. Quick tiles have none.
+/**
+ * @param {Tile} tile
+ * @returns {Rect | null}
+ */
+function tileWindowRect(tile) {
+    var g = tile.absoluteGeometry;
+    var f = tile.relativeGeometry;
+    if (!g || !f) return null;
+    var pad = tile.padding || 0;
+    var left = f.x > 0 ? pad / 2 : pad;
+    var top = f.y > 0 ? pad / 2 : pad;
+    var right = f.x + f.width < 1 ? pad / 2 : pad;
+    var bottom = f.y + f.height < 1 ? pad / 2 : pad;
+    return { x: g.x + left, y: g.y + top, width: g.width - left - right, height: g.height - top - bottom };
+}
+
 // Columns and rows of the card grid. Cards keep their size; as many as fit
 // the area (less `chrome`, the popup's frame, padding and side margin) go in
 // one row, and when they do not all fit the rows are balanced (7 cards that
@@ -226,23 +282,57 @@ function cardGrid(count, areaWidth, cardW, gap, chrome) {
     return { cols: Math.ceil(n / rows), rows: rows };
 }
 
+// The divider before a card set apart (LayoutDef.apart, always the last
+// one): a line this wide, with the cards' usual gap on both sides.
+/** @type {number} */
+var DIVIDER_W = 1;
+
+// The room the divider adds to the row of the last card: none when no card
+// is set apart, or when it starts a row of its own.
+/**
+ * @param {LayoutDef[]} layouts
+ * @param {number} cols
+ * @param {number} gap
+ * @returns {number}
+ */
+function dividerRoom(layouts, cols, gap) {
+    var last = layouts.length - 1;
+    return last >= 0 && layouts[last].apart && last % cols > 0 ? gap + DIVIDER_W : 0;
+}
+
+// Width of the card grid: its widest row. A divider counts only in a full
+// last row; in a shorter one it takes less than the card missing there.
+/**
+ * @param {LayoutDef[]} layouts
+ * @param {number} cols
+ * @param {number} cardW
+ * @param {number} gap
+ * @returns {number}
+ */
+function gridWidth(layouts, cols, cardW, gap) {
+    return cols * (cardW + gap) - gap + (layouts.length % cols === 0 ? dividerRoom(layouts, cols, gap) : 0);
+}
+
 // Offset of a card within the card grid. The single source of card
 // positions: drawing and hit-testing both use it, so they cannot disagree.
-// A shorter last row is centred.
+// A row narrower than the grid is centred.
 /**
+ * @param {LayoutDef[]} layouts
  * @param {number} index
- * @param {number} count
  * @param {number} cols
  * @param {number} cardW
  * @param {number} cardH
  * @param {number} gap
  * @returns {{x: number, y: number}}
  */
-function cardOrigin(index, count, cols, cardW, cardH, gap) {
+function cardOrigin(layouts, index, cols, cardW, cardH, gap) {
     var row = Math.floor(index / cols);
-    var inRow = Math.min(cols, count - row * cols);
+    var inRow = Math.min(cols, layouts.length - row * cols);
+    var divider = (row + 1) * cols >= layouts.length ? dividerRoom(layouts, cols, gap) : 0;
+    var rowW = inRow * (cardW + gap) - gap + divider;
     return {
-        x: (index % cols) * (cardW + gap) + (cols - inRow) * (cardW + gap) / 2,
+        x: Math.round((gridWidth(layouts, cols, cardW, gap) - rowW) / 2) + (index % cols) * (cardW + gap)
+            + (index === layouts.length - 1 ? divider : 0),
         y: row * (cardH + gap)
     };
 }
@@ -265,7 +355,19 @@ function clampNumber(value, fallback, lo, hi) {
     return Math.min(Math.max(n, lo), hi);
 }
 
-// Screen-area fractions of a zone given the current grid splits.
+// Screen-area fractions of a card's zone: its own shape (a Meta+T tile), or
+// its quick tile's given the current grid splits.
+/**
+ * @param {ZoneDef} zone
+ * @param {number} hs
+ * @param {number} vs
+ * @returns {FracRect}
+ */
+function zoneFrac(zone, hs, vs) {
+    return zone.frac || zoneRectFrac(zone.id, hs, vs);
+}
+
+// Screen-area fractions of a quick-tile zone given the current grid splits.
 /**
  * @param {string} zoneId
  * @param {number} hs
@@ -286,7 +388,7 @@ function zoneRectFrac(zoneId, hs, vs) {
     }
 }
 
-// KWin slot that applies a zone.
+// KWin slot that applies a quick-tile zone; "" for any other.
 /**
  * @param {string} zoneId
  * @returns {string}
@@ -315,8 +417,9 @@ function zoneSlot(zoneId) {
  * @returns {Rect}
  */
 function zoneRectInPopup(layouts, layoutIndex, zoneId, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
-    var o = cardOrigin(layoutIndex, layouts.length, cols, cardW, cardH, gap);
-    var f = zoneRectFrac(zoneId, hs, vs);
+    var o = cardOrigin(layouts, layoutIndex, cols, cardW, cardH, gap);
+    var zone = layouts[layoutIndex].zones.find(function (z) { return z.id === zoneId; });
+    var f = zoneFrac(zone || { id: "" }, hs, vs);
     var cardX = popupX + pad + o.x;
     var cardY = popupY + pad + o.y;
     return {
@@ -384,7 +487,8 @@ function quickTilesOf(tile) {
 
 // The card and zone under the given position, or null: cards in index
 // order, each card's zones in its own order. The same zone id can be on
-// several cards; the card says which one is lit.
+// several cards; the card says which one is lit. A skipped zone still covers
+// what lies under it (floating Meta+T tiles).
 /**
  * @param {LayoutDef[]} layouts
  * @param {number} cols
@@ -405,10 +509,9 @@ function hitTestZones(layouts, cols, posX, posY, popupX, popupY, cardW, cardH, g
     for (var li = 0; li < layouts.length; li++) {
         var zones = layouts[li].zones;
         for (var zi = 0; zi < zones.length; zi++) {
-            if (skip && skip.indexOf(zones[zi].id) >= 0) continue;
             var r = zoneRectInPopup(layouts, li, zones[zi].id, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs);
             if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
-                return { layout: li, zone: zones[zi].id };
+                return skip && skip.indexOf(zones[zi].id) >= 0 ? null : { layout: li, zone: zones[zi].id };
             }
         }
     }

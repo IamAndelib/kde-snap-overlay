@@ -12,7 +12,9 @@ Item {
         return brightness === Kirigami.ColorUtils.Light ? "light" : "dark";
     }
 
-    property var buttonColor: getBorderColor(Kirigami.Theme.backgroundColor)
+    property var panelColor: Kirigami.Theme.backgroundColor
+
+    property var buttonColor: getBorderColor(panelColor)
 
     property var accentColor: Kirigami.Theme.hoverColor
 

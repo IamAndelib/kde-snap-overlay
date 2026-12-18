@@ -34,6 +34,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `layoutSlot5`        | 7       | 0–7 | The 5th card |
 | `layoutSlot6`        | 7       | 0–7 | The 6th card |
 | `layoutSlot7`        | 7       | 0–7 | The 7th card |
+| `customCard`         | false   | — | Show your Meta+T layout: adds KDE's own tiling layout, the one you edit with Meta+T, as the last card (see Your Meta+T layout) |
 | `activationDistance` | 150     | 100–400 | Band below the top edge (px) in which the popup appears |
 | `topGap`             | 25      | 0–(activationDistance−84−frame) | Resting offset between the top edge and the popup panel. The maximum keeps the whole card row inside the trigger band: 84 px of cards (at their smallest) and padding plus the theme's dialog frame (4 px with Breeze, so 62 by default) |
 | `showDistance`       | 75      | topGap+10–activationDistance−10 | Cursor distance from the top edge below which the popup fully drops (beyond it, only the peek sliver shows). Default matches KZones' trigger distance |
@@ -52,7 +53,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 
 ### Layout cards
 
-The popup shows up to seven cards, left to right in the order you choose: on the settings page, the drop-downs *1st card* to *7th card*, top to bottom, are the popup's cards from left to right (the `layoutSlot1`…`layoutSlot7` keys). By default they are columns, rows and quadrants, then None. The 1st position always has a card (it offers no None); in the others None is the last choice. A None position is skipped and the cards close up; a card chosen twice is shown once, at its first position. Every zone on every card is one of KWin's eight quick tiles, so a drop snaps exactly as KWin's own tiling does.
+The popup shows up to seven cards, left to right in the order you choose: on the settings page, the drop-downs *1st card* to *7th card*, top to bottom, are the popup's cards from left to right (the `layoutSlot1`…`layoutSlot7` keys). By default they are columns, rows and quadrants, then None. The 1st position always has a card (it offers no None); in the others None is the last choice. A None position is skipped and the cards close up; a card chosen twice is shown once, at its first position. Every zone on these cards is one of KWin's eight quick tiles, so a drop snaps exactly as KWin's own tiling does.
 
 ```
 columns    rows       quadrants  left half
@@ -75,6 +76,14 @@ Every card has the shape of the monitor you are dragging on (without its panels)
 Seven cards on a wide screen sit in one row. On a screen too narrow for that, the cards wrap into balanced rows (seven cards that fit six per row become 4 + 3), the popup stays centred, and a shorter last row is centred too. While you drag, the trigger band includes the popup itself, so the second row stays reachable.
 
 If `topGap` is raised too high it is clamped so the popup's card row always lands inside the trigger band. Sideways, the band always contains the whole popup, whatever `activationMargin` is.
+
+### Your Meta+T layout
+
+Off by default. Tick *Show your Meta+T layout* under *7th card* (or set `customCard` to `true`) and the popup gets one more card, after a thin line: the tiling layout you made with KDE's own editor (**Meta+T**). It shows the layout as it is: any number of columns and rows, tiles inside tiles, and floating tiles.
+
+- **Which layout.** KWin (Plasma 6.4 or later) keeps one for every monitor and virtual desktop, and the card shows the one where you are dragging. A layout you never edited is KWin's own 25 / 50 / 25. With fewer than two tiles there is no card.
+- **Dropping.** The window lands in that tile just as with KWin's Shift-drop, with the gaps you set in the editor; the preview shows exactly where. Floating tiles are outlined, and where tiles overlap you pick the one on top.
+- **With the other options.** Size-aware zones dims these tiles too. Snap Assist, auto swap and snap groups are for the other cards' zones only.
 
 ## Snap Assist
 

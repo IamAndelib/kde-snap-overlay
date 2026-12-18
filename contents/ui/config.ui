@@ -279,6 +279,12 @@
              </item>
             </widget>
            </item>
+           <item row="7" column="0" colspan="2">
+            <widget class="QCheckBox" name="kcfg_customCard">
+             <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Adds your KDE tiling layout to the popup. Press Meta+T to edit it.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+             <property name="text"><string>Show your Meta+T layout</string></property>
+            </widget>
+           </item>
           </layout>
          </item>
         </layout>

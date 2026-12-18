@@ -11,7 +11,7 @@ const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
     '\nreturn { LAYOUTS, ZONE_IDS, zoneSlot, zoneRectFrac, SLOT_KEYS, SLOT_DEFAULTS, slotLayouts, cardSize, cardGrid, cardOrigin,' +
-    ' zoneRectInPopup, hitTestZones }')()
+    ' zoneRectInPopup, hitTestZones, zoneFrac, customLayoutOf, tileWindowRect, gridWidth, dividerRoom }')()
 
 const ids = (layouts) => layouts.map((l) => l.id)
 
@@ -116,7 +116,7 @@ test('cardGrid: never below one column', () => {
 })
 
 test('cardOrigin: rows and a centred last row', () => {
-    const o = (i) => Logic.cardOrigin(i, 7, 4, 130, 70, 10)
+    const o = (i) => Logic.cardOrigin(Logic.LAYOUTS, i, 4, 130, 70, 10)
     assert.deepEqual(o(0), { x: 0, y: 0 })
     assert.deepEqual(o(3), { x: 420, y: 0 })
     assert.deepEqual(o(4), { x: 70, y: 80 })
@@ -163,8 +163,8 @@ const M = [130, 70, 10, 14]
 // Centre of a zone on a card, the popup's card area starting at (px, py).
 function zoneCentre(layouts, li, zoneId, cols, px, py, hs = 0.5, vs = 0.5) {
     const [cardW, cardH, gap, pad] = M
-    const o = Logic.cardOrigin(li, layouts.length, cols, cardW, cardH, gap)
-    const f = Logic.zoneRectFrac(zoneId, hs, vs)
+    const o = Logic.cardOrigin(layouts, li, cols, cardW, cardH, gap)
+    const f = Logic.zoneFrac(layouts[li].zones.find((z) => z.id === zoneId), hs, vs)
     return [px + pad + o.x + (f.fx + f.fw / 2) * cardW, py + pad + o.y + (f.fy + f.fh / 2) * cardH]
 }
 const hit = (layouts, cols, [x, y], px = 0, py = 0) =>
@@ -211,7 +211,7 @@ test('zoneRectInPopup matches cardOrigin', () => {
     const [cardW, cardH, gap, pad] = M
     const [hs, vs] = [0.3, 0.6]
     for (let li = 0; li < layouts.length; li++) {
-        const o = Logic.cardOrigin(li, layouts.length, 4, cardW, cardH, gap)
+        const o = Logic.cardOrigin(layouts, li, 4, cardW, cardH, gap)
         for (const z of layouts[li].zones) {
             const f = Logic.zoneRectFrac(z.id, hs, vs)
             assert.deepEqual(Logic.zoneRectInPopup(layouts, li, z.id, 4, 100, 50, cardW, cardH, gap, pad, hs, vs), {
@@ -223,6 +223,101 @@ test('zoneRectInPopup matches cardOrigin', () => {
     const three = Logic.slotLayouts([])
     assert.deepEqual(Logic.zoneRectInPopup(three, 2, 'topRight', 3, 0, 0, cardW, cardH, gap, pad, 0.5, 0.5),
         { x: 14 + 280 + 65, y: 14, width: 65, height: 35 })
+})
+
+// A KWin tile tree: [direction, ...children], a leaf [x, y, w, h]; the root
+// has no parent and KWin's tiles list only what they hold. Directions:
+// 0 floating, 1 horizontal, 2 vertical (Tile::LayoutDirection).
+const F = 0, H = 1, V = 2
+function tree(spec, area = { x: 0, y: 0, width: 1920, height: 1080 }, padding = 0) {
+    const leaf = typeof spec[1] === 'number'
+    const tile = { padding, tiles: leaf ? [] : spec.slice(1).map((s) => tree(s, area, padding)),
+        layoutDirection: leaf ? F : spec[0] }
+    const [x, y, width, height] = leaf ? spec : [0, 0, 1, 1]
+    tile.relativeGeometry = { x, y, width, height }
+    tile.absoluteGeometry = { x: area.x + x * area.width, y: area.y + y * area.height,
+        width: width * area.width, height: height * area.height }
+    return tile
+}
+// Three zones: the floating one lies over the other two.
+const floatingTree = () => tree([F, [0, 0, 0.5, 1], [0.5, 0, 0.5, 1], [0.25, 0.25, 0.5, 0.5]])
+const withCustom = (cards, root) => cards.concat([Logic.customLayoutOf(root).card])
+
+test('customLayoutOf: KWin\'s 25/50/25 and nested tiles become one card, each zone with its tile', () => {
+    const thirds = Logic.customLayoutOf(tree([H, [0, 0, 0.25, 1], [0.25, 0, 0.5, 1], [0.75, 0, 0.25, 1]]))
+    assert.deepEqual(thirds.card.zones.map((z) => [z.frac.fx, z.frac.fw, z.floating]),
+        [[0.75, 0.25, false], [0.25, 0.5, false], [0, 0.25, false]])
+    assert.equal(thirds.card.apart, true)
+    // A column, then one split in rows whose lower one is split in columns.
+    const root = tree([H, [0, 0, 0.5, 1], [V, [0.5, 0, 0.5, 0.5], [H, [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5]]]])
+    const nested = Logic.customLayoutOf(root)
+    assert.equal(nested.card.zones.length, 4, 'only the tiles windows go in, not the layouts holding them')
+    assert.equal(new Set(nested.card.zones.map((z) => z.id)).size, 4)
+    for (const z of nested.card.zones) {
+        const g = nested.tiles[z.id].relativeGeometry
+        assert.deepEqual(z.frac, { fx: g.x, fy: g.y, fw: g.width, fh: g.height }, z.id + ' is its own tile')
+        assert.equal(Logic.zoneSlot(z.id), '', 'no quick-tile zone')
+    }
+    assert.equal(nested.tiles[nested.card.zones[0].id], root.tiles[1].tiles[1].tiles[1])
+})
+
+test('customLayoutOf: no card for fewer than two tiles; tiles gone or without geometry are left out', () => {
+    assert.equal(Logic.customLayoutOf(null), null)
+    assert.equal(Logic.customLayoutOf(tree([H])), null, 'every tile deleted')
+    assert.equal(Logic.customLayoutOf(tree([H, [0, 0, 1, 1]])), null, 'one tile')
+    const root = tree([H, [0, 0, 0.3, 1], [0.3, 0, 0.3, 1], [0.6, 0, 0.4, 1]])
+    root.tiles[1] = null
+    assert.equal(Logic.customLayoutOf(root).card.zones.length, 2)
+    root.tiles[2] = {}
+    assert.equal(Logic.customLayoutOf(root), null)
+})
+
+test('floating tiles: marked, and the topmost one is hit where they overlap', () => {
+    const layouts = withCustom(Logic.slotLayouts([]), floatingTree())
+    assert.deepEqual(layouts[3].zones.map((z) => z.floating), [true, true, true])
+    const at = (fx, fy, skip) => {
+        const o = Logic.cardOrigin(layouts, 3, 4, 130, 70, 10)
+        const found = Logic.hitTestZones(layouts, 4, 14 + o.x + fx * 130, 14 + o.y + fy * 70, 0, 0, ...M, 0.5, 0.5, skip)
+        return found && [found.layout, layouts[3].zones.find((z) => z.id === found.zone).frac.fx]
+    }
+    assert.deepEqual(at(0.3, 0.5), [3, 0.25], 'the one on top, not the left half')
+    assert.deepEqual(at(0.6, 0.5), [3, 0.25])
+    assert.deepEqual(at(0.1, 0.5), [3, 0])
+    assert.deepEqual(at(0.9, 0.1), [3, 0.5])
+    assert.equal(at(0.3, 0.5, [layouts[3].zones[0].id]), null, 'a dimmed tile on top still covers the one below')
+})
+
+test('tileWindowRect: the tile less its padding, whole at the screen edges, half between tiles', () => {
+    const area = { x: 100, y: 50, width: 1000, height: 800 }
+    const root = tree([H, [0, 0, 0.25, 1], [V, [0.25, 0, 0.75, 0.5], [0.25, 0.5, 0.75, 0.5]]], area, 20)
+    assert.deepEqual(Logic.tileWindowRect(root.tiles[0]), { x: 120, y: 70, width: 220, height: 760 })
+    assert.deepEqual(Logic.tileWindowRect(root.tiles[1].tiles[0]), { x: 360, y: 70, width: 720, height: 370 })
+    assert.deepEqual(Logic.tileWindowRect(root.tiles[1].tiles[1]), { x: 360, y: 460, width: 720, height: 370 })
+    assert.deepEqual(Logic.tileWindowRect(tree([0, 0.5, 1, 0.5], area)), { x: 100, y: 450, width: 1000, height: 400 })
+    assert.equal(Logic.tileWindowRect({}), null, 'deleted')
+})
+
+test('divider: 10 px each side of the line, only beside another card; the grid grows only as far as it must', () => {
+    const custom = withCustom(Logic.slotLayouts([]), floatingTree())
+    const x = (layouts, i, cols) => Logic.cardOrigin(layouts, i, cols, 130, 70, 10).x
+    const width = (layouts, cols) => Logic.gridWidth(layouts, cols, 130, 10)
+    // One row: the cards before it stay where they are.
+    assert.deepEqual([0, 1, 2, 3].map((i) => x(custom, i, 4)), [0, 140, 280, 420 + 11])
+    assert.equal(width(custom, 4), 4 * 130 + 3 * 10 + 11)
+    assert.equal(width(Logic.slotLayouts([]), 3), 3 * 130 + 2 * 10, 'no Meta+T card, no room for a line')
+    // On a full second row: that row sets the width, the first is centred.
+    assert.deepEqual([0, 1, 2, 3].map((i) => x(custom, i, 2)), [6, 146, 0, 140 + 11])
+    assert.equal(width(custom, 2), 2 * 130 + 10 + 11)
+    // In a shorter last row the line takes no more width.
+    const eight = withCustom(Logic.LAYOUTS, floatingTree())
+    assert.equal(width(eight, 5), 5 * 130 + 4 * 10)
+    assert.equal(x(eight, 7, 5) - x(eight, 6, 5), 140 + 11)
+    assert.equal(x(eight, 5, 5), Math.round((690 - (3 * 130 + 2 * 10 + 11)) / 2), 'centred with its line')
+    // Starting a row, or alone in a column: no line, the usual place.
+    assert.equal(Logic.dividerRoom(custom, 3, 10), 0)
+    assert.equal(x(custom, 3, 3), 140)
+    assert.equal(Logic.dividerRoom(custom, 1, 10), 0)
+    assert.deepEqual([width(custom, 1), x(custom, 3, 1)], [130, 0])
 })
 
 // Selector.qml's own bindings (the card delegate's origin, x, y and
@@ -247,6 +342,8 @@ function selectorScope(layouts, cols, { highlightedLayout = -1, highlightedZone 
     const [cardW, cardH, gap, pad] = M
     const selector = { layouts, cols, cardW, cardH, gap, pad, extraTop, extraLeft, highlightedLayout, highlightedZone }
     selector.rows = evalIn({ selector }, binding('rows'))
+    const body = /function cardOrigin\(index\) \{([^}]*)\}/.exec(selectorQml)[1]
+    selector.cardOrigin = new Function('Logic', 'selector', `with (selector) { return function (index) {${body}} }`)(Logic, selector)
     return { selector }
 }
 function delegate(scope, index) {
@@ -259,7 +356,7 @@ test('Selector draws every card where the hit test finds it (cardOrigin, centred
     const layouts = Logic.LAYOUTS
     const scope = selectorScope(layouts, 4, { extraTop: 3, extraLeft: 2 })
     for (let li = 0; li < layouts.length; li++) {
-        const o = Logic.cardOrigin(li, layouts.length, 4, 130, 70, 10)
+        const o = Logic.cardOrigin(layouts, li, 4, 130, 70, 10)
         const d = delegate(scope, li)
         assert.deepEqual([d.x, d.y], [14 + 2 + o.x, 14 + 3 + o.y], `card ${li}`)
         // The card's own zones are hit where the card is drawn.
@@ -270,6 +367,23 @@ test('Selector draws every card where the hit test finds it (cardOrigin, centred
         }
     }
     assert.deepEqual([delegate(scope, 4).x, delegate(scope, 4).y], [14 + 2 + 70, 14 + 3 + 80])
+})
+
+test('Selector draws the Meta+T card where the hit test finds it, with the divider before it', () => {
+    const layouts = withCustom(Logic.slotLayouts([]), floatingTree())
+    for (const cols of [4, 2, 3]) {
+        const scope = selectorScope(layouts, cols, { extraTop: 3, extraLeft: 2 })
+        const d = delegate(scope, 3)
+        for (const z of layouts[3].zones) {
+            const p = [d.x - 2 + (z.frac.fx + z.frac.fw / 2) * 130, d.y - 3 + z.frac.fy * 70 + 4]
+            assert.deepEqual(hit(layouts, cols, p), { layout: 3, zone: z.id }, `${cols} per row, ${z.id}`)
+        }
+        assert.ok(d.x - 2 + 130 + 14 <= evalIn(scope, binding('implicitWidth')), `${cols} per row: inside the popup`)
+    }
+    const block = selectorQml.slice(selectorQml.lastIndexOf('    Rectangle {'))
+    assert.match(block, /visible: Logic\.dividerRoom\(selector\.layouts, selector\.cols, selector\.gap\) > 0/)
+    assert.match(block, /x: selector\.pad \+ selector\.extraLeft \+ origin\.x - selector\.gap - width/)
+    assert.match(block, /width: Logic\.DIVIDER_W/)
 })
 
 test('Selector size follows the grid: one row of three by default, rows when wrapped', () => {
