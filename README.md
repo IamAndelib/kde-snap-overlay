@@ -25,7 +25,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | --- | --- |
 | 🧩 **KWin's own tiling** | Every drop is KWin's native quick tiling, so windows stick together and resize their neighbours exactly as with Plasma's edge tiling. |
 | 🎨 **Looks like Plasma** | A real Plasma dialog in your theme and accent colour, with blur behind it. Light, dark, any accent. |
-| 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
+| 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops. The cards take the shape of the monitor you're on: wide on an ultrawide, tall on a portrait one. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
 | ✨ **Optional extras** | Your Meta+T layout as a card, Snap Assist, snap groups, auto swap and size-aware zones. Each is off until you turn it on. |
 
@@ -40,6 +40,14 @@ Drag any window toward the top of the screen and a popup of layouts slides down.
 Columns, rows and quadrants by default, plus four layouts of one half and two quarters. Show up to seven, in any order. On a narrow screen they wrap into rows.
 
 <p align="center"><img src="screenshots/layouts.png" width="900" alt="The popup with all seven layout cards, the left half of the screen lit as a preview"></p>
+
+### Your Meta+T layout <sup>opt in</sup>
+
+Want three rows on a portrait monitor, or a wide column with two tiles beside it? Draw it once in KDE's own tiling editor (**Meta+T**), tick *Show your Meta+T layout*, and it's the last card in the popup. Each monitor and virtual desktop shows its own layout, and windows land with the gaps you set. Needs Plasma 6.4 or later.
+
+<p align="center"><img src="screenshots/meta-t.gif" width="900" alt="The popup's last card shows a wide column and two tiles beside it; Konsole drops into the lower tile and Kate into the wide column, next to Dolphin"></p>
+
+Floating tiles work too. Where they're stacked, the card draws them apart so each is easy to hit, and a window dropped in the back one stays behind those in front. Snap Assist, auto swap and snap groups only work with the other cards.
 
 ### Snap Assist <sup>opt in</sup>
 
@@ -64,10 +72,6 @@ Bring up one snapped window (a click, its taskbar entry, Alt+Tab) and the window
 ### Size-aware zones <sup>opt in</sup>
 
 Some apps can't shrink below a certain size, and KWin tiles them anyway, so they spill over their neighbour. Tick *Dim the zones a window is too big for* and, while you drag such a window, the zones it can't fit are dimmed and can't be picked. In Snap Assist its card is marked *Oversized* where it doesn't fit, and you can still drag it onto a zone that's big enough. Auto swap has a matching option: *Don't swap a window into a zone too small for it*.
-
-### Your Meta+T layout <sup>opt in</sup>
-
-Tick *Show your Meta+T layout* and the popup gets one more card: the tiling layout you made with KDE's own editor (Meta+T), with any columns, rows and floating tiles in it. It follows the monitor and virtual desktop you drag on, and windows land with your gaps. Floating tiles stacked on each other are drawn apart so each is easy to hit, and a window dropped in the back one stays behind those in front. Press Meta+T to change it. Snap Assist, auto swap and snap groups only work with the other cards.
 
 ### A settings page
 

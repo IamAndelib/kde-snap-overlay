@@ -128,10 +128,12 @@ def titlebar(sb, cls):
 
 
 class Recorder:
-    """Grabs frames on a thread until stopped; gif() writes the animation."""
+    """Grabs frames on a thread until stopped (20 a second at most); gif()
+    writes the animation. A raw frame is 8 MB, so they go on disk
+    (/var/tmp), not in a /tmp that lives in memory."""
 
     def __init__(self, sb):
-        self.sb, self.dir = sb, Path(tempfile.mkdtemp(prefix="kso-media-"))
+        self.sb, self.dir = sb, Path(tempfile.mkdtemp(prefix="kso-media-", dir="/var/tmp"))
         self.frames, self.stop_flag = [], False
 
     def __enter__(self):
@@ -146,10 +148,13 @@ class Recorder:
             path = self.dir / ("%05d.raw" % len(self.frames))
             path.write_bytes(raw)
             self.frames.append((t, path, w, h, stride, fmt))
+            time.sleep(max(0.05 - (time.time() - t), 0))
 
-    def __exit__(self, *exc):
+    def __exit__(self, exc_type, *exc):
         self.stop_flag = True
         self.thread.join()
+        if exc_type:
+            shutil.rmtree(self.dir, ignore_errors=True)
 
     def gif(self, name, crop=None, width=1280, fps=15):
         lst = self.dir / "list.txt"
@@ -157,6 +162,7 @@ class Recorder:
         for i, (t, raw, w, h, stride, fmt) in enumerate(self.frames):
             png = raw.with_suffix(".png")
             _write_png(str(png), raw.read_bytes(), w, h, stride, fmt)
+            raw.unlink()
             nxt = self.frames[i + 1][0] if i + 1 < len(self.frames) else t + 0.1
             lines += ["file '%s'" % png, "duration %.3f" % max(nxt - t, 0.02)]
         lines.append("file '%s'" % png)
@@ -200,7 +206,10 @@ def press(sb, down):
 
 def desk(sb):
     launch(sb, ["dolphin", "--new-window"], "dolphin", (180, 150, 980, 640))
-    launch(sb, ["kate", "-n", str(REPO / "contents" / "code" / "main.js")], "kate", (760, 230, 980, 640))
+    # A copy outside the repository: Kate shows the git branch otherwise.
+    code = sb.root / "home" / "Projects" / "main.js"
+    shutil.copy(REPO / "contents" / "code" / "main.js", code)
+    launch(sb, ["kate", "-n", str(code)], "kate", (760, 230, 980, 640))
     launch(sb, ["konsole", "--workdir", str(sb.root / "home")], "konsole", (420, 330, 900, 560))
     sb.pointer.move(1500, 800)
     sb.settle(2.5)  # the launch cursor and Konsole's size label fade
@@ -245,6 +254,39 @@ def scene_layouts():
         time.sleep(1.2)
         still(sb, "layouts")
         press(sb, False)
+
+
+def scene_meta_t():
+    """The Meta+T card: a wide column and two tiles beside it, from KDE's
+    editor. Dolphin is in the upper one; Konsole goes to the lower one, Kate
+    to the wide column."""
+    card = (130, 70)  # the work area's shape, less the panel
+    with MediaSandbox({"customCard": "true"}) as sb:
+        dress(sb)
+        S.set_custom_tiles(sb, S.COLUMNS, [[0, 0, 0.62, 1], [0.62, 0, 0.38, 1]], padding=12)
+        sb.probe("workspace.rootTile(workspace.screens[0], workspace.desktops[0]).tiles[1].split(%d); return 1" % S.ROWS)
+        desk(sb)
+        sb.probe(js_win("dolphin") + " workspace.rootTile(workspace.screens[0], workspace.desktops[0])"
+                 ".tiles[1].tiles[0].manage(c); return 1")
+        sb.settle(0.8)
+        with Recorder(sb) as rec:
+            time.sleep(0.6)
+            at = (1500, 800)
+            for cls, stops in (("konsole", ((0.31, 0.5), (0.81, 0.25), (0.81, 0.75))), ("kate", ((0.31, 0.5),))):
+                at = glide(sb, at, titlebar(sb, cls), 600)
+                press(sb, True)
+                at = glide(sb, at, (960, 320), 450)
+                at = glide(sb, at, (960, 40), 600)
+                time.sleep(0.5)
+                p = S.popup(sb)
+                for fx, fy in stops:
+                    at = glide(sb, at, S.custom_point(p, fx, fy, cards=4, card=card), 500)
+                    time.sleep(0.9)
+                press(sb, False)
+                time.sleep(0.9)
+            glide(sb, at, (1300, 560), 500)
+            time.sleep(1.2)
+        rec.gif("meta-t")
 
 
 def scene_assist():
@@ -298,7 +340,7 @@ def scene_pills():
 def scene_swap():
     """The swap offer: Kate moved onto Dolphin's half, the half it left lit
     with Dolphin's card first, marked with the swap badge."""
-    with MediaSandbox({"snapAssist": "true", "swapOffer": "true"}) as sb:
+    with MediaSandbox({"snapAssist": "true"}) as sb:
         dress(sb)
         desk(sb)
         activate(sb, "dolphin")
@@ -372,7 +414,7 @@ def scene_settings():
               width=int(g["w"]) + 2 * pad)
 
 
-SCENES = {"popup": scene_popup, "layouts": scene_layouts, "snap-assist": scene_assist,
+SCENES = {"popup": scene_popup, "layouts": scene_layouts, "meta-t": scene_meta_t, "snap-assist": scene_assist,
           "pills": scene_pills, "swap": scene_swap, "snap-groups": scene_groups, "settings": scene_settings}
 
 if __name__ == "__main__":
