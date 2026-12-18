@@ -39,10 +39,14 @@ Item {
     // plasmashell pattern), so the window is born at the panel's size. The
     // extra insets go on top/left to cancel the theme frame's heavier
     // bottom/right shadow borders.
-    implicitWidth: selector.cols * selector.cardW + (selector.cols - 1) * selector.gap
+    implicitWidth: Logic.gridWidth(selector.layouts, selector.cols, selector.cardW, selector.gap)
         + 2 * selector.pad + selector.extraLeft
     implicitHeight: selector.rows * selector.cardH + (selector.rows - 1) * selector.gap
         + 2 * selector.pad + selector.extraTop
+
+    function cardOrigin(index) {
+        return Logic.cardOrigin(layouts, index, cols, cardW, cardH, gap)
+    }
 
     Repeater {
         model: selector.layouts
@@ -50,8 +54,7 @@ Item {
         Indicator {
             // Logic.cardOrigin is the one source of card positions: the hit
             // test (Logic.hitTestZones) uses it too, so they never disagree.
-            readonly property var origin: Logic.cardOrigin(index, selector.layouts.length, selector.cols,
-                selector.cardW, selector.cardH, selector.gap)
+            readonly property var origin: selector.cardOrigin(index)
 
             x: selector.pad + selector.extraLeft + origin.x
             y: selector.pad + selector.extraTop + origin.y
@@ -67,5 +70,21 @@ Item {
             hs: selector.hSplit
             vs: selector.vSplit
         }
+    }
+
+    // The divider before a card set apart, half-way to the card before it.
+    Rectangle {
+        readonly property var origin: selector.cardOrigin(selector.layouts.length - 1)
+
+        visible: Logic.dividerRoom(selector.layouts, selector.cols, selector.gap) > 0
+        x: selector.pad + selector.extraLeft + origin.x - selector.gap - width
+        y: selector.pad + selector.extraTop + origin.y
+        width: Logic.DIVIDER_W
+        height: selector.cardH
+        color: colorHelper.getBorderColor(colorHelper.buttonColor)
+    }
+
+    ColorHelper {
+        id: colorHelper
     }
 }

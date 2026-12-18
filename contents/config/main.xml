@@ -45,6 +45,10 @@
             <min>0</min>
             <max>7</max>
         </entry>
+        <entry name="customCard" type="Bool">
+            <label>Show your Meta+T layout (no Snap Assist on this card)</label>
+            <default>false</default>
+        </entry>
         <entry name="activationDistance" type="Int">
             <label>Reveal band height</label>
             <default>150</default>

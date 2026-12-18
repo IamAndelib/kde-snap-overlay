@@ -556,7 +556,8 @@ class Sandbox:
 
     def layout(self, **changes):
         """Reconfigure monitors, e.g. layout(**{"Virtual-1": {"pos": (0, 1080),
-        "scale": 1.5}}) or {"enabled": False}; verified against KWin's view."""
+        "scale": 1.5}}), {"enabled": False} or {"rotate": 90} (0, 90, 180 or
+        270 degrees); verified against KWin's view."""
         args = []
         for name, ch in changes.items():
             spec = name
@@ -566,6 +567,8 @@ class Sandbox:
                 spec += ":x=%d:y=%d" % tuple(ch["pos"])
             if "scale" in ch:
                 spec += ":scale=%s" % ch["scale"]
+            if "rotate" in ch:
+                spec += ":transform=%d" % (ch["rotate"] // 90)
             args.append(spec)
         r = subprocess.run([str(self.outputctl), *args], env=self._env(),
                            capture_output=True, text=True, timeout=10)
@@ -585,6 +588,10 @@ class Sandbox:
                     return False
                 if "scale" in ch and abs(s["scale"] - ch["scale"]) > 0.01:
                     return False
+                if "rotate" in ch:
+                    upright = (self.width > self.height) == (s["geo"]["w"] > s["geo"]["h"])
+                    if upright != (ch["rotate"] % 180 == 0):
+                        return False
             return True
         self._wait(applied, 5, "layout %s" % changes)
         self.settle(0.3)

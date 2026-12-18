@@ -12,17 +12,11 @@ Item {
         return brightness === Kirigami.ColorUtils.Light ? "light" : "dark";
     }
 
-    property var buttonColor: {
-        if (theme === "light")
-            return Kirigami.ColorUtils.tintWithAlpha(Kirigami.Theme.backgroundColor, "black", 0.15);
+    property var panelColor: Kirigami.Theme.backgroundColor
 
-        if (theme === "dark")
-            return Kirigami.ColorUtils.tintWithAlpha(Kirigami.Theme.backgroundColor, "white", 0.10);
-    }
+    property var buttonColor: getBorderColor(panelColor)
 
-    property var accentColor: {
-        return Kirigami.Theme.hoverColor;
-    }
+    property var accentColor: Kirigami.Theme.hoverColor
 
     // Zone outline overlay tokens (v1.2.1 pattern): translucent accent fill
     // with a stronger accent border, over the Kirigami highlight color.
@@ -42,10 +36,8 @@ Item {
     }
 
     function getBorderColor(color) {
-        if (theme === "light")
-            return Kirigami.ColorUtils.tintWithAlpha(color, "black", 0.15);
-
-        if (theme === "dark")
-            return Kirigami.ColorUtils.tintWithAlpha(color, "white", 0.1);
+        return theme === "light"
+            ? Kirigami.ColorUtils.tintWithAlpha(color, "black", 0.15)
+            : Kirigami.ColorUtils.tintWithAlpha(color, "white", 0.1)
     }
 }

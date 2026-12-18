@@ -60,7 +60,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 22)
+    assert.equal(Object.keys(q).length, 23)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -145,7 +145,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 22)
+    assert.equal(checked, 23)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -277,6 +277,18 @@ test('size-aware zones: the first check box of the Snapping group, off by defaul
         'first in the Snapping group')
     assert.match(qml, /readonly property bool sizeAwareZones: readSetting\("sizeAwareZones", false\)/)
     assert.match(guide, /Dim the zones a window is too big for/)
+})
+
+test('the Meta+T card: a check box under the 7th card, off by default', () => {
+    assert.equal(entries.customCard?.type, 'Bool')
+    assert.equal(entries.customCard.def, 'false')
+    const box = widgetBlock('kcfg_customCard')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), 'Show your Meta+T layout (no Snap Assist on this card)')
+    assert.match(prop(box, 'toolTip'), />Adds your KDE tiling layout to the popup\. Press Meta\+T to edit it\. Snap Assist, auto swap and snap groups only work with the other cards\.</)
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    assert.ok(at('kcfg_layoutSlot7') < at('kcfg_customCard') && at('kcfg_customCard') < at('popupGroup'))
+    assert.match(guide, /Show your Meta\+T layout/)
 })
 
 test('the card position rows come in order, after the explanation, and the card check boxes are gone', () => {

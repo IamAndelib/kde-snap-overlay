@@ -1,7 +1,8 @@
 // kso-outputctl: reconfigure KWin's outputs through kde_output_management_v2
 // for the KWin sandbox tests (tests/kwin/sandbox.py builds and runs it).
 //
-//   kso-outputctl NAME[:enabled=0|1][:x=N:y=N][:scale=F] ...
+//   kso-outputctl NAME[:enabled=0|1][:x=N:y=N][:scale=F][:transform=N] ...
+//   (transform: wl_output's 0-3, in quarter turns)
 //
 // All changes go into one configuration. Exit 0 once KWin reports it
 // applied, 1 if KWin refused it (reason on stderr), 2 on usage/setup errors.
@@ -109,7 +110,7 @@ static struct device *find(const char *name)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s NAME[:enabled=0|1][:x=N:y=N][:scale=F] ...\n", argv[0]);
+        fprintf(stderr, "usage: %s NAME[:enabled=0|1][:x=N:y=N][:scale=F][:transform=N] ...\n", argv[0]);
         return 2;
     }
     struct wl_display *display = wl_display_connect(NULL);
@@ -156,6 +157,8 @@ int main(int argc, char **argv)
                 has_pos = 1;
             } else if (strncmp(kv, "scale=", 6) == 0) {
                 kde_output_configuration_v2_scale(config, dev->proxy, wl_fixed_from_double(atof(kv + 6)));
+            } else if (strncmp(kv, "transform=", 10) == 0) {
+                kde_output_configuration_v2_transform(config, dev->proxy, atoi(kv + 10));
             } else {
                 fprintf(stderr, "bad setting '%s'\n", kv);
                 return 2;

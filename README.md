@@ -27,7 +27,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | 🎨 **Looks like Plasma** | A real Plasma dialog in your theme and accent colour, with blur behind it. Light, dark, any accent. |
 | 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops, tested in a real KWin. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
-| ✨ **Optional extras** | Snap Assist, snap groups, auto swap and size-aware zones. Each is off until you turn it on. |
+| ✨ **Optional extras** | Your Meta+T layout as a card, Snap Assist, snap groups, auto swap and size-aware zones. Each is off until you turn it on. |
 
 ## Features
 
@@ -65,6 +65,10 @@ Bring up one snapped window (a click, its taskbar entry, Alt+Tab) and the window
 
 Some apps can't shrink below a certain size, and KWin tiles them anyway, so they spill over their neighbour. Tick *Dim the zones a window is too big for* and, while you drag such a window, the zones it can't fit are dimmed and can't be picked. In Snap Assist its card is marked *Oversized* where it doesn't fit, and you can still drag it onto a zone that's big enough. Auto swap has a matching option: *Don't swap a window into a zone too small for it*.
 
+### Your Meta+T layout <sup>opt in</sup>
+
+Tick *Show your Meta+T layout* and the popup gets one more card: the tiling layout you made with KDE's own editor (Meta+T), with any columns, rows and floating tiles in it. It follows the monitor and virtual desktop you drag on, and windows land with your gaps. Floating tiles stacked on each other are drawn apart so each is easy to hit, and a window dropped in the back one stays behind those in front. Press Meta+T to change it. Snap Assist, auto swap and snap groups only work with the other cards.
+
 ### A settings page
 
 Every option in System Settings, in two tidy columns, each with a sensible range. A matching edge-tiling highlight comes with it, so KWin's own edge preview looks like the zone overlay.
@@ -79,7 +83,7 @@ Works with [Window Geometry Restore](https://github.com/IamAndelib/window-geomet
 
 **From the KDE Store:** System Settings → Window Management → KWin Scripts → **Get New Scripts…**, search for *KDE Snap Overlay*, install, tick it and press **Apply**.
 
-**From a file:** download `kde-snap-overlay-2.3.1.kwinscript` from the [latest release](https://github.com/IamAndelib/kde-snap-overlay/releases/latest), then KWin Scripts → **Install from File…**, tick *KDE Snap Overlay* and press **Apply**.
+**From a file:** download `kde-snap-overlay-2.4.0.kwinscript` from the [latest release](https://github.com/IamAndelib/kde-snap-overlay/releases/latest), then KWin Scripts → **Install from File…**, tick *KDE Snap Overlay* and press **Apply**.
 
 **With the installer** (also sets up the matching edge-tiling highlight):
 
@@ -93,7 +97,7 @@ After an upgrade, log out and back in: KWin keeps running the old version until 
 
 ## Settings
 
-KWin Scripts → *KDE Snap Overlay* → **Configure** (the gear). Snap Assist, snap groups, auto swap and size-aware zones are off until you tick them. Changes apply at your next login, or right away with:
+KWin Scripts → *KDE Snap Overlay* → **Configure** (the gear). The Meta+T card, Snap Assist, snap groups, auto swap and size-aware zones are off until you tick them. Changes apply at your next login, or right away with:
 
 ```sh
 qdbus6 org.kde.KWin /KWin reconfigure   # qdbus-qt6 on Fedora and its derivatives

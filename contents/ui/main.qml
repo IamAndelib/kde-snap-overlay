@@ -93,10 +93,12 @@ PlasmaCore.Dialog {
         }
     }
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
-    // topGap is the popup's resting offset below the top edge. Clamped so
-    // the whole card row (cardInsetTop + pad + cardH below the popup's top)
-    // always lands inside the band.
-    readonly property int topGap: Logic.clampNumber(readSetting("topGap", 25), 25, 0,
+    // topGap is the popup's resting offset below the top edge: the setting,
+    // clamped so the whole card row (cardInsetTop + pad + cardH below the
+    // popup's top) always lands inside the band. cardSize leaves room for
+    // the setting first, so only a card at its smallest clamps it.
+    readonly property int topGapWanted: Logic.clampNumber(readSetting("topGap", 25), 25, 0, activationDistance)
+    readonly property int topGap: Math.min(topGapWanted,
         Math.max(activationDistance - (cardInsetTop + pad + cardH), 0))
     // Cursor distance from the screen top below which the popup fully drops
     // (two-stage KZones-style reveal: peek sliver beyond this, full panel
@@ -148,23 +150,32 @@ PlasmaCore.Dialog {
     // the popup and can't be picked, and a Snap Assist card doesn't place
     // its window in a zone it can't fit. Opt in, off by default.
     readonly property bool sizeAwareZones: readSetting("sizeAwareZones", false)
+    // The user's own Meta+T layout as one more card (customLayout). Opt in,
+    // off by default.
+    readonly property bool customCard: readSetting("customCard", false)
 
     // ---- Card / popup metrics (KZones indicator sizing) ----
-    readonly property int cardW: 130
-    readonly property int cardH: 70
+    // Every card has the shape of the drag screen's work area (portrait,
+    // ultrawide, rotated: screenArea is read again at every retarget), as
+    // tall as the band has room for below topGap.
+    readonly property var cardSize: Logic.cardSize(screenArea.width, screenArea.height,
+        activationDistance - (cardInsetTop + pad) - topGapWanted)
+    readonly property int cardW: cardSize.width
+    readonly property int cardH: cardSize.height
     readonly property int gap: 10
     readonly property int pad: 14
-    readonly property int popupH: cardH + 2 * pad
     // The layout cards to show (the settings' seven card positions, left to
     // right; the first three when every position is None) and their grid on
     // the drag screen: one row, or balanced rows when the screen is too narrow
-    // (beside the cards: the padding, the theme frame and 10 px each side).
-    readonly property var layouts: Logic.slotLayouts(Logic.SLOT_KEYS.map(
+    // (beside the cards: the padding, the theme frame, 10 px each side and
+    // the divider of the Meta+T card, always the last one).
+    readonly property var slotCards: Logic.slotLayouts(Logic.SLOT_KEYS.map(
         function (key, i) { return readSetting(key, Logic.SLOT_DEFAULTS[i]) }))
+    readonly property var layouts: customLayout ? slotCards.concat([customLayout.card]) : slotCards
     readonly property var grid: Logic.cardGrid(layouts.length, screenArea.width, cardW, gap,
-        2 * pad + frameWidth + 20)
+        2 * pad + frameWidth + 20 + (customLayout ? gap + Logic.DIVIDER_W : 0))
     // Visible sliver while the popup peeks (KZones showed 15px of panel).
-    readonly property int peekHeight: Logic.clampNumber(readSetting("peekHeight", 15), 15, 10, popupH - 20)
+    readonly property int peekHeight: Logic.clampNumber(readSetting("peekHeight", 15), 15, 10, 78)
     // Extra room above the edge for the retracted dialog: the theme shadow
     // (Breeze: about 10px below the frame) is painted outside the window.
     readonly property int shadowClearance: 40
@@ -182,8 +193,18 @@ PlasmaCore.Dialog {
     // maps (libplasma sizes a hidden dialog only on show, so the hidden
     // position jumps from a 0-height guess to the real one).
     property bool placeInstantly: false
+    // The dialog's size with the cards as they are now (see fitPopup).
+    readonly property int fittedW: Math.round(zoneSelector.implicitWidth + frameWidth)
+    readonly property int fittedH: Math.round(zoneSelector.implicitHeight + frameHeight)
+    // A popup about to grow (fitPopup) counts with its new size, so it never
+    // hangs below its hidden spot or over a monitor above. Not while it has
+    // no size yet: a move during the first show makes libplasma size the
+    // cards from the empty window (DialogPrivate::slotWindowPositionChanged).
+    readonly property int revealW: height > 0 ? Math.max(width, fittedW) : width
+    readonly property int revealH: height > 0 ? Math.max(height, fittedH) : height
     readonly property var reveal: Logic.revealPositions(screenGeometry, otherScreens,
-        x, width, height, peekHeight, shadowClearance)
+        screenArea.x + Math.floor((screenArea.width - revealW) / 2), revealW, revealH,
+        peekHeight, shadowClearance)
     property bool dragging: false
     // Cursor within showDistance of the screen top: the selector is fully
     // expanded; hovering the selector also keeps it expanded (KZones).
@@ -199,6 +220,9 @@ PlasmaCore.Dialog {
     // moves. Screen-space rect of the highlighted zone; a plain binding, so
     // it only changes when the zone, the grid splits or the screen do.
     readonly property rect zoneOutlineRect: zoneRect(highlightedZone)
+    // The frames of the windows the dropped one goes behind (windowsInFront):
+    // the preview leaves them uncovered.
+    property var previewCovers: []
 
     // Theme dialog frames have asymmetric shadow borders (heavier at the
     // bottom/right). Compensate the content insets by half the difference
@@ -223,6 +247,13 @@ PlasmaCore.Dialog {
     readonly property real frameWidth: {
         try {
             return popup.margins.left + popup.margins.right
+        } catch (e) {
+            return 0
+        }
+    }
+    readonly property real frameHeight: {
+        try {
+            return popup.margins.top + popup.margins.bottom
         } catch (e) {
             return 0
         }
@@ -266,6 +297,8 @@ PlasmaCore.Dialog {
     property var pendingCardZones: []
     // The dropped window's tile when its drag started (the swap offer).
     property var pendingFromTile: null
+    // The Meta+T tile dropped on, null for a quick-tile zone.
+    property var pendingCustomTile: null
     // Set while a drop is being finished if KWin itself handled it (a
     // cancel restoring a tile or maximize, or KWin's own edge tiling), so
     // the popup never snaps on top of that.
@@ -289,8 +322,14 @@ PlasmaCore.Dialog {
     // KWin's eight quick tiles for the drag's screen and desktop, keyed by
     // zone id (Logic.quickTilesOf), or null when no window there is
     // quick-tiled. Found at drag start; kept after the drop so the cards do
-    // not jump back to the default grid during the fly-out.
+    // not jump back to the default grid during the fly-out, and let go once
+    // the popup is hidden (hidePopup).
     property var quickTiles: null
+    // The drag screen's and desktop's Meta+T layout as a card with KWin's
+    // tiles (Logic.customLayoutOf), or null: setting off, or fewer than two
+    // tiles. Read on every retarget, and kept in between: its shapes are a
+    // copy, so the hidden popup follows nothing.
+    property var customLayout: null
 
     // ---- Snap Assist state ----
     // Open while assistActive (its windows exist only then). The snapped
@@ -358,12 +397,14 @@ PlasmaCore.Dialog {
     // on the first step): a drop back into it is a cancel, not a snap.
     property var dragStartTile: null
     // Each quick-tiled window's quick zone and its tile ({zone, tile}), by
-    // internalId, while Snap Assist is on (a window not listed has none): a
-    // tile change outside a drag is a snap only when it changes the zone.
+    // internalId, while Snap Assist or auto swap is on (a window not listed
+    // has none): a tile change outside a drag is a snap only when it changes
+    // the zone.
     property var lastQuickZones: ({})
     // The quick zone each window was maximized from, by internalId, while
-    // it is maximized and until the app confirms the restore (Snap Assist
-    // on only): going back into it without a drag is a restore, not a snap.
+    // it is maximized and until the app confirms the restore (Snap Assist or
+    // auto swap on only): going back into it without a drag is a restore,
+    // not a snap.
     property var maximizedFromZones: ({})
     // Windows KWin is announcing (onWindowAdded), until the next pass of
     // the event loop: tiled meanwhile, they were not snapped.
@@ -408,13 +449,19 @@ PlasmaCore.Dialog {
         return horizontal ? g.x + g.width : g.y + g.height
     }
 
-    // The screen-space region a zone snaps to: the zone's own quick tile's
+    // The screen-space region a zone snaps to. A Meta+T tile's: the tile
+    // less its padding. Otherwise the zone's own quick tile's
     // absoluteGeometry — exactly the rect KWin's quick tiling moves the
     // window to (quick tiles have no padding). Without quick tiles, the
     // default-grid math on the drag's screen. Zero rect for "" (no zone).
     // (Window.quickTileGeometry() is not scriptable: protected, not
     // Q_INVOKABLE.)
     function zoneRect(zoneId) {
+        var custom = customLayout ? customLayout.tiles[zoneId] : null
+        if (custom) {
+            var w = Logic.tileWindowRect(custom)
+            return w ? Qt.rect(w.x, w.y, w.width, w.height) : Qt.rect(0, 0, 0, 0)
+        }
         var tile = quickTiles ? quickTiles[zoneId] : null
         var g = tile ? tile.absoluteGeometry : null
         if (g && g.width > 0 && g.height > 0) {
@@ -441,25 +488,13 @@ PlasmaCore.Dialog {
         try {
             var wins = Workspace.stackingOrder
             var desktop = desktopFor(dragScreen)
-            var desktopId = desktop ? desktop.id : null
             for (var i = 0; i < wins.length; i++) {
                 var w = wins[i]
                 if (!w || !w.normalWindow || !w.tile || (dragScreen && w.output !== dragScreen)) {
                     continue
                 }
-                // (w.desktops builds a new array on every read.)
-                var desktops = desktopId !== null && !w.onAllDesktops ? w.desktops : null
-                if (desktops) {
-                    var onDesktop = false
-                    for (var k = 0; k < desktops.length; k++) {
-                        if (desktops[k].id === desktopId) {
-                            onDesktop = true
-                            break
-                        }
-                    }
-                    if (!onDesktop) {
-                        continue
-                    }
+                if (desktop && !isOnDesktop(w, desktop)) {
+                    continue
                 }
                 var tiles = Logic.quickTilesOf(w.tile)
                 if (tiles) {
@@ -468,6 +503,19 @@ PlasmaCore.Dialog {
             }
         } catch (e) {
             // Tile tree not reachable here: use the default grid.
+        }
+        return null
+    }
+
+    // The Meta+T layout KWin has for the drag's screen and desktop
+    // (Workspace.rootTile arrived in Plasma 6.4).
+    function findCustomLayout() {
+        try {
+            if (customCard && dragScreen) {
+                return Logic.customLayoutOf(Workspace.rootTile(dragScreen, desktopFor(dragScreen)), cardW, cardH)
+            }
+        } catch (e) {
+            // Tile tree not reachable here: no card.
         }
         return null
     }
@@ -649,13 +697,6 @@ PlasmaCore.Dialog {
                     kwinSnapWindow = quickZoneOf(window) !== "" ? window : null
                 }
             }
-            connectSignal(window, "requestedTileChanged", handledByKWin)
-            connectSignal(window, "maximizedAboutToChange", handledByKWin)
-            connectSignal(window, "maximizedAboutToChange", function(mode) {
-                if (dragging && dragWindow === window && window.move) {
-                    dragUnmaximized = mode === 0
-                }
-            })
             // Snap Assist and auto swap: keyboard snaps and the snapped
             // window leaving its tile. While either is on, the window's zone
             // is remembered from the start.
@@ -663,20 +704,19 @@ PlasmaCore.Dialog {
                 rememberQuickZone(window)
             }
             connectSignal(window, "requestedTileChanged", function() {
+                handledByKWin()
                 syncGroupHook(window)
                 onTileRequested(window)
             })
             connectSignal(window, "maximizedAboutToChange", function(mode) {
+                handledByKWin()
+                if (dragging && dragWindow === window && window.move) {
+                    dragUnmaximized = mode === 0
+                }
                 onMaximizeRequested(window, mode)
             })
             connectSignal(window, "maximizedChanged", function() {
                 onMaximizeConfirmed(window)
-            })
-            // Snap Assist: a window it placed reaching its tile.
-            connectSignal(window, "frameGeometryChanged", function() {
-                if (window === assistArriving) {
-                    onAssistArrival(false)
-                }
             })
             // Snap Assist: any window being minimized or leaving the desktop
             // or monitor while it is open (an offered one leaves the cards,
@@ -805,8 +845,10 @@ PlasmaCore.Dialog {
         clearZoneState()
         refreshScreenArea()
         quickTiles = findQuickTiles()
+        customLayout = findCustomLayout()
         var minFrame = dragMinFrame
-        unfitZones = minFrame ? Logic.unfitZones(minFrame, Logic.ZONE_IDS.map(function (id) {
+        var zones = Logic.ZONE_IDS.concat(customLayout ? Object.keys(customLayout.tiles) : [])
+        unfitZones = minFrame ? Logic.unfitZones(minFrame, zones.map(function (id) {
             return { id: id, rect: zoneRect(id) }
         })) : []
         if (debugLog && unfitZones.length > 0) {
@@ -867,6 +909,26 @@ PlasmaCore.Dialog {
     function clearZoneState() {
         clearSelection()
         fullZone = false
+    }
+
+    // Keep the mapped dialog the size of its cards, which change with the
+    // drag screen (their shape, their rows) and the settings. libplasma only
+    // sizes it to the Selector when it is first shown: after that,
+    // Dialog::resizeEvent has written the window's size into the Selector,
+    // which then no longer follows its implicit size. Last in the tick, and
+    // again on the next ones until it took: QWindow's setters send the whole
+    // geometry as Qt last knew it, and Qt learns a new size only with the
+    // next event, so any setter in between sends the old size back (hence
+    // also one dimension at a time).
+    function fitPopup() {
+        if (!visible || width <= 0) {
+            return
+        }
+        if (width !== fittedW) {
+            width = fittedW
+        } else if (height !== fittedH) {
+            height = fittedH
+        }
     }
 
     function onTick() {
@@ -952,12 +1014,19 @@ PlasmaCore.Dialog {
             // down the overlay and re-arm the dwell. Entering from "" stays
             // instant; decisive moves commit within one tick. The margin is
             // well inside the panel padding and the gap between cards, so it
-            // never holds a zone off-panel or over another card.
+            // never holds a zone off-panel or over another card. Well inside
+            // the zone itself, another hit is a floating tile lying on top:
+            // that one commits at once. A floating tile beside the lit one
+            // (two in a stack show strips of 10 px or so) takes 2px.
             if ((hit !== highlightedZone || hitLayout !== highlightedLayout) && highlightedZone !== "") {
                 var r = Logic.zoneRectInPopup(layouts, highlightedLayout, highlightedZone, grid.cols,
                     ox, oy, cardW, cardH, gap, pad, hSplit, vSplit)
-                var margin = 6
-                if (pointInRect(pos, r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin)) {
+                var floating = customLayout !== null && customLayout.card.zones.some(function (z) {
+                    return z.id === hit && z.floating
+                })
+                var margin = floating ? 2 : 6
+                if (pointInRect(pos, r.x - margin, r.y - margin, r.width + 2 * margin, r.height + 2 * margin)
+                        && !pointInRect(pos, r.x + 1, r.y + 1, r.width - 2, r.height - 2)) {
                     hit = highlightedZone
                     hitLayout = highlightedLayout
                 }
@@ -966,6 +1035,10 @@ PlasmaCore.Dialog {
                 highlightedLayout = hitLayout
             }
             if (hit !== highlightedZone) {
+                previewCovers = windowsInFront(hit, dragWindow).map(function (w) {
+                    var g = w.frameGeometry
+                    return { x: g.x, y: g.y, width: g.width, height: g.height }
+                })
                 highlightedZone = hit
             }
             if (dragHeldMaximized && highlightedZone !== "") {
@@ -994,6 +1067,7 @@ PlasmaCore.Dialog {
             clearZoneState()
             retracted = true
         }
+        fitPopup()
     }
 
     // KWin holds a dragged maximized window in place until the drag has gone
@@ -1029,8 +1103,15 @@ PlasmaCore.Dialog {
         if (flyOut) {
             hideTimer.restart()
         } else {
-            visible = false
+            hidePopup()
         }
+    }
+
+    // Unmap the popup and stop following KWin's tiles: their splits move
+    // with every resize of a tiled window, and would redraw the hidden cards.
+    function hidePopup() {
+        visible = false
+        quickTiles = null
     }
 
     function onDrop() {
@@ -1042,8 +1123,10 @@ PlasmaCore.Dialog {
         // came off maximized is no such window: its cancel is dropHandled.
         var unmoved = !dragUnmaximized && Math.abs(window.x - dragStartPos.x) < 1 && Math.abs(window.y - dragStartPos.y) < 1
         var chosen = dropHandled || unmoved ? "" : highlightedZone
-        // The card the zone was chosen on (cleared with the drag below).
+        // The card the zone was chosen on (cleared with the drag below), and
+        // the Meta+T tile, if it is one.
         var chosenCard = chosen !== "" ? layouts[highlightedLayout] : null
+        var customTile = chosen !== "" && customLayout && customLayout.tiles[chosen] || null
         if (chosen === "" && highlightedZone !== "" && debugLog) {
             console.info("[kde-snap-overlay] drop cancelled, unmoved or handled by KWin, not snapping")
         }
@@ -1054,6 +1137,7 @@ PlasmaCore.Dialog {
             pendingScreen = dragScreen
             pendingCardZones = chosenCard ? chosenCard.zones.map(function (z) { return z.id }) : []
             pendingFromTile = dragStartTile
+            pendingCustomTile = customTile
             // Delay so KWin has committed the drop before we snap the window.
             // restart(), not start(): start() is a no-op on a running timer,
             // which would fire a quick second drop early.
@@ -1082,6 +1166,7 @@ PlasmaCore.Dialog {
         pendingScreen = null
         pendingCardZones = []
         pendingFromTile = null
+        pendingCustomTile = null
     }
 
     // A window going away: reset a drag it was the subject of (if its move
@@ -1141,7 +1226,7 @@ PlasmaCore.Dialog {
     }
 
     // debugLog: how much the script remembers per window (lastQuickZones,
-    // kept for each quick-tiled window while Snap Assist is on) and for the
+    // kept for each quick-tiled window while snaps are tracked) and for the
     // open assist, next to how many windows KWin has: none may outgrow that
     // (the test bed's endurance run, tests/kwin/stress.py --endurance,
     // reads it). Logged when a window goes away and when an assist ends.
@@ -1163,15 +1248,19 @@ PlasmaCore.Dialog {
         var screen = pendingScreen
         var cardZones = pendingCardZones
         var fromTile = pendingFromTile
+        var customTile = pendingCustomTile
         clearPending()
         // A new drag started meanwhile: the intent is stale.
         if (dragging || !window) {
             return
         }
         var slot = Logic.zoneSlot(zone)
-        if (slot === "" || !Workspace[slot]) {
+        // A Meta+T tile deleted since the drop has lost its methods.
+        if (customTile ? !customTile.manage : slot === "" || !Workspace[slot]) {
             return
         }
+        // Read before the activation raises the window over them.
+        var front = windowsInFront(zone, window)
         // KWin's quick-tile slots tile the *active* window
         // (Workspace::quickTileWindow), and a Meta+drag moves a window
         // without activating it. Activate the dropped window first, and
@@ -1190,6 +1279,15 @@ PlasmaCore.Dialog {
         // preview the user dropped on, follows the cursor. A wide window
         // grabbed far off-centre can have its centre on another monitor.
         moveToScreen(window, screen)
+        if (customTile) {
+            // No quick tile: Snap Assist, auto swap and snap groups stay out.
+            // Tiles have no front and back in KWin: the windows in front
+            // come up over this one, which keeps the focus.
+            if (tileWindow(customTile, window)) {
+                front.forEach(function (w) { Workspace.raiseWindow(w) })
+            }
+            return
+        }
         Workspace[slot]()
         // Snap Assist, for the zones of the card dropped on, once the slot
         // has quick-tiled the window. (The slot's tile change already counted
@@ -1197,6 +1295,60 @@ PlasmaCore.Dialog {
         if (quickZoneOf(window) !== "") {
             onSnap(window, "card", cardZones, fromTile)
         }
+    }
+
+    // The windows `window`, dropped on zone `id`, goes behind, lowest first:
+    // those in the Meta+T tiles in front of that one (Logic.tilesInFront)
+    // that can be seen now. None for a quick tile, nor if nothing of the
+    // zone would show behind them: a drop never hides the window.
+    function windowsInFront(id, window) {
+        var front = []
+        if (!customLayout || !customLayout.tiles[id] || !Workspace.raiseWindow) {
+            return front
+        }
+        var desktop = desktopFor(dragScreen)
+        // Bottom to top, less what can't be seen. An internal window (pid -1,
+        // see isAssistWindow) hides none: the preview itself fills the screen.
+        var seen = []
+        var order = Workspace.stackingOrder
+        for (var i = 0; i < order.length; i++) {
+            var w = order[i]
+            if (w && w !== window && w.normalWindow && w.pid !== -1 && !w.minimized && !w.deleted
+                    && isOnDesktop(w, desktop)) {
+                seen.push(w)
+            }
+        }
+        seen = seen.filter(function (w, i) {
+            return Logic.uncoveredParts(w.frameGeometry,
+                seen.slice(i + 1).map(function (above) { return above.frameGeometry })).length > 0
+        })
+        Logic.tilesInFront(customLayout, id).forEach(function (tile) {
+            front = front.concat(seen.filter(function (w) { return w.tile === tile }))
+        })
+        var shows = Logic.uncoveredParts(zoneRect(id), front.map(function (w) { return w.frameGeometry }))
+        return shows.length > 0 ? front : []
+    }
+
+    // Put a window in one of KWin's tiles; true if KWin tiled it. A tile can
+    // still list a window that has left its desktop (setDesktops has no tile
+    // code), and Tile::manage returns at once for a window its tile lists,
+    // tiling nothing: that stale listing goes first. Tile::manage also lists
+    // a window a rule keeps maximized and returns true, but
+    // Window::requestTile then tiles nothing: refused, without the listing.
+    // `window.tile` is the requested tile, set at once; maximizeMode follows
+    // the client's ack, so it can't tell. See docs/kwin-notes.md.
+    function tileWindow(tile, window) {
+        if (window.tile !== tile && tile.windows.indexOf(window) >= 0) {
+            tile.unmanage(window)
+        }
+        if (!tile.manage(window)) {
+            return false
+        }
+        if (window.tile !== tile) {
+            tile.unmanage(window)
+            return false
+        }
+        return true
     }
 
     // Send a window whose centre is not on `screen` there (if that screen is
@@ -1231,8 +1383,7 @@ PlasmaCore.Dialog {
     }
 
     // Remember a window's quick zone now; one with none needs no entry
-    // (onTileRequested reads a missing one as ""), which also keeps a
-    // closing window out, KWin's tiles having dropped it already.
+    // (onTileRequested reads a missing one as "").
     function rememberQuickZone(window) {
         var zone = quickZoneOf(window)
         if (zone !== "") {
@@ -1243,14 +1394,16 @@ PlasmaCore.Dialog {
         return zone
     }
 
-    // Snap Assist turned on: the zone of every window, as remembering them
+    // Snap Assist or auto swap turned on: the zone of every window, as remembering them
     // all along would have it. A zone is told by its tile's edges
-    // (Logic.quickZoneFor), so a split moved since changes none.
+    // (Logic.quickZoneFor), so a split moved since changes none. Not a
+    // closing window's: it keeps its tile (docs/kwin-notes.md), and its
+    // windowRemoved, which would forget it, has passed.
     function rememberQuickZones() {
         lastQuickZones = ({})
         var order = Workspace.stackingOrder
         for (var i = 0; i < order.length; i++) {
-            if (order[i] && order[i].normalWindow) {
+            if (order[i] && order[i].normalWindow && !order[i].deleted) {
                 rememberQuickZone(order[i])
             }
         }
@@ -1269,6 +1422,12 @@ PlasmaCore.Dialog {
         } catch (e) {
             return ""
         }
+    }
+
+    // The zone `tile` is in a tile tree's quick tiles (Logic.quickTilesOf):
+    // "" for none, or for a tile of another monitor or desktop.
+    function zoneOfTile(tiles, tile) {
+        return (tiles && tile && Logic.ZONE_IDS.find(function (id) { return tiles[id] === tile })) || ""
     }
 
     // Whether a window is shown on a desktop.
@@ -1429,14 +1588,8 @@ PlasmaCore.Dialog {
                 if (!w || w === snapped || held.indexOf(w) >= 0 || w.minimized || !isOnDesktop(w, desktop)) {
                     continue
                 }
-                var zone = id
-                for (var t = 0; t < Logic.ZONE_IDS.length; t++) {
-                    if (tiles[Logic.ZONE_IDS[t]] && tiles[Logic.ZONE_IDS[t]] === w.tile) {
-                        zone = Logic.ZONE_IDS[t]
-                    }
-                }
                 held.push(w)
-                heldZones.push(zone)
+                heldZones.push(zoneOfTile(tiles, w.tile) || id)
             }
         }
         var tiled = []
@@ -1554,12 +1707,7 @@ PlasmaCore.Dialog {
             }
             endAssist("snap")
             assistExcluded = []
-            var fromZone = ""
-            for (var i = 0; fromTile && i < Logic.ZONE_IDS.length; i++) {
-                if (tiles[Logic.ZONE_IDS[i]] === fromTile && Logic.ZONE_IDS[i] !== zone) {
-                    fromZone = Logic.ZONE_IDS[i]
-                }
-            }
+            var fromZone = fromTile !== window.tile ? zoneOfTile(tiles, fromTile) : ""
             if (autoSwap && fromZone !== "" && autoSwapInto(window, tiles, zone, fromZone, desktop)) {
                 fromZone = ""
             }
@@ -1627,13 +1775,7 @@ PlasmaCore.Dialog {
         var placed = false
         assistOwnTileChange = true
         try {
-            placed = !!tile.manage(partner)
-            // Listed but not tiled (a window rule keeps it maximized,
-            // docs/kwin-notes.md): refused, without the listing.
-            if (placed && partner.tile !== tile) {
-                tile.unmanage(partner)
-                placed = false
-            }
+            placed = tileWindow(tile, partner)
             if (placed && Workspace.raiseWindow) {
                 Workspace.raiseWindow(partner)
             }
@@ -1728,25 +1870,8 @@ PlasmaCore.Dialog {
         assistOwnTileChange = true
         try {
             bringHere(window, saved)
-            // A tile can still list a window that has left its desktop
-            // (setDesktops has no tile code), and Tile::manage returns at
-            // once for a window its tile lists, tiling nothing: drop that
-            // stale listing first (docs/kwin-notes.md).
-            if (tile && window.tile !== tile && tile.windows.indexOf(window) >= 0) {
-                tile.unmanage(window)
-            }
             // Never tiled hidden: a window rule can keep it minimized.
-            placed = !!(tile && !window.minimized && tile.manage(window))
-            // Tile::manage lists a window a rule keeps maximized and returns
-            // true, but Window::requestTile keeps the maximize mode and tiles
-            // nothing (docs/kwin-notes.md): refused, without the listing.
-            // `window.tile` is the requested tile, set at once; maximizeMode
-            // follows the client's ack, so a window KWin itself maximized
-            // still reads maximized here though it is being tiled.
-            if (placed && window.tile !== tile) {
-                tile.unmanage(window)
-                placed = false
-            }
+            placed = !!tile && !window.minimized && tileWindow(tile, window)
         } catch (e) {
             placed = false
         }
@@ -1792,7 +1917,7 @@ PlasmaCore.Dialog {
     // state and the desktops it had (a copy: a list read from a property
     // can follow it), and the monitor it left (null if not sent). Stops
     // early if a window rule keeps it minimized. Run inside the
-    // own-placement guard (placeInZone); returns `saved`.
+    // own-placement guard (placeInZone).
     function bringHere(window, saved) {
         saved.minimized = !!window.minimized
         var desktops = []
@@ -1803,7 +1928,7 @@ PlasmaCore.Dialog {
         if (window.minimized) {
             window.minimized = false
             if (window.minimized) {
-                return saved
+                return
             }
         }
         if (!isOnDesktop(window, assistDesktop)) {
@@ -1814,7 +1939,6 @@ PlasmaCore.Dialog {
             saved.output = window.output
             Workspace.sendClientToScreen(window, assistScreen)
         }
-        return saved
     }
 
     // Put a window KWin would not tile back where bringHere found it: its
@@ -1872,18 +1996,6 @@ PlasmaCore.Dialog {
     // window placed that is still shown there (activating a minimized one
     // would unminimize it, one on another desktop switch to it). State is
     // cleared first, so that activation is no focus change to react to.
-    // Escape is let go a pass after the assist ends, unless one opened
-    // again meanwhile (a new snap replaces an open assist within one call,
-    // openAssist): the Escape handler then stays. Destroying it and making
-    // a new one in the same pass would let the old one's late removal
-    // (deleteLater, then KGlobalAccel's setInactive for the same name)
-    // unregister the key under the new one (docs/kwin-notes.md).
-    function releaseAssistEscape() {
-        if (!assistActive) {
-            assistEscapeHeld = false
-        }
-    }
-
     function endAssist(reason) {
         if (!assistActive) {
             return
@@ -1896,9 +2008,7 @@ PlasmaCore.Dialog {
         // client has acked its new size.
         var tiles = assistTiles
         var shown = reason === "done" ? assistPlaced.filter(function (w) {
-            return !w.minimized && isOnDesktop(w, desktop) && Logic.ZONE_IDS.some(function (id) {
-                return tiles && tiles[id] && tiles[id] === w.tile
-            })
+            return !w.minimized && isOnDesktop(w, desktop) && zoneOfTile(tiles, w.tile) !== ""
         }) : []
         var last = shown.length > 0 ? shown[shown.length - 1] : null
         assistActive = false
@@ -1928,6 +2038,18 @@ PlasmaCore.Dialog {
         logSizes("end")
         if (last) {
             Workspace.activeWindow = last
+        }
+    }
+
+    // Escape is let go a pass after the assist ends, unless one opened
+    // again meanwhile (a new snap replaces an open assist within one call,
+    // openAssist): the Escape handler then stays. Destroying it and making
+    // a new one in the same pass would let the old one's late removal
+    // (deleteLater, then KGlobalAccel's setInactive for the same name)
+    // unregister the key under the new one (docs/kwin-notes.md).
+    function releaseAssistEscape() {
+        if (!assistActive) {
+            assistEscapeHeld = false
         }
     }
 
@@ -2155,6 +2277,14 @@ PlasmaCore.Dialog {
             function onAbsoluteGeometryChanged() { Qt.callLater(popup.refreshAssist) }
         }
 
+        // Snap Assist: a window it placed reaching its tile. Connected to
+        // that window alone, while it is on its way: every step of every
+        // window's move or resize emits this.
+        Connections {
+            target: popup.assistArriving
+            function onFrameGeometryChanged() { popup.onAssistArrival(false) }
+        }
+
         // Snap Assist under a hover focus policy: the active window raised
         // (a click on it, autoraise) ends the assist. Connected only while
         // one is open under such a policy, to the active window alone.
@@ -2259,16 +2389,29 @@ PlasmaCore.Dialog {
                 // Highlight, positioned by the zone geometry. No geometry
                 // animation: FancyZones redraws zone switches by repainting
                 // instantly, so the highlight is placed directly at its new
-                // rect.
-                Rectangle {
-                    x: popup.zoneOutlineRect.x - popup.screenArea.x
-                    y: popup.zoneOutlineRect.y - popup.screenArea.y
-                    width: popup.zoneOutlineRect.width
-                    height: popup.zoneOutlineRect.height
-                    radius: 12
-                    color: overlayHelper.overlayFill
-                    border.color: overlayHelper.overlayBorder
-                    border.width: 2
+                // rect. One whole rectangle, seen through the parts of it no
+                // window in front covers: usually one part, all of it.
+                Repeater {
+                    model: Logic.uncoveredParts(popup.zoneOutlineRect, popup.previewCovers)
+
+                    Item {
+                        x: modelData.x - popup.screenArea.x
+                        y: modelData.y - popup.screenArea.y
+                        width: modelData.width
+                        height: modelData.height
+                        clip: popup.previewCovers.length > 0
+
+                        Rectangle {
+                            x: popup.zoneOutlineRect.x - modelData.x
+                            y: popup.zoneOutlineRect.y - modelData.y
+                            width: popup.zoneOutlineRect.width
+                            height: popup.zoneOutlineRect.height
+                            radius: 12
+                            color: overlayHelper.overlayFill
+                            border.color: overlayHelper.overlayBorder
+                            border.width: 2
+                        }
+                    }
                 }
 
                 Components.ColorHelper {
@@ -2370,7 +2513,7 @@ PlasmaCore.Dialog {
             onTriggered: {
                 // retracted is already true whenever no drag is running.
                 if (!dragging) {
-                    visible = false
+                    hidePopup()
                 }
             }
         }

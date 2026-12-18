@@ -24,6 +24,14 @@ Verified against KWin's source, branches `Plasma/6.4`, `Plasma/6.5`, `Plasma/6.6
 
 **Reaching the quick-tile root:** `TileManager::quickRootTile()` isn't invokable, and `Workspace.rootTile(output, desktop)` returns the *custom* (Meta+T) layout root. The only way in from a script is a quick-tiled window's `window.tile.parent`. `CustomTile` is the only tile type exposing `layoutDirection`, which is how custom tiles are rejected.
 
+**Custom (Meta+T) tiles** (`src/tiles/customtile.cpp`, `src/tiles/tile.cpp`, Plasma/6.8), the Meta+T card:
+- `Workspace.rootTile(output, desktop)` (Plasma 6.4 on; `tilingForScreen` is deprecated) is the layout of that output and desktop; KWin keeps one for each, 25/50/25 until it is edited (`TileManager::readSettings`). Windows go in the tiles without children (`isLayout` false). A tile's children float when its `layoutDirection` is 0, else they are side by side (1) or stacked (2).
+- `Tile::windowGeometry()`, the frame a tiled window gets, isn't exposed. It is `absoluteGeometry` less the padding: whole at the edges of the work area, half elsewhere. `padding` is the same for the whole layout (4 px by default).
+- KWin's own Shift-drop picks, where tiles overlap, the one whose centre is nearest to the cursor (`RootTile::pick`); the card picks the one drawn on top, the later child. Tiles have no stacking order beyond that: a window's place in the stack has nothing to do with its tile, and `Tile.manage` raises nothing.
+- *Add Floating Tile* inside a normal tile makes that tile a layout, so nothing lies under it: only the tiles of an all-floating layout overlap. A floating tile can itself be split in columns or rows (`CustomTile::split`, "a new layout").
+- KWin owns its tiles whatever a script holds: `RootTile` is parented to its `TileManager` (6.4 on; 6.8's `Tile` constructor sets `CppOwnership` too), so the script engine never collects one `rootTile` returned.
+- A deleted tile's JS wrapper stays: its properties and methods read `undefined`.
+
 **`window.tile`** (`src/window.h`) is `Q_PROPERTY(Tile *tile READ requestedTile … NOTIFY tileChanged)`:
 - `Window::requestTile` updates `m_requestedTile` synchronously and emits **`requestedTileChanged`** synchronously.
 - `tileChanged` is emitted later (`Window::setTile`), once the client acknowledges.
@@ -89,6 +97,14 @@ Verified in `Plasma/6.7` and `Plasma/6.8` and in the real-KWin test bed (`tests/
 ## The popup dialog (libplasma)
 
 `PlasmaCore.Dialog` sizes itself from its mainItem only while shown (`DialogPrivate::syncToMainItemSize` returns early for a hidden dialog). Before its first show its `height` is 0, so any position computed from it changes when it maps; the script places that first map without the slide (`placeInstantly`).
+
+**After the first show it no longer follows its mainItem** (libplasma `src/plasmaquick/dialog.cpp`, measured in `tests/kwin`). `Dialog::resizeEvent` writes the window's size into the mainItem (`setSize`), and an Item with a set size no longer follows its implicit size, so cards that change later (another monitor's shape or rows) are drawn in a dialog of the old size. Setting the mainItem's size back isn't enough, because the script moves the dialog in the same tick. So `fitPopup` sets the dialog's own `width` and `height`:
+- last in the tick, one of them at a time, and again on the next ticks until it took. `QWindow::setX`, `setWidth` and the others all call `setGeometry` with the whole geometry as Qt last knew it, and Qt learns a new size only from the event KWin queues (`InternalWindow::moveResizeInternal`, `QWindowSystemInterface::handleGeometryChange`), so any setter before that sends the old size back. The retry is what makes it right; setting both dimensions at once settles too, with a wasted step;
+- never before the first show: moving a dialog that has no height yet makes `DialogPrivate::slotWindowPositionChanged` size the mainItem from the empty window, and the dialog then never shows ("trying to show an empty dialog").
+
+## Rotated monitors
+
+`clientArea` and an output's `geometry` are already rotated (`LogicalOutput`, `orientateSize`): a 1920x1080 monitor turned by 90 or 270 degrees reports 1080x1920. Scripts need no orientation handling. Measured with all four rotations (`s_cards_follow_rotation`).
 
 ## Maximize and restore of a tiled window
 

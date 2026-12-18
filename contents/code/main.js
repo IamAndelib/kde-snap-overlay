@@ -3,9 +3,10 @@
 // Types: JSDoc comments, checked by tests/typecheck.mjs (KWin ignores them).
 /** @typedef {{x: number, y: number, width: number, height: number}} Rect */
 /** @typedef {{fx: number, fy: number, fw: number, fh: number}} FracRect */
-/** @typedef {{id: string}} ZoneDef */
-/** @typedef {{id: string, zones: ZoneDef[]}} LayoutDef */
+/** @typedef {{id: string, frac?: FracRect, floating?: boolean}} ZoneDef */
+/** @typedef {{id: string, zones: ZoneDef[], apart?: boolean}} LayoutDef */
 /** @typedef {{layout: number, zone: string}} ZoneHit */
+/** @typedef {{card: LayoutDef, tiles: Object<string, Tile>}} CustomLayout */
 /**
  * The KWin Window properties Snap Assist reads. A missing one counts as failing.
  * @typedef {{normalWindow?: boolean, resizeable?: boolean, fullScreen?: boolean,
@@ -16,14 +17,16 @@
 /** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
 /**
  * The parts of a KWin Tile read here: its Q_PROPERTYs (docs/kwin-notes.md).
- * Only custom (Meta+T) tiles have layoutDirection.
- * @typedef {{relativeGeometry?: Rect | null, parent?: Tile | null,
- *     tiles?: (Tile | null)[] | null, layoutDirection?: number}} Tile
+ * Only custom (Meta+T) tiles have layoutDirection (0: floating).
+ * @typedef {{relativeGeometry?: Rect | null, absoluteGeometry?: Rect | null,
+ *     padding?: number, parent?: Tile | null, tiles?: (Tile | null)[] | null,
+ *     layoutDirection?: number}} Tile
  */
 
 // The layout cards the popup can show, KZones-style. Each card is one
 // diagram; hovering one of its zones snaps the window to that zone. Every
-// zone is one of KWin's eight quick tiles, and a card's zones never overlap
+// zone here is one of KWin's eight quick tiles (customLayoutOf makes the card
+// of the user's Meta+T layout), and a card's zones never overlap
 // and together cover the screen. Zone geometry is resolved live from the
 // current KWin tile-grid splits (hSplit/vSplit) via zoneRectFrac, never from
 // static percentages, so the diagrams and the overlay track the real grid
@@ -103,6 +106,8 @@ var OVERLAY_BORDER_ALPHA = 0.85;
 /** @type {string[]} */
 var ZONE_IDS = ["left", "right", "top", "bottom",
     "topLeft", "topRight", "bottomLeft", "bottomRight"];
+/** @type {string[]} */
+var QUARTERS = ZONE_IDS.slice(4);
 
 // The KWin slot that applies each zone.
 /** @type {Object<string, string>} */
@@ -119,7 +124,7 @@ var ZONE_SLOTS = {
 
 // The config keys of the seven card positions, left to right in the popup,
 // and their defaults. A slot holds a card's catalogue index (0 = columns ...
-// 6 = bottomHalfTopQuarters) or SLOT_NONE (7). Position 1 offers no None in
+// 6 = bottomHalfTopQuarters) or 7 for None ("no card here"). Position 1 offers no None in
 // the settings page (the popup always has a card), so None sits last in the
 // lists of positions 2-7 and every position stores the same numbers. By
 // default the first three cards in catalogue order, as before the cards
@@ -129,9 +134,6 @@ var SLOT_KEYS = ["layoutSlot1", "layoutSlot2", "layoutSlot3", "layoutSlot4",
     "layoutSlot5", "layoutSlot6", "layoutSlot7"];
 /** @type {number[]} */
 var SLOT_DEFAULTS = [0, 1, 2, 7, 7, 7, 7];
-// A slot's value for "no card here".
-/** @type {number} */
-var SLOT_NONE = 7;
 // How many cards show when no slot holds one (the first ones, the old popup).
 /** @type {number} */
 var DEFAULT_LAYOUT_COUNT = 3;
@@ -178,6 +180,365 @@ function slotLayouts(values) {
     return out.length > 0 ? out : LAYOUTS.slice(0, DEFAULT_LAYOUT_COUNT);
 }
 
+// A layout card's width on an ordinary wide screen, and the height it is kept
+// within: 70 px at least on ultrawides, where the card grows wider instead,
+// and 100 px at most on portrait screens, where a one-row popup must still
+// fit the trigger band's default height.
+var CARD_W = 130;
+var CARD_MIN_H = 70;
+var CARD_MAX_H = 100;
+// Limits for a work area that is hardly a screen any more (a panel covering
+// most of it); the shapes from 9:21 to 32:9, panels included, lie within.
+var CARD_LEAST_W = 40;
+var CARD_MOST_W = 320;
+
+// The size (whole px) of a layout card on a screen whose work area is
+// areaW x areaH: a small picture of it, so with its proportions. maxH is the
+// room the popup has for a card in the trigger band; it lowers the ceiling
+// but never below CARD_MIN_H.
+/**
+ * @param {number} areaW
+ * @param {number} areaH
+ * @param {number} maxH
+ * @returns {{width: number, height: number}}
+ */
+function cardSize(areaW, areaH, maxH) {
+    if (!(areaW > 0 && areaH > 0)) return { width: CARD_W, height: CARD_MIN_H };
+    var ceiling = Math.min(CARD_MAX_H, Math.floor(maxH));
+    var h = Math.max(CARD_MIN_H, Math.min(ceiling, CARD_W * areaH / areaW));
+    var w = Math.max(CARD_LEAST_W, Math.min(CARD_MOST_W, h * areaW / areaH));
+    return { width: Math.round(w), height: Math.round(h) };
+}
+
+// Whether two rects share area. A tenth of a pixel is rounding, not overlap.
+/**
+ * @param {Rect} a
+ * @param {Rect} b
+ * @returns {boolean}
+ */
+function rectsOverlap(a, b) {
+    return a.x + 0.1 < b.x + b.width && b.x + 0.1 < a.x + a.width &&
+        a.y + 0.1 < b.y + b.height && b.y + 0.1 < a.y + a.height;
+}
+
+// The spot (px, square) the card keeps clear on every floating tile to aim
+// at, whatever lies in front of it; smaller when a stack has no room for it.
+var CLEAR_SPOT = 14;
+
+// Whether the tile `i` of `rects` (back to front) shows such a spot. If it
+// shows one at all, it shows one against its own or a covering tile's edges.
+/**
+ * @param {Rect[]} rects
+ * @param {number} i
+ * @returns {boolean}
+ */
+function hasClearSpot(rects, i) {
+    var r = rects[i];
+    var w = Math.min(CLEAR_SPOT, r.width);
+    var h = Math.min(CLEAR_SPOT, r.height);
+    var front = rects.slice(i + 1).filter(function (f) { return rectsOverlap(f, r); });
+    var xs = [r.x];
+    var ys = [r.y];
+    front.forEach(function (f) {
+        xs.push(f.x - w, f.x + f.width);
+        ys.push(f.y - h, f.y + f.height);
+    });
+    return xs.some(function (x) {
+        return x >= r.x && x + w <= r.x + r.width && ys.some(function (y) {
+            return y >= r.y && y + h <= r.y + r.height && !front.some(function (f) {
+                return rectsOverlap(f, { x: x, y: y, width: w, height: h });
+            });
+        });
+    });
+}
+
+// One axis of spreadTiles: each tile's new start and end. The edges of all
+// tiles keep their order, so whatever lay left of, inside or in front of
+// something still does; only the distances change, and only where a
+// `crowded` tile needs it: a CLEAR_SPOT between its edge and the edge of a
+// tile in front of it, or between two tiles in front of it. The tiles keep
+// their size as far as `area` has the room; past that everything shrinks
+// alike.
+/**
+ * @param {Rect[]} rects
+ * @param {boolean[]} crowded
+ * @param {Rect} area
+ * @param {"x" | "y"} pos
+ * @param {"width" | "height"} len
+ * @returns {{start: number, end: number}[]}
+ */
+function spreadAxis(rects, crowded, area, pos, len) {
+    // Tenths of a pixel: edges meant to line up do.
+    var edges = rects.map(function (r, i) { return { at: Math.round(r[pos] * 10) / 10, tile: i, end: 0 }; })
+        .concat(rects.map(function (r, i) { return { at: Math.round((r[pos] + r[len]) * 10) / 10, tile: i, end: 1 }; }))
+        .sort(function (a, b) { return a.at - b.at || b.end - a.end || a.tile - b.tile; });
+    /** @type {number[][]} */
+    var rank = rects.map(function () { return [0, 0]; });
+    edges.forEach(function (e, k) { rank[e.tile][e.end] = k; });
+
+    // The distances to keep: from edge `from` to edge `to`, a tile's own
+    // `size` or, without one, a clear spot.
+    /** @type {{from: number, to: number, size: number}[]} */
+    var gaps = [];
+    /** @type {function(number, number, number): void} */
+    var keep = function (from, to, size) {
+        // Edges that line up stay so, but two tiles side by side make way.
+        if (from < to && (edges[from].at < edges[to].at || edges[from].end > edges[to].end)) {
+            gaps.push({ from: from, to: to, size: size });
+        }
+    };
+    rects.forEach(function (r, i) {
+        keep(rank[i][0], rank[i][1], r[len]);
+        crowded.forEach(function (c, k) {
+            if (!c || k >= i || !rectsOverlap(rects[k], r)) return;
+            keep(rank[k][0], rank[i][0], 0);
+            keep(rank[i][1], rank[k][1], 0);
+            for (var j = k + 1; j < rects.length; j++) {
+                if (rectsOverlap(rects[k], rects[j])) keep(rank[i][1], rank[j][0], 0);
+            }
+        });
+    });
+
+    /** @typedef {function({size: number}): number} Wanted */
+    // Push the edges up, or down, until every distance holds.
+    /** @type {function(number[], Wanted): number[]} */
+    var pushUp = function (at, wanted) {
+        for (var k = 0; k < at.length; k++) {
+            if (k > 0) at[k] = Math.max(at[k], at[k - 1]);
+            gaps.forEach(function (g) { if (g.to === k) at[k] = Math.max(at[k], at[g.from] + wanted(g)); });
+        }
+        return at;
+    };
+    /** @type {function(number[], Wanted): number[]} */
+    var pushDown = function (at, wanted) {
+        for (var k = at.length - 1; k >= 0; k--) {
+            if (k < at.length - 1) at[k] = Math.min(at[k], at[k + 1]);
+            gaps.forEach(function (g) { if (g.from === k) at[k] = Math.min(at[k], at[g.to] - wanted(g)); });
+        }
+        return at;
+    };
+    // The least room the distances take up together.
+    /** @type {function(Wanted): number} */
+    var room = function (wanted) { return pushUp(edges.map(function () { return 0; }), wanted)[edges.length - 1]; };
+
+    var share = 1;
+    /** @type {Wanted} */
+    var wanted = function (g) { return g.size > 0 ? Math.max(g.size * share, Math.min(g.size, CLEAR_SPOT)) : CLEAR_SPOT; };
+    while (share > 0.5 && room(wanted) > area[len]) share -= 0.1;
+    if (room(wanted) > area[len]) {
+        var unit = area[len] / room(function (g) { return g.size > 0 ? 2 : 1; });
+        wanted = function (g) { return g.size > 0 ? Math.min(g.size, 2 * unit) : Math.min(CLEAR_SPOT, unit); };
+    }
+
+    // Halfway between making room towards the end and towards the start.
+    var near = area[pos];
+    var far = near + area[len];
+    var places = edges.map(function (e) { return e.at; });
+    var up = pushDown(pushUp(places.slice(), wanted).map(function (v) { return Math.min(v, far); }), wanted);
+    var down = pushUp(pushDown(places.slice(), wanted).map(function (v) { return Math.max(v, near); }), wanted);
+    return rank.map(function (k) {
+        return { start: (up[k[0]] + down[k[0]]) / 2, end: (up[k[1]] + down[k[1]]) / 2 };
+    });
+}
+
+// Floating tiles as the card draws them: `rects` (px, back to front) inside
+// `area`, moved apart just enough that each one shows a clear spot. The
+// same rects when all of them do already.
+/**
+ * @param {Rect[]} rects
+ * @param {Rect} area
+ * @returns {Rect[]}
+ */
+function spreadTiles(rects, area) {
+    var out = rects;
+    var crowded = rects.map(function () { return false; });
+    // Making room for one tile can take it from another: look again, with
+    // at least one more tile each time.
+    for (;;) {
+        var more = false;
+        for (var i = 0; i < rects.length; i++) {
+            if (!crowded[i] && !hasClearSpot(out, i)) crowded[i] = more = true;
+        }
+        if (!more) return out;
+        var xs = spreadAxis(rects, crowded, area, "x", "width");
+        var ys = spreadAxis(rects, crowded, area, "y", "height");
+        out = rects.map(function (_, k) {
+            return { x: xs[k].start, y: ys[k].start, width: xs[k].end - xs[k].start, height: ys[k].end - ys[k].start };
+        });
+    }
+}
+
+// Floating tiles back to front, as indices: a later one is in front, as KWin
+// draws them, but one lying inside another is in front of that either way,
+// or nothing would show of it. In shares of the screen; a hundredth over the
+// edge is still inside.
+/**
+ * @param {Rect[]} rects
+ * @returns {number[]}
+ */
+function floatingOrder(rects) {
+    /** @type {number[]} */
+    var order = [];
+    var slack = 0.01;
+    rects.forEach(function (r, i) {
+        var at = 0;
+        while (at < order.length) {
+            var o = rects[order[at]];
+            if (o.width * o.height < r.width * r.height && o.x >= r.x - slack && o.y >= r.y - slack &&
+                    o.x + o.width <= r.x + r.width + slack && o.y + o.height <= r.y + r.height + slack) break;
+            at++;
+        }
+        order.splice(at, 0, i);
+    });
+    return order;
+}
+
+// The card of the user's own Meta+T layout, from KWin's root tile of it, and
+// its tiles by zone id; null with fewer than two tiles. Its zones carry
+// their own shape on a cardW x cardH card (frac) and are listed topmost
+// first, the order a hit tests them in (floatingOrder). The shape is the
+// tile's own, but for floating tiles too well covered to aim at: those are
+// drawn moved apart (spreadTiles). `apart`: a divider sets the card off from
+// the others.
+/**
+ * @param {Tile | null} root
+ * @param {number} cardW
+ * @param {number} cardH
+ * @returns {CustomLayout | null}
+ */
+function customLayoutOf(root, cardW, cardH) {
+    /** @type {ZoneDef[]} */
+    var zones = [];
+    /** @type {Object<string, Tile>} */
+    var tiles = {};
+    // `own`: where `parent` is in KWin's layout; `drawn`: on the card.
+    /** @type {function(Tile, Rect, Rect): void} */
+    var collect = function (parent, own, drawn) {
+        /** @type {Tile[]} */
+        var kids = [];
+        /** @type {Rect[]} */
+        var places = [];
+        /** @type {Rect[]} */
+        var shapes = [];
+        var listed = parent.tiles || [];
+        for (var i = 0; i < listed.length; i++) {
+            var tile = listed[i];
+            var g = tile && tile.relativeGeometry;
+            if (!tile || !g) continue;
+            var place = { x: g.x, y: g.y, width: g.width, height: g.height };
+            kids.push(tile);
+            places.push(place);
+            shapes.push(own === drawn ? place : {
+                x: drawn.x + (g.x - own.x) * drawn.width / own.width,
+                y: drawn.y + (g.y - own.y) * drawn.height / own.height,
+                width: g.width * drawn.width / own.width,
+                height: g.height * drawn.height / own.height
+            });
+        }
+        var floating = parent.layoutDirection === 0;
+        var order = floating ? floatingOrder(places) : kids.map(function (_, k) { return k; });
+        if (floating) {
+            /** @type {function(Rect): Rect} */
+            var onCard = function (r) {
+                return { x: r.x * cardW, y: r.y * cardH, width: r.width * cardW, height: r.height * cardH };
+            };
+            var stack = order.map(function (k) { return onCard(shapes[k]); });
+            var spread = spreadTiles(stack, onCard(drawn));
+            if (spread !== stack) {
+                order.forEach(function (k, n) {
+                    var r = spread[n];
+                    shapes[k] = { x: r.x / cardW, y: r.y / cardH, width: r.width / cardW, height: r.height / cardH };
+                });
+            }
+        }
+        order.forEach(function (k) {
+            var s = shapes[k];
+            if ((kids[k].tiles || []).length > 0) {
+                collect(kids[k], places[k], s);
+                return;
+            }
+            var id = "tile" + zones.length;
+            tiles[id] = kids[k];
+            zones.unshift({ id: id, frac: { fx: s.x, fy: s.y, fw: s.width, fh: s.height }, floating: floating });
+        });
+    };
+    var whole = { x: 0, y: 0, width: 1, height: 1 };
+    if (root) collect(root, whole, whole);
+    return zones.length < 2 ? null : { card: { id: "custom", zones: zones, apart: true }, tiles: tiles };
+}
+
+// The tiles in front of the one with zone id `id`, lowest first: those on
+// top of it, and those on top of one of these, so that raising their windows
+// in this order keeps every one of them where it belongs.
+/**
+ * @param {CustomLayout} layout
+ * @param {string} id
+ * @returns {Tile[]}
+ */
+function tilesInFront(layout, id) {
+    var ids = layout.card.zones.map(function (z) { return z.id; });
+    var own = tileWindowRect(layout.tiles[id]);
+    /** @type {Tile[]} */
+    var front = [];
+    if (!own) return front;
+    var rects = [own];
+    for (var i = ids.indexOf(id) - 1; i >= 0; i--) {
+        var rect = tileWindowRect(layout.tiles[ids[i]]);
+        if (rect && rects.some(rectsOverlap.bind(null, rect))) {
+            front.push(layout.tiles[ids[i]]);
+            rects.push(rect);
+        }
+    }
+    return front;
+}
+
+// What shows of `rect` behind the rects `covers`, as rects side by side.
+/**
+ * @param {Rect} rect
+ * @param {Rect[]} covers
+ * @returns {Rect[]}
+ */
+function uncoveredParts(rect, covers) {
+    return covers.reduce(function (parts, c) {
+        /** @type {Rect[]} */
+        var left = [];
+        parts.forEach(function (p) {
+            var x1 = Math.max(p.x, Math.min(p.x + p.width, c.x));
+            var x2 = Math.max(p.x, Math.min(p.x + p.width, c.x + c.width));
+            var y1 = Math.max(p.y, Math.min(p.y + p.height, c.y));
+            var y2 = Math.max(p.y, Math.min(p.y + p.height, c.y + c.height));
+            if (x1 === x2 || y1 === y2) {
+                left.push(p);
+                return;
+            }
+            left.push({ x: p.x, y: p.y, width: p.width, height: y1 - p.y },
+                { x: p.x, y: y1, width: x1 - p.x, height: y2 - y1 },
+                { x: x2, y: y1, width: p.x + p.width - x2, height: y2 - y1 },
+                { x: p.x, y: y2, width: p.width, height: p.y + p.height - y2 });
+        });
+        return left.filter(function (p) { return p.width > 0 && p.height > 0; });
+    }, [rect]);
+}
+
+// Where KWin puts a window in a tile (Tile::windowGeometry, which scripts
+// can't read): the tile less its padding, whole at the work area's edges and
+// half between tiles. Quick tiles have none.
+/**
+ * @param {Tile} tile
+ * @returns {Rect | null}
+ */
+function tileWindowRect(tile) {
+    var g = tile.absoluteGeometry;
+    var f = tile.relativeGeometry;
+    if (!g || !f) return null;
+    var pad = tile.padding || 0;
+    var left = f.x > 0 ? pad / 2 : pad;
+    var top = f.y > 0 ? pad / 2 : pad;
+    var right = f.x + f.width < 1 ? pad / 2 : pad;
+    var bottom = f.y + f.height < 1 ? pad / 2 : pad;
+    return { x: g.x + left, y: g.y + top, width: g.width - left - right, height: g.height - top - bottom };
+}
+
 // Columns and rows of the card grid. Cards keep their size; as many as fit
 // the area (less `chrome`, the popup's frame, padding and side margin) go in
 // one row, and when they do not all fit the rows are balanced (7 cards that
@@ -197,23 +558,57 @@ function cardGrid(count, areaWidth, cardW, gap, chrome) {
     return { cols: Math.ceil(n / rows), rows: rows };
 }
 
+// The divider before a card set apart (LayoutDef.apart, always the last
+// one): a line this wide, with the cards' usual gap on both sides.
+/** @type {number} */
+var DIVIDER_W = 1;
+
+// The room the divider adds to the row of the last card: none when no card
+// is set apart, or when it starts a row of its own.
+/**
+ * @param {LayoutDef[]} layouts
+ * @param {number} cols
+ * @param {number} gap
+ * @returns {number}
+ */
+function dividerRoom(layouts, cols, gap) {
+    var last = layouts.length - 1;
+    return last >= 0 && layouts[last].apart && last % cols > 0 ? gap + DIVIDER_W : 0;
+}
+
+// Width of the card grid: its widest row. A divider counts only in a full
+// last row; in a shorter one it takes less than the card missing there.
+/**
+ * @param {LayoutDef[]} layouts
+ * @param {number} cols
+ * @param {number} cardW
+ * @param {number} gap
+ * @returns {number}
+ */
+function gridWidth(layouts, cols, cardW, gap) {
+    return cols * (cardW + gap) - gap + (layouts.length % cols === 0 ? dividerRoom(layouts, cols, gap) : 0);
+}
+
 // Offset of a card within the card grid. The single source of card
 // positions: drawing and hit-testing both use it, so they cannot disagree.
-// A shorter last row is centred.
+// A row narrower than the grid is centred.
 /**
+ * @param {LayoutDef[]} layouts
  * @param {number} index
- * @param {number} count
  * @param {number} cols
  * @param {number} cardW
  * @param {number} cardH
  * @param {number} gap
  * @returns {{x: number, y: number}}
  */
-function cardOrigin(index, count, cols, cardW, cardH, gap) {
+function cardOrigin(layouts, index, cols, cardW, cardH, gap) {
     var row = Math.floor(index / cols);
-    var inRow = Math.min(cols, count - row * cols);
+    var inRow = Math.min(cols, layouts.length - row * cols);
+    var divider = (row + 1) * cols >= layouts.length ? dividerRoom(layouts, cols, gap) : 0;
+    var rowW = inRow * (cardW + gap) - gap + divider;
     return {
-        x: (index % cols) * (cardW + gap) + (cols - inRow) * (cardW + gap) / 2,
+        x: Math.round((gridWidth(layouts, cols, cardW, gap) - rowW) / 2) + (index % cols) * (cardW + gap)
+            + (index === layouts.length - 1 ? divider : 0),
         y: row * (cardH + gap)
     };
 }
@@ -236,7 +631,19 @@ function clampNumber(value, fallback, lo, hi) {
     return Math.min(Math.max(n, lo), hi);
 }
 
-// Screen-area fractions of a zone given the current grid splits.
+// Screen-area fractions of a card's zone: its own shape (a Meta+T tile), or
+// its quick tile's given the current grid splits.
+/**
+ * @param {ZoneDef} zone
+ * @param {number} hs
+ * @param {number} vs
+ * @returns {FracRect}
+ */
+function zoneFrac(zone, hs, vs) {
+    return zone.frac || zoneRectFrac(zone.id, hs, vs);
+}
+
+// Screen-area fractions of a quick-tile zone given the current grid splits.
 /**
  * @param {string} zoneId
  * @param {number} hs
@@ -257,7 +664,7 @@ function zoneRectFrac(zoneId, hs, vs) {
     }
 }
 
-// KWin slot that applies a zone.
+// KWin slot that applies a quick-tile zone; "" for any other.
 /**
  * @param {string} zoneId
  * @returns {string}
@@ -286,8 +693,9 @@ function zoneSlot(zoneId) {
  * @returns {Rect}
  */
 function zoneRectInPopup(layouts, layoutIndex, zoneId, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs) {
-    var o = cardOrigin(layoutIndex, layouts.length, cols, cardW, cardH, gap);
-    var f = zoneRectFrac(zoneId, hs, vs);
+    var o = cardOrigin(layouts, layoutIndex, cols, cardW, cardH, gap);
+    var zone = layouts[layoutIndex].zones.find(function (z) { return z.id === zoneId; });
+    var f = zoneFrac(zone || { id: "" }, hs, vs);
     var cardX = popupX + pad + o.x;
     var cardY = popupY + pad + o.y;
     return {
@@ -355,7 +763,8 @@ function quickTilesOf(tile) {
 
 // The card and zone under the given position, or null: cards in index
 // order, each card's zones in its own order. The same zone id can be on
-// several cards; the card says which one is lit.
+// several cards; the card says which one is lit. A skipped zone still covers
+// what lies under it (floating Meta+T tiles).
 /**
  * @param {LayoutDef[]} layouts
  * @param {number} cols
@@ -376,10 +785,9 @@ function hitTestZones(layouts, cols, posX, posY, popupX, popupY, cardW, cardH, g
     for (var li = 0; li < layouts.length; li++) {
         var zones = layouts[li].zones;
         for (var zi = 0; zi < zones.length; zi++) {
-            if (skip && skip.indexOf(zones[zi].id) >= 0) continue;
             var r = zoneRectInPopup(layouts, li, zones[zi].id, cols, popupX, popupY, cardW, cardH, gap, pad, hs, vs);
             if (posX >= r.x && posX <= r.x + r.width && posY >= r.y && posY <= r.y + r.height) {
-                return { layout: li, zone: zones[zi].id };
+                return skip && skip.indexOf(zones[zi].id) >= 0 ? null : { layout: li, zone: zones[zi].id };
             }
         }
     }
@@ -526,7 +934,7 @@ function assistZones(source, snapped, cardZones, occupied) {
         var opposite = OPPOSITE_HALF[snapped];
         out = free(opposite) ? [opposite] : HALF_QUARTERS[opposite].filter(free);
     } else {
-        out = ["topLeft", "topRight", "bottomLeft", "bottomRight"].filter(function (z) {
+        out = QUARTERS.filter(function (z) {
             return z !== snapped && free(z);
         });
     }
@@ -576,9 +984,8 @@ function topLayer(snappedZone, tiled) {
  * @returns {AssistWindow | null}
  */
 function swapPartner(from, to, tiled, occupied) {
-    var quarters = ["topLeft", "topRight", "bottomLeft", "bottomRight"];
     var sameShape = OPPOSITE_HALF[from] === to ||
-        (from !== to && quarters.indexOf(from) >= 0 && quarters.indexOf(to) >= 0);
+        (from !== to && QUARTERS.indexOf(from) >= 0 && QUARTERS.indexOf(to) >= 0);
     if (!sameShape || occupied.some(function (z) { return zonesOverlap(z, from); })) return null;
     for (var i = 0; i < tiled.length; i++) {
         if (zonesOverlap(tiled[i].zone, to)) {
@@ -828,20 +1235,16 @@ function assistCardGrid(count, width, height) {
     if (count <= 0) return { cols: 0, rows: 0, cardW: 0, cardH: 0, scroll: false };
     var innerW = width - 2 * ASSIST_PADDING;
     var innerH = height - 2 * ASSIST_PADDING;
-    /** @type {AssistGrid} */
-    var grid = { cols: 1, rows: count, cardW: ASSIST_CARD_MIN_W,
-        cardH: Math.floor(ASSIST_CARD_MIN_W * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H), scroll: true };
-    for (var cardW = ASSIST_CARD_MAX_W; cardW >= ASSIST_CARD_MIN_W; cardW--) {
-        var cardH = Math.floor(cardW * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H);
-        var cols = Math.min(count, Math.floor((innerW + ASSIST_GAP) / (cardW + ASSIST_GAP)));
-        if (cols < 1) continue;
+    /** @type {function(number): AssistGrid} */
+    var gridFor = function (cardW) {
+        var cols = Math.max(1, Math.min(count, Math.floor((innerW + ASSIST_GAP) / (cardW + ASSIST_GAP))));
         var rows = Math.ceil(count / cols);
-        if (rows * cardH + (rows - 1) * ASSIST_GAP <= innerH) {
-            return { cols: cols, rows: rows, cardW: cardW, cardH: cardH, scroll: false };
-        }
-    }
-    grid.cols = Math.max(1, Math.min(count, Math.floor((innerW + ASSIST_GAP) / (ASSIST_CARD_MIN_W + ASSIST_GAP))));
-    grid.rows = Math.ceil(count / grid.cols);
+        var cardH = Math.floor(cardW * ASSIST_THUMB_RATIO + ASSIST_CAPTION_H);
+        return { cols: cols, rows: rows, cardW: cardW, cardH: cardH,
+            scroll: cardW > innerW || rows * cardH + (rows - 1) * ASSIST_GAP > innerH };
+    };
+    var grid = gridFor(ASSIST_CARD_MAX_W);
+    for (var w = ASSIST_CARD_MAX_W - 1; grid.scroll && w >= ASSIST_CARD_MIN_W; w--) grid = gridFor(w);
     return grid;
 }
 

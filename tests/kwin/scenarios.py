@@ -24,7 +24,11 @@ from sandbox import (HERE, PKG_ID, KEY_DOWN, KEY_ESC, KEY_LEFT, KEY_LEFTMETA, KE
                      KEY_UP, QML, RGBA_BYTE_ORDER, Sandbox, missing_requirements)
 
 # The popup's geometry and default settings, as in contents/ui/main.qml.
-CARD_W, CARD_H, GAP, PAD = 130, 70, 10, 14
+# A card has the shape of its screen's work area (main.js cardSize): CARD on
+# the default 1920x1080 screens (a panel's few px stay within zone_point's
+# tolerance), other sizes where a scenario passes card=.
+CARD = CARD_W, CARD_H = 130, 73
+GAP, PAD = 10, 14
 ROW_W = 3 * CARD_W + 2 * GAP
 TOP_GAP, PEEK = 25, 15
 # The trigger band reaches MARGIN (activationMargin) beyond the popup on each
@@ -80,7 +84,7 @@ def screen_of(sb, name):
 
 
 # Our two caption-less internal windows are told apart by height, which holds
-# for any card count: the popup is one or two card rows (106 or 186 px), while
+# for any card count: the popup is one or two card rows (109 to 246 px), while
 # the zone overlay covers a whole work area (>= 540 px even at 200 % scale).
 # Width cannot tell them apart: seven cards make a popup ~1006 px wide. The
 # test panel (open_panel) is a third caption-less window: a short strip as
@@ -109,40 +113,48 @@ def overlay(sb):
     return c[0] if c else None
 
 
-def card_origin(index, count, cols):
+def popup_size(cards, card=CARD, rows=1):
+    """The popup's size with `cards` cards in `rows` balanced rows."""
+    cols = -(-cards // rows)
+    return (cols * card[0] + (cols - 1) * GAP + 2 * PAD + 8, rows * card[1] + (rows - 1) * GAP + 2 * PAD + 8)
+
+
+def card_origin(index, count, cols, card=CARD):
     """A card's offset in the card grid (main.js cardOrigin): rows of `cols`,
     a shorter last row centred."""
+    card_w, card_h = card
     row = index // cols
     in_row = min(cols, count - row * cols)
-    return ((index % cols) * (CARD_W + GAP) + (cols - in_row) * (CARD_W + GAP) / 2, row * (CARD_H + GAP))
+    return ((index % cols) * (card_w + GAP) + (cols - in_row) * (card_w + GAP) / 2, row * (card_h + GAP))
 
 
-def zone_point(p, zone, layout_index=None, cards=3, h=0.5, v=0.5):
+def zone_point(p, zone, layout_index=None, cards=3, h=0.5, v=0.5, card=CARD):
     """Centre of a zone's mini-target on card `layout_index` (default: the
     zone's card among the default three) of the popup `p`, which must show
     exactly `cards` cards (pass `cards=` for any other count: the default
-    is three). The columns and rows are read off the popup's measured size
+    is three) of size `card` (the screen's shape). The columns and rows are read off the popup's measured size
     (cards, padding and the Breeze frame, as POPUP_W), and the card grid is
     centred in the dialog frame; good to a few px, and every zone is >= 39x21
     px. A popup that cannot be `cards` balanced cards wide (a wrong or
     forgotten `cards=`) fails loudly instead of hovering the wrong place."""
     px, py, pw, ph = rect(p["geo"])
+    card_w, card_h = card
     if layout_index is None:
         layout_index = LAYOUT_OF[zone]
     frame_w = POPUP_W - ROW_W  # padding plus Breeze frame, the same on both axes
-    cols = round((pw - frame_w + GAP) / (CARD_W + GAP))
-    rows = round((ph - frame_w + GAP) / (CARD_H + GAP))
-    grid_w = cols * CARD_W + (cols - 1) * GAP
-    grid_h = rows * CARD_H + (rows - 1) * GAP
+    cols = round((pw - frame_w + GAP) / (card_w + GAP))
+    rows = round((ph - frame_w + GAP) / (card_h + GAP))
+    grid_w = cols * card_w + (cols - 1) * GAP
+    grid_h = rows * card_h + (rows - 1) * GAP
     check(cols >= 1 and rows >= 1 and abs(pw - (grid_w + frame_w)) <= 4 and abs(ph - (grid_h + frame_w)) <= 4
           and cols * rows >= cards and cols == -(-cards // rows),
           "zone_point: the popup %sx%s is not a balanced grid of %d cards (%dx%d measured); "
-          "pass cards= for a popup of another card count" % (pw, ph, cards, cols, rows))
-    ox, oy = card_origin(layout_index, cards, cols)
+          "pass cards= for a popup of another card count, card= for another card size" % (pw, ph, cards, cols, rows))
+    ox, oy = card_origin(layout_index, cards, cols, card)
     x0 = px + (pw - grid_w) / 2 + ox
     y0 = py + (ph - grid_h) / 2 + oy
     fx0, fx1, fy0, fy1 = zone_frac(zone, h, v)
-    return (x0 + CARD_W * (fx0 + fx1) / 2, y0 + CARD_H * (fy0 + fy1) / 2)
+    return (x0 + card_w * (fx0 + fx1) / 2, y0 + card_h * (fy0 + fy1) / 2)
 
 
 def zone_rect(screen_geo, zone, h=0.5, v=0.5):
@@ -209,15 +221,29 @@ def titlebar(sb, caption, dx=None):
     return (g[0] + (g[2] / 2 if dx is None else dx), g[1] + 14)
 
 
+def settled_popup(sb, y, timeout=2.0):
+    """The popup once it has stopped sliding and reaches below global `y`
+    (a busy machine can still be sliding it in when the drag's rest is over,
+    and a zone aimed at then is off). As it is after `timeout` s."""
+    last, end = None, time.time() + timeout
+    while True:
+        p = popup(sb)
+        geo = p and p["geo"]
+        if (geo and geo == last and geo["y"] + geo["h"] > y) or time.time() > end:
+            return p
+        last = geo
+        time.sleep(0.03)
+
+
 def snap_via_popup(sb, caption, grab, band_point, zone, name, meta=False, h=0.5, v=0.5,
-                   layout_index=None, cards=3):
+                   layout_index=None, cards=3, card=CARD):
     """Drag `caption` from `grab` into the band at `band_point`, hover `zone`
     on the popup (on card `layout_index` of `cards` cards, see zone_point),
-    drop. Returns (popup, overlay, window-after)."""
+    drop. `card` is the card size there. Returns (popup, overlay, window-after)."""
     sb.drag([grab, (band_point[0], band_point[1] + 150), band_point], release=False, meta=meta)
-    p = popup(sb)
+    p = settled_popup(sb, band_point[1])
     check(p is not None, "popup not shown at " + str(band_point))
-    sb.hover(*zone_point(p, zone, layout_index=layout_index, cards=cards, h=h, v=v), ms=450)
+    sb.hover(*zone_point(p, zone, layout_index=layout_index, cards=cards, h=h, v=v, card=card), ms=450)
     p = popup(sb)
     o = overlay(sb)
     shot(sb, name)
@@ -540,6 +566,131 @@ def s_rows_on_narrow_screen(sb_factory):
               "window at %s, expected %s" % (w["geo"], zone_rect(g, "bottomLeft")))
 
 
+def s_rows_change_between_screens(sb_factory):
+    """Seven cards are one row on a 1920 px output and two on the 960 px one
+    beside it. Crossing over with the popup already shown once, it takes the
+    two-row size, stays within the small output, and a card on its second
+    row is drawn and takes the drop; back on the wide one it is one row
+    again. (Before 2.4 it kept the first screen's size.)"""
+    with sb_factory(outputs=2, script_config=ALL_CARDS) as sb:
+        sb.layout(**{"Virtual-1": {"scale": 2}})
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        check(g1[2] == 960, "setup: scale not applied: %s" % (g1,))
+        mid0, mid1 = g0[0] + g0[2] / 2, g1[0] + g1[2] / 2
+        sb.open_window("W", 300, 300, 600, 300)
+        sb.drag([titlebar(sb, "W"), (mid0, 190), (mid0, 40)], release=False, hold_ms=300)
+        check_popup_size(popup(sb), 7, CARD, "wide output")
+        sb.hover(mid1, g1[1] + 40, ms=500)
+        p = popup(sb)
+        shot(sb, "rows-crossed")
+        check_popup_size(p, 7, CARD, "small output", rows=2)
+        px, py, pw, ph = rect(p["geo"])
+        check(px >= g1[0] and px + pw <= g1[0] + g1[2], "the popup %s is not within the output %s" % (p["geo"], g1))
+        sb.hover(*zone_point(p, "bottomLeft", layout_index=5, cards=7), ms=450)
+        sb.release()
+        time.sleep(0.3)
+        w = sb.window("W")
+        check(near(rect(w["geo"]), zone_rect(g1, "bottomLeft")),
+              "window at %s, expected %s" % (w["geo"], zone_rect(g1, "bottomLeft")))
+        sb.drag([titlebar(sb, "W"), (mid0, 190), (mid0, 40)], release=False, hold_ms=500)
+        check_popup_size(popup(sb), 7, CARD, "back on the wide output")
+        sb.release()
+
+
+def check_popup_size(p, cards, card, what, rows=1):
+    want = popup_size(cards, card, rows)
+    check(p is not None and near((p["geo"]["w"], p["geo"]["h"]), want, 3),
+          "%s: popup %s, expected %sx%s (cards of %sx%s)" % (what, p and p["geo"], *want, *card))
+
+
+def s_cards_portrait_beside_landscape(sb_factory):
+    """Every card has the shape of the monitor under the cursor. A drag from
+    a landscape monitor to a rotated one gets tall cards there, with nothing
+    but the peek showing while the popup resizes; the cards end inside the
+    trigger band, drops land where the cards say, and back on the landscape
+    monitor the cards are wide again."""
+    with sb_factory(outputs=2) as sb:
+        sb.layout(**{"Virtual-1": {"rotate": 90}})
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        check(g1[2:] == (1080, 1920), "setup: Virtual-1 is not portrait: %s" % (g1,))
+        tall = (56, 100)
+        mid0, mid1 = g0[0] + g0[2] / 2, g1[0] + g1[2] / 2
+        sb.open_window("W", 300, 300, 600, 400)
+        sb.drag([titlebar(sb, "W"), (mid0, 190), (mid0, 40)], release=False)
+        check_popup_size(popup(sb), 3, CARD, "landscape")
+        # Into the outer band of the portrait one: the peek, never more.
+        sb.pointer.move(mid1, g1[1] + 120)
+        lowest, end = -9999, time.time() + 0.5
+        while time.time() < end:
+            p = popup(sb)
+            if p is not None and contains(g1, p["geo"]["x"] + 5, g1[1] + 5):
+                lowest = max(lowest, p["geo"]["y"] + p["geo"]["h"] - g1[1])
+        check(0 < lowest <= PEEK + 1, "crossing over, the popup showed %s px, expected the %s px peek" % (lowest, PEEK))
+        sb.hover(mid1, g1[1] + 40, ms=400)
+        p = popup(sb)
+        shot(sb, "portrait-popup")
+        check_popup_size(p, 3, tall, "portrait")
+        check(p["geo"]["y"] == g1[1] + TOP_GAP, "portrait: popup rests at %s" % p["geo"]["y"])
+        check(p["geo"]["y"] + p["geo"]["h"] - 4 - PAD <= g1[1] + 150, "portrait: the cards reach below the trigger band")
+        sb.hover(*zone_point(p, "bottomRight", card=tall), ms=450)
+        o = overlay(sb)
+        sb.release()
+        time.sleep(0.3)
+        check(o is not None and near(rect(o["geo"]), g1), "portrait: overlay %s not covering %s" % (o and o["geo"], g1))
+        check(near(rect(sb.window("W")["geo"]), zone_rect(g1, "bottomRight")),
+              "portrait: window at %s, expected %s" % (sb.window("W")["geo"], zone_rect(g1, "bottomRight")))
+        for zone in ("top", "left"):
+            sb.place("W", g1[0] + 200, 600, 600, 400)
+            p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid1, g1[1] + 40), zone, "portrait-" + zone, card=tall)
+            check(near(rect(w["geo"]), zone_rect(g1, zone)),
+                  "portrait %s: window at %s, expected %s" % (zone, w["geo"], zone_rect(g1, zone)))
+        sb.place("W", g1[0] + 200, 600, 600, 400)
+        p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid0, g0[1] + 40), "topLeft", "portrait-back")
+        check_popup_size(p, 3, CARD, "back on landscape")
+        check(near(rect(w["geo"]), zone_rect(g0, "topLeft")), "back on landscape: window at %s" % w["geo"])
+
+
+def s_cards_follow_rotation(sb_factory):
+    """Rotating the monitor between two drags: the next drag's cards have
+    its new shape, both ways, and drops land on the rotated screen's zones."""
+    with sb_factory(outputs=1) as sb:
+        sb.open_window("W", 200, 400, 600, 400)
+        for degrees, card in ((0, CARD), (90, (56, 100)), (180, CARD), (270, (56, 100)), (0, CARD)):
+            sb.layout(**{"Virtual-0": {"rotate": degrees}})
+            g = screen_of(sb, "Virtual-0")
+            sb.place("W", 200, 400, 600, 400)
+            p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (g[0] + g[2] / 2, g[1] + 40), "bottom",
+                                     "rotated-%d" % degrees, card=card)
+            check_popup_size(p, 3, card, "rotated %d" % degrees)
+            check(near(rect(w["geo"]), zone_rect(g, "bottom")),
+                  "rotated %d: window at %s, expected %s" % (degrees, w["geo"], zone_rect(g, "bottom")))
+
+
+def s_cards_ultrawide(sb_factory):
+    """On a 32:9 monitor the cards are wide (249x70), the band still hugs
+    the popup, and drops land where the cards say."""
+    with sb_factory(outputs=1, width=5120, height=1440) as sb:
+        g = screen_of(sb, "Virtual-0")
+        wide, mid = (249, 70), g[0] + g[2] / 2
+        sb.open_window("W", 2000, 400, 800, 500)
+        for zone in ("right", "topLeft"):
+            sb.place("W", 2000, 400, 800, 500)
+            p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, g[1] + 40), zone, "ultrawide-" + zone, card=wide)
+            check_popup_size(p, 3, wide, "ultrawide")
+            check(near(rect(w["geo"]), zone_rect(g, zone)),
+                  "ultrawide %s: window at %s, expected %s" % (zone, w["geo"], zone_rect(g, zone)))
+        sb.place("W", 2000, 400, 800, 500)
+        sb.drag([titlebar(sb, "W"), (mid, 300), (mid, 120)], release=False, hold_ms=300)
+        half = popup_size(3, wide)[0] / 2
+        for label, off, reveals in (("30 px beside", 30, True), ("100 px beside", 100, False)):
+            for side in (-1, 1):
+                sb.hover(mid + side * (half + off), g[1] + 120, ms=400)
+                p = popup(sb)
+                peeking = p is not None and p["geo"]["y"] + p["geo"]["h"] > g[1]
+                check(peeking == reveals, "ultrawide: %s the popup it %s" % (label, "peeks" if peeking else "hides"))
+        sb.release()
+
+
 def s_settings_apply_on_reconfigure(sb_factory):
     """A change to the script's settings applies when KWin reconfigures (what
     the KWin Scripts dialog's Apply leads to after a reconfigure): with
@@ -594,6 +745,8 @@ def s_settings_extremes(sb_factory):
                 "peekHeight": "78", "highlightDelay": "0", "overlayFadeIn": "1000", "snapAssistScope": "2", **slots(7)},
     }
     for name, cfg in configs.items():
+        # The largest gap above the popup leaves room only for the smallest card.
+        card = CARD if name == "min" else (124, 70)
         cfg = {"layoutSlot1": "0", "snapAssist": "true", "snapGroups": "true", **cfg}
         with sb_factory(outputs=1, script_config=cfg) as sb:
             g = screen_of(sb, "Virtual-0")
@@ -604,7 +757,7 @@ def s_settings_extremes(sb_factory):
             # distance (10 px with topGap 0), so the popup is fully shown
             # before the card is aimed at, as a user would reach for it.
             p, o, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, g[1] + 5), "left", "extremes-" + name,
-                                     layout_index=0, cards=1)
+                                     layout_index=0, cards=1, card=card)
             check(p is not None, "%s: the popup did not reveal" % name)
             check(near(rect(w["geo"]), zone_rect(g, "left")),
                   "%s: drop on the left zone put W at %s, expected the left half %s" % (name, w["geo"], zone_rect(g, "left")))
@@ -656,6 +809,304 @@ def s_none_closes_up(sb_factory):
         check(near(rect(w["geo"]), zone_rect(g, "topLeft")),
               "drop on the right card's top-left: window at %s, expected the top-left quarter %s "
               "(the right card is not quadrants)" % (w["geo"], zone_rect(g, "topLeft")))
+
+
+# ---- the Meta+T card -------------------------------------------------------------
+
+CUSTOM_ON = {"customCard": "true"}
+# The room the divider takes beside the usual gap (main.js dividerRoom).
+DIVIDER = GAP + 1
+FLOATING, COLUMNS, ROWS = 0, 1, 2   # Tile::LayoutDirection
+
+
+def set_custom_tiles(sb, direction, tiles, screen=0, desktop=0, padding=4):
+    """Make `tiles` ([x, y, w, h] fractions) the Meta+T layout of a screen
+    and desktop: side by side or stacked, or floating (the last on top)."""
+    count = sb.probe("""
+        var r = workspace.rootTile(workspace.screens[%d], workspace.desktops[%d]), want = %s;
+        while (r.tiles.length > 1) r.tiles[r.tiles.length - 1].remove();
+        r.layoutDirection = %d;
+        while (r.tiles.length < want.length) r.tiles[r.tiles.length - 1].split(%d);
+        want.forEach(function (t, i) { r.tiles[i].relativeGeometry = {x: t[0], y: t[1], width: t[2], height: t[3]}; });
+        r.padding = %d;
+        return r.tiles.length""" % (screen, desktop, json.dumps(tiles), direction, direction, padding))["result"]
+    check(count == len(tiles), "setup: %s tiles, expected %d" % (count, len(tiles)))
+
+
+def custom_rect(area, tile, padding=4):
+    """Where KWin puts a window in that tile: `padding` from the screen's
+    edges, half of it between tiles (Tile::windowGeometry)."""
+    x, y, w, h = tile
+    left, top = (padding if v == 0 else padding / 2 for v in (x, y))
+    right, bottom = (padding if v > 0.999 else padding / 2 for v in (x + w, y + h))
+    return (area[0] + round(x * area[2]) + left, area[1] + round(y * area[3]) + top,
+            round(w * area[2]) - left - right, round(h * area[3]) - top - bottom)
+
+
+def custom_point(p, fx, fy, cards=4, card=CARD):
+    """A point on the Meta+T card, the last of `cards` in the one-row popup `p`."""
+    want = popup_size(cards, card)
+    px, py, pw, ph = rect(p["geo"])
+    check(near((pw, ph), (want[0] + DIVIDER, want[1]), tol=4),
+          "popup %sx%s, expected %d cards and the divider, %s" % (pw, ph, cards, want))
+    return (px + 4 + PAD + (cards - 1) * (card[0] + GAP) + DIVIDER + fx * card[0], py + 4 + PAD + fy * card[1])
+
+
+def drop_on_custom(sb, caption, area, fx, fy, name, cards=4, card=CARD):
+    """Drag `caption` onto the Meta+T card at those fractions, rest, drop.
+    Returns the preview's rect (the debugLog line; None if it was not up at
+    the drop) and the window after."""
+    sb.new_log()
+    top = (area[0] + area[2] / 2, area[1] + 40)
+    sb.drag([titlebar(sb, caption), (top[0], top[1] + 150), top], release=False)
+    sb.hover(*custom_point(settled_popup(sb, top[1]), fx, fy, cards, card), ms=450)
+    shot(sb, name)
+    shown = overlay(sb) is not None
+    sb.release()
+    time.sleep(0.3)
+    lit = re.findall(r"overlay (?:engage|switch ->) \S+ rect (\{.*?\})", sb.new_log())
+    r = json.loads(lit[-1]) if shown and lit else None
+    return r and (r["x"], r["y"], r["width"], r["height"]), sb.window(caption)
+
+
+def check_custom_drop(sb, what, lit, w, expected):
+    check(lit is not None and near(lit, expected), "%s: the preview is %s, expected %s" % (what, lit, expected))
+    check(near(rect(w["geo"]), expected), "%s: window at %s, expected %s" % (what, w["geo"], expected))
+    check(w["tile"] is not None and w["active"], "%s: not tiled or not active: %s" % (what, w))
+
+
+def s_custom_card_drop(sb_factory):
+    """The Meta+T card shows KWin's 25/50/25 after the three cards; a window
+    goes from a built-in zone to its middle tile, into the same tile again,
+    and back to a built-in zone. With Snap Assist, auto swap and snap groups
+    on, a Meta+T drop starts none of them."""
+    cfg = dict(CUSTOM_ON, snapAssist="true", autoSwap="true", snapGroups="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("Other", 1200, 500, 500, 400)
+        sb.open_window("W", 300, 400, 700, 450)
+        middle = [0.25, 0, 0.5, 1]
+        sb.drag([titlebar(sb, "W"), (g[2] / 2, 190), (g[2] / 2, 40)], release=False)
+        p = settled_popup(sb, 40)
+        x0 = p["geo"]["x"] + 4 + PAD
+        sb.hover(x0 + CARD_W * 0.25, p["geo"]["y"] + 4 + PAD + CARD_H / 2, ms=450)
+        sb.release()
+        check(near(rect(sb.window("W")["geo"]), zone_rect(g, "left")), "setup: W at %s" % sb.window("W")["geo"])
+        check(wait_for(lambda: assist_windows(sb)), "setup: no Snap Assist after a built-in zone")
+        opened = len(assist_opens(sb))
+        for what in ("from the left half", "into the same tile"):
+            lit, w = drop_on_custom(sb, "W", g, 0.5, 0.5, "custom-" + what.replace(" ", "-"))
+            check_custom_drop(sb, what, lit, w, custom_rect(g, middle))
+            time.sleep(0.6)
+            check(not assist_windows(sb) and len(assist_opens(sb)) == opened, what + ": Snap Assist opened")
+            check(not _auto_swap_lines(sb), what + ": auto swap")
+        sb.drag([titlebar(sb, "W"), (g[2] / 2, 190), (g[2] / 2, 40)], release=False)
+        p = settled_popup(sb, 40)
+        sb.hover(p["geo"]["x"] + 4 + PAD + CARD_W * 0.75, p["geo"]["y"] + 4 + PAD + CARD_H / 2, ms=450)
+        sb.release()
+        check(near(rect(sb.window("W")["geo"]), zone_rect(g, "right")), "back: W at %s" % sb.window("W")["geo"])
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+def s_custom_card_per_monitor(sb_factory):
+    """Three rows on a portrait monitor beside a landscape one with two
+    columns and wide gaps: each monitor's popup has its own layout, also when
+    a drag crosses over, and drops land as KWin tiles, gaps included."""
+    with sb_factory(outputs=2, script_config=CUSTOM_ON) as sb:
+        sb.layout(**{"Virtual-1": {"rotate": 90}})
+        g0, g1 = screen_of(sb, "Virtual-0"), screen_of(sb, "Virtual-1")
+        rows = [[0, 0, 1, 0.3], [0, 0.3, 1, 0.4], [0, 0.7, 1, 0.3]]
+        columns = [[0, 0, 0.7, 1], [0.7, 0, 0.3, 1]]
+        set_custom_tiles(sb, ROWS, rows, screen=1)
+        set_custom_tiles(sb, COLUMNS, columns, screen=0, padding=40)
+        sb.open_window("W", 300, 400, 700, 450)
+        for i, row in enumerate(rows):
+            lit, w = drop_on_custom(sb, "W", g1, 0.5, row[1] + row[3] / 2, "custom-portrait-%d" % i, card=(56, 100))
+            check_custom_drop(sb, "portrait row %d" % i, lit, w, custom_rect(g1, row))
+        for i, fx in enumerate((0.35, 0.85)):
+            lit, w = drop_on_custom(sb, "W", g0, fx, 0.5, "custom-landscape-%d" % i)
+            check_custom_drop(sb, "landscape column %d" % i, lit, w, custom_rect(g0, columns[i], 40))
+        # One tile left there: no card and no divider.
+        set_custom_tiles(sb, COLUMNS, [[0, 0, 1, 1]], screen=0)
+        sb.drag([titlebar(sb, "W"), (g1[0] + g1[2] / 2, 190), (g1[0] + g1[2] / 2, 40)], release=False)
+        custom_point(settled_popup(sb, 40), 0.5, 0.5, card=(56, 100))
+        sb.hover(g0[0] + g0[2] / 2, 40, ms=500)
+        check_popup_size(settled_popup(sb, 40), 3, CARD, "one tile")
+        sb.release()
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+def s_custom_card_per_desktop(sb_factory):
+    """Each virtual desktop has its own layout: a switch during the drag
+    changes the card at once, and the drop uses the new desktop's tiles."""
+    with sb_factory(outputs=1, desktops=2, script_config=CUSTOM_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        rows = [[0, 0, 1, 0.6], [0, 0.6, 1, 0.4]]
+        set_custom_tiles(sb, COLUMNS, [[0, 0, 1, 1]], desktop=0)
+        set_custom_tiles(sb, ROWS, rows, desktop=1)
+        sb.open_window("W", 300, 400, 700, 450)
+        sb.probe("win('W').onAllDesktops = true; return 1")
+        sb.drag([titlebar(sb, "W"), (g[2] / 2, 190), (g[2] / 2, 40)], release=False)
+        check_popup_size(settled_popup(sb, 40), 3, CARD, "desktop 1")
+        sb.probe("workspace.currentDesktop = workspace.desktops[1]; return 1")
+        time.sleep(0.5)
+        sb.hover(*custom_point(settled_popup(sb, 40), 0.5, 0.8), ms=450)
+        shot(sb, "custom-desktop-2")
+        sb.release()
+        time.sleep(0.3)
+        check(near(rect(sb.window("W")["geo"]), custom_rect(g, rows[1])), "desktop 2: W at %s" % sb.window("W")["geo"])
+
+
+def s_custom_card_nested(sb_factory):
+    """Tiles inside tiles: a left column, and a right one split into a top
+    row and two tiles below it. Each drop lands in the tile drawn there."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        set_custom_tiles(sb, COLUMNS, [[0, 0, 0.5, 1], [0.5, 0, 0.5, 1]], padding=20)
+        sb.probe("var r = workspace.rootTile(workspace.screens[0], workspace.desktops[0]);"
+                 " r.tiles[1].split(%d); r.tiles[1].tiles[1].split(%d); return 1" % (ROWS, COLUMNS))
+        sb.open_window("W", 300, 400, 700, 450)
+        for i, tile in enumerate(([0, 0, 0.5, 1], [0.5, 0, 0.5, 0.5], [0.5, 0.5, 0.25, 0.5], [0.75, 0.5, 0.25, 0.5])):
+            lit, w = drop_on_custom(sb, "W", g, tile[0] + tile[2] / 2, tile[1] + tile[3] / 2, "custom-nested-%d" % i)
+            check_custom_drop(sb, "nested tile %d" % i, lit, w, custom_rect(g, tile, 20))
+
+
+def s_custom_card_floating(sb_factory):
+    """Overlapping floating tiles: the one on top is picked where they
+    overlap, the one below where it shows, and size-aware zones dims the
+    tile the window can't fit, which still covers the one below it."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        big, small = [0, 0, 1, 1], [0.6, 0.5, 0.35, 0.4]
+        set_custom_tiles(sb, FLOATING, [big, small], padding=10)
+        sb.open_window("W", 300, 400, 700, 450, min_size=(680, 300))
+        lit, w = drop_on_custom(sb, "W", g, 0.77, 0.7, "custom-floating-top")
+        check(lit is not None and near(lit, custom_rect(g, small, 10)), "on top: the preview is %s" % (lit,))
+        lit, w = drop_on_custom(sb, "W", g, 0.3, 0.3, "custom-floating-below")
+        check_custom_drop(sb, "below", lit, w, custom_rect(g, big, 10))
+        sb.place("W", 300, 400, 700, 450)
+        sb.set_script_config(sizeAwareZones="true")
+        sb.reconfigure()
+        lit, w = drop_on_custom(sb, "W", g, 0.77, 0.7, "custom-floating-unfit")
+        check(lit is None and w["tile"] is None, "too small a tile: preview %s, tile %s" % (lit, w["tile"]))
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+# Four floating tiles, each 6% further right and down, the last in front,
+# and where the card shows the corner of each (it moves them apart).
+STACK = [[0.05 + i * 0.06, 0.05 + i * 0.06, 0.4, 0.4] for i in range(4)]
+STACK_POINTS = [(0.07, 0.08), (0.18, 0.28), (0.29, 0.48), (0.5, 0.69)]
+
+
+def put_in_tile(sb, caption, path):
+    """Tile an open window in the Meta+T tile at `path` (child indices)."""
+    sb.probe("win('%s').tile; workspace.rootTile(workspace.screens[0], workspace.desktops[0])%s.manage(win('%s'));"
+             " return 1" % (caption, "".join(".tiles[%d]" % i for i in path), caption))
+
+
+def s_custom_card_stack(sb_factory):
+    """Four floating tiles in a stack with a window in each of the front
+    three: a window goes to every one of them in turn, from the back, behind
+    the windows of the tiles in front, whatever was on top before, and keeps
+    the focus."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        set_custom_tiles(sb, FLOATING, STACK)
+        for i in (3, 1, 2):
+            sb.open_window("T%d" % i, 900, 500, 500, 300)
+            put_in_tile(sb, "T%d" % i, [i])
+        sb.open_window("W", 1000, 600, 600, 350)
+        for to in range(4):
+            lit, w = drop_on_custom(sb, "W", g, *STACK_POINTS[to], "custom-stack-%d" % to)
+            check_custom_drop(sb, "tile %d" % to, lit, w, custom_rect(g, STACK[to]))
+            front = ["T%d" % i for i in (1, 2, 3) if i > to]
+            order = stacking(sb, ["W", "T1", "T2", "T3"])
+            check(order[-1 - len(front):] == ["W"] + front, "tile %d: stacked %s, expected W then %s" % (to, order, front))
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+def s_custom_card_stack_preview(sb_factory):
+    """Two overlapping floating tiles inside a column (125 % scale), a window
+    in the front one: the preview of the back tile is tinted all over, with
+    no seam, and leaves the window in front as it is; after the drop that
+    window is still in front."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        sb.layout(**{"Virtual-0": {"scale": 1.25}})
+        g = screen_of(sb, "Virtual-0")
+        set_custom_tiles(sb, COLUMNS, [[0, 0, 0.4, 1], [0.4, 0, 0.6, 1]])
+        back, front = [0.05, 0.05, 0.3, 0.25], [0.1, 0.1, 0.3, 0.25]
+        sb.probe("""
+            var c = workspace.rootTile(workspace.screens[0], workspace.desktops[0]).tiles[0];
+            c.split(%d); c.tiles[0].split(%d); c.tiles[0].tiles[0].split(%d);
+            %s.forEach(function (t, i) {
+                c.tiles[0].tiles[i].relativeGeometry = {x: t[0], y: t[1], width: t[2], height: t[3]}; });
+            return 1""" % (ROWS, FLOATING, FLOATING, json.dumps([back, front])))
+        sb.open_window("F", 700, 400, 500, 300)
+        put_in_tile(sb, "F", [0, 0, 1])
+        f = rect(sb.window("F")["geo"])
+        check(near(f, custom_rect(g, front)), "setup: F at %s" % (f,))
+        sb.open_window("W", 800, 450, 500, 300)
+        before = sb.capture()
+        top = (g[0] + g[2] / 2, g[1] + 40)
+        sb.drag([titlebar(sb, "W"), (top[0], top[1] + 150), top], release=False)
+        sb.hover(*custom_point(settled_popup(sb, top[1]), 0.05, 0.15), ms=600)
+        shot(sb, "custom-stack-preview")
+        cap = sb.capture()
+        b = custom_rect(g, back)
+        tint = rgba_at(cap, b[0] + 30, b[1] + 30)
+        check(tint[3] > 0 and not same_colour(tint, rgba_at(before, b[0] + 30, b[1] + 30)), "no preview: %s" % (tint,))
+        # Down the strip left of F, past F's top edge, and along the one above it.
+        for x, y in ([(b[0] + 30, y / 2) for y in range(int(2 * f[1]) - 20, int(2 * f[1]) + 20)]
+                     + [(x / 2, b[1] + 12) for x in range(int(2 * f[0]) - 20, int(2 * f[0]) + 20)]):
+            check(same_colour(rgba_at(cap, x, y), tint), "at %s,%s: %s, expected %s" % (x, y, rgba_at(cap, x, y), tint))
+        for x, y in ((f[0] + 40, f[1] + 60), (f[0] + 8, f[1] + 60), (b[0] + b[2] - 12, b[1] + b[3] - 12)):
+            check(same_colour(rgba_at(cap, x, y), rgba_at(before, x, y)), "the window in front is tinted at %s,%s" % (x, y))
+        sb.release()
+        time.sleep(0.3)
+        w = sb.window("W")
+        check(near(rect(w["geo"]), b) and w["active"], "W at %s, expected %s, active" % (w["geo"], b))
+        check(stacking(sb, ["W", "F"]) == ["W", "F"], "W came out in front of F")
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+def s_custom_card_tile_deleted(sb_factory):
+    """The tiles under the cursor are deleted mid-drag: a drop there does
+    nothing, with no script warnings, and the next drag shows what is left."""
+    with sb_factory(outputs=1, script_config=CUSTOM_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 300, 400, 700, 450)
+        sb.drag([titlebar(sb, "W"), (g[2] / 2, 190), (g[2] / 2, 40)], release=False)
+        sb.hover(*custom_point(settled_popup(sb, 40), 0.88, 0.5), ms=450)
+        check(overlay(sb) is not None, "setup: no preview")
+        set_custom_tiles(sb, COLUMNS, [[0, 0, 1, 1]])
+        time.sleep(0.3)
+        sb.release()
+        time.sleep(0.3)
+        w = sb.window("W")
+        check(w["tile"] is None and w["geo"]["w"] == 700, "the deleted tile took the window: %s" % w)
+        sb.drag([titlebar(sb, "W"), (g[2] / 2, 190), (g[2] / 2, 40)], release=False)
+        check_popup_size(settled_popup(sb, 40), 3, CARD, "after the deletion")
+        sb.release()
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+def s_custom_card_wraps(sb_factory):
+    """Seven cards and the Meta+T card on a narrow screen: balanced rows, the
+    divider in the last one, and a drop on the card lands in its tile."""
+    with sb_factory(outputs=1, width=1024, height=768, script_config=dict(ALL_CARDS, **CUSTOM_ON)) as sb:
+        g, card = screen_of(sb, "Virtual-0"), (130, 98)
+        sb.open_window("W", 200, 400, 500, 300)
+        sb.drag([titlebar(sb, "W"), (g[2] / 2, 190), (g[2] / 2, 40)], release=False)
+        p = settled_popup(sb, 40)
+        want = popup_size(8, card, rows=2)
+        check(near(rect(p["geo"])[2:], (want[0] + DIVIDER, want[1]), tol=4), "popup %s, expected %s" % (p["geo"], want))
+        x0 = p["geo"]["x"] + 4 + PAD + 3 * (card[0] + GAP) + DIVIDER
+        y0 = p["geo"]["y"] + 4 + PAD + card[1] + GAP
+        sb.hover(x0 + 0.88 * card[0], y0 + card[1] / 2, ms=450)
+        shot(sb, "custom-wraps")
+        sb.release()
+        time.sleep(0.3)
+        check(near(rect(sb.window("W")["geo"]), custom_rect(g, [0.75, 0, 0.25, 1])), "W at %s" % sb.window("W")["geo"])
 
 
 def s_no_shadow_line(sb_factory):
@@ -820,9 +1271,10 @@ def s_top_gap_max(sb_factory):
         sb.open_window("W", 560, 400, 800, 500)
         sb.drag([titlebar(sb, "W"), (960, 300), (960, 40)], release=False)
         p = popup(sb)
-        y0 = p["geo"]["y"] + (p["geo"]["h"] - CARD_H) / 2
-        x = zone_point(p, "bottomLeft")[0]
-        sb.hover(x, y0 + CARD_H - 3, ms=450)  # just above the card row's bottom edge
+        card = (124, 70)   # the smallest: the gap takes the rest of the band
+        y0 = p["geo"]["y"] + (p["geo"]["h"] - card[1]) / 2
+        x = zone_point(p, "bottomLeft", card=card)[0]
+        sb.hover(x, y0 + card[1] - 3, ms=450)  # just above the card row's bottom edge
         o = overlay(sb)
         sb.release()
         w = sb.window("W")
@@ -5136,10 +5588,23 @@ SCENARIOS = [
     s_half_quarters_card,
     s_seven_cards_band,
     s_rows_on_narrow_screen,
+    s_rows_change_between_screens,
+    s_cards_portrait_beside_landscape,
+    s_cards_follow_rotation,
+    s_cards_ultrawide,
     s_settings_apply_on_reconfigure,
     s_settings_extremes,
     s_card_order,
     s_none_closes_up,
+    s_custom_card_drop,
+    s_custom_card_per_monitor,
+    s_custom_card_per_desktop,
+    s_custom_card_nested,
+    s_custom_card_floating,
+    s_custom_card_stack,
+    s_custom_card_stack_preview,
+    s_custom_card_tile_deleted,
+    s_custom_card_wraps,
     s_no_shadow_line,
     s_first_drag_no_flash,
     s_escape_never_snaps,
