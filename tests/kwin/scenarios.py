@@ -221,13 +221,27 @@ def titlebar(sb, caption, dx=None):
     return (g[0] + (g[2] / 2 if dx is None else dx), g[1] + 14)
 
 
+def settled_popup(sb, y, timeout=2.0):
+    """The popup once it has stopped sliding and reaches below global `y`
+    (a busy machine can still be sliding it in when the drag's rest is over,
+    and a zone aimed at then is off). As it is after `timeout` s."""
+    last, end = None, time.time() + timeout
+    while True:
+        p = popup(sb)
+        geo = p and p["geo"]
+        if (geo and geo == last and geo["y"] + geo["h"] > y) or time.time() > end:
+            return p
+        last = geo
+        time.sleep(0.03)
+
+
 def snap_via_popup(sb, caption, grab, band_point, zone, name, meta=False, h=0.5, v=0.5,
                    layout_index=None, cards=3, card=CARD):
     """Drag `caption` from `grab` into the band at `band_point`, hover `zone`
     on the popup (on card `layout_index` of `cards` cards, see zone_point),
     drop. `card` is the card size there. Returns (popup, overlay, window-after)."""
     sb.drag([grab, (band_point[0], band_point[1] + 150), band_point], release=False, meta=meta)
-    p = popup(sb)
+    p = settled_popup(sb, band_point[1])
     check(p is not None, "popup not shown at " + str(band_point))
     sb.hover(*zone_point(p, zone, layout_index=layout_index, cards=cards, h=h, v=v, card=card), ms=450)
     p = popup(sb)
