@@ -284,7 +284,7 @@ test('the Meta+T card: a check box under the 7th card, off by default', () => {
     assert.equal(entries.customCard.def, 'false')
     const box = widgetBlock('kcfg_customCard')
     assert.match(box, /^<widget class="QCheckBox"/)
-    assert.equal(prop(box, 'text'), 'Show your Meta+T layout (Snap Assist not supported)')
+    assert.equal(prop(box, 'text'), 'Show your Meta+T layout (no Snap Assist on this card)')
     assert.match(prop(box, 'toolTip'), />Adds your KDE tiling layout to the popup\. Press Meta\+T to edit it\. Snap Assist, auto swap and snap groups only work with the other cards\.</)
     const at = (n) => ui.indexOf(`name="${n}"`)
     assert.ok(at('kcfg_layoutSlot7') < at('kcfg_customCard') && at('kcfg_customCard') < at('popupGroup'))

@@ -282,7 +282,7 @@
            <item row="7" column="0" colspan="2">
             <widget class="QCheckBox" name="kcfg_customCard">
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Adds your KDE tiling layout to the popup. Press Meta+T to edit it. Snap Assist, auto swap and snap groups only work with the other cards.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
-             <property name="text"><string>Show your Meta+T layout (Snap Assist not supported)</string></property>
+             <property name="text"><string>Show your Meta+T layout (no Snap Assist on this card)</string></property>
             </widget>
            </item>
           </layout>
