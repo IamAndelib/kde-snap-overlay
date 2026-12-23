@@ -2,10 +2,19 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
-## [Unreleased]
+## [2.4.1] - 2026-12-24
+
+Snap Assist now offers the layout you picked, even when other windows are already tiled there.
 
 **Fixes**
 - **Snap Assist follows the card you drop on:** the layout you pick is now the one you are offered, whatever is tiled in its place. With a window on the right half, dropping another on the left of the *left half + right quarters* card lights both right quarters; with a window in the top-right quarter, dropping one on the left of the columns card lights the whole right half, with that window as the first card. The window already there is always among those offered, and nothing moves unless you pick a card. Before, such zones counted as taken and were not offered. A window that exactly fills one of the card's zones still keeps it, and edge snaps and Meta+arrow work as before.
+
+**Under the hood**
+- New unit and real-KWin tests for it, swaps and auto swap included.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland; the Meta+T card needs Plasma 6.4 or later. Works with Window Geometry Restore 1.5.0.
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
 
 ## [2.4.0] - 2026-12-18
 
