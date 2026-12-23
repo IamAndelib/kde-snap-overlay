@@ -354,6 +354,9 @@ PlasmaCore.Dialog {
     // zones it doesn't fit ([] each with the setting off).
     property var assistUnfit: []
     property var assistPlaced: []
+    // The window an auto swap moved just before this assist opened (null for
+    // none): it holds its zone like a placed one, but is none of the picks.
+    property var assistSwapped: null
     // What the open assist was worked out from (recomputed after every
     // placement): the snapped window's zone, the snap source ("card" or
     // "kwin") with the dropped card's zones, and windows no longer offered
@@ -1211,6 +1214,9 @@ PlasmaCore.Dialog {
                 if (placed) {
                     assistPlaced = assistPlaced.filter(function (w) { return w !== window })
                 }
+                if (window === assistSwapped) {
+                    assistSwapped = null
+                }
                 if (window === assistArriving) {
                     onAssistArrival(true)
                 } else if (card >= 0 || placed || (window.normalWindow && !isAssistWindow(window))) {
@@ -1614,13 +1620,16 @@ PlasmaCore.Dialog {
     // KWin's quick tiles now. Only the visible top layer occupies its zone
     // (Logic.topLayer): the snapped window, then each quick-tiled window on
     // the desktop and not minimized that no window above it overlaps. A
-    // covered window is offered like any other. A snap from `fromZone` (""
+    // covered window is offered like any other, and so is one in a tile that
+    // is no zone of the card dropped on; one seen in a quarter of the half
+    // holding the cards comes first (Logic.sittersFirst). A snap from `fromZone` (""
     // for none) puts that zone and the window to swap first
-    // (Logic.swapPartner, Logic.swapFirst; `partner`, else null).
-    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone) {
+    // (Logic.swapPartner, Logic.swapFirst; `partner`, else null). `swapped`:
+    // the window an auto swap just moved (assistSwapped), else null.
+    function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone, swapped) {
         var order = Workspace.stackingOrder
         var tiled = tiledAround(tiles, snapped, desktop, order)
-        var layer = Logic.topLayer(snappedZone, tiled)
+        var layer = Logic.topLayer(snappedZone, tiled, cardZones, assistPlaced.concat(swapped ? [swapped] : []))
         var occupiedZones = layer.zones
         var occupiedWindows = [snapped].concat(layer.windows)
         var offered = []
@@ -1632,11 +1641,16 @@ PlasmaCore.Dialog {
                 offered.push(order[n])
             }
         }
-        var partner = fromZone ? Logic.swapPartner(fromZone, snappedZone, tiled, occupiedZones) : null
+        // As for autoSwapInto: a swap needs `fromZone` really empty, whatever
+        // card X was dropped on.
+        var seen = Logic.topLayer(snappedZone, tiled)
+        var partner = fromZone ? Logic.swapPartner(fromZone, snappedZone, tiled, seen.zones) : null
         var swap = Logic.swapFirst(Logic.assistZones(source, snappedZone, cardZones, occupiedZones),
             Logic.assistOrder(offered, ctx), fromZone, partner)
         var zones = swap.zones
-        var windows = swap.windows
+        // By the zone holding the cards. Never ahead of a swap's partner: that
+        // zone is then `fromZone`, which nothing seen sits in.
+        var windows = Logic.sittersFirst(swap.windows, zones[0], tiled, seen.windows)
         var empty = []
         for (var j = 0; j < zones.length; j++) {
             var g = tiles[zones[j]] ? tiles[zones[j]].absoluteGeometry : null
@@ -1708,13 +1722,14 @@ PlasmaCore.Dialog {
             endAssist("snap")
             assistExcluded = []
             var fromZone = fromTile !== window.tile ? zoneOfTile(tiles, fromTile) : ""
-            if (autoSwap && fromZone !== "" && autoSwapInto(window, tiles, zone, fromZone, desktop)) {
+            var swapped = autoSwap && fromZone !== "" ? autoSwapInto(window, tiles, zone, fromZone, desktop) : null
+            if (swapped) {
                 fromZone = ""
             }
             if (!snapAssist) {
                 return
             }
-            var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop, fromZone)
+            var offer = assistOffer(tiles, window, zone, source, cardZones, screen, desktop, fromZone, swapped)
             if (offer.empty.length === 0 || offer.windows.length === 0) {
                 if (debugLog) {
                     console.info("[kde-snap-overlay] assist skipped,", offer.empty.length, "empty zones,",
@@ -1731,6 +1746,7 @@ PlasmaCore.Dialog {
             assistCardZones = cardZones
             assistFromZone = fromZone
             assistPlaced = []
+            assistSwapped = swapped
             assistEmpty = offer.empty
             assistBadges = offer.badges
             assistUnfit = offer.unfit
@@ -1757,20 +1773,20 @@ PlasmaCore.Dialog {
     // that Snap Assist could offer (Logic.isTileable) is tiled into
     // `fromZone` with KWin's own tiling and raised, not activated. Its tile
     // change is the script's own (assistOwnTileChange): no snap, no assist
-    // or swap of its own, no group raise. Returns whether it took; refused,
-    // the window is left where it was.
+    // or swap of its own, no group raise. Returns that window; null for none or
+    // refused, the window left where it was.
     function autoSwapInto(snapped, tiles, zone, fromZone, desktop) {
         var tiled = tiledAround(tiles, snapped, desktop, Workspace.stackingOrder)
         var partner = Logic.swapPartner(fromZone, zone, tiled, Logic.topLayer(zone, tiled).zones)
         var tile = tiles[fromZone]
         if (!partner || !tile || !Logic.isTileable(partner)) {
-            return false
+            return null
         }
         if (autoSwapFitCheck && !Logic.fitsZone(Logic.minFrameSize(partner), tile.absoluteGeometry)) {
             if (debugLog) {
                 console.info("[kde-snap-overlay] auto swap", fromZone, zone, "too small for it")
             }
-            return false
+            return null
         }
         var placed = false
         assistOwnTileChange = true
@@ -1787,7 +1803,7 @@ PlasmaCore.Dialog {
         if (debugLog) {
             console.info("[kde-snap-overlay] auto swap", fromZone, zone, placed ? "tiled" : "refused by KWin")
         }
-        return placed
+        return placed ? partner : null
     }
 
     // Work the open assist out again from KWin's tiles. It ends once no
@@ -1803,7 +1819,7 @@ PlasmaCore.Dialog {
         var offer = null
         try {
             offer = assistOffer(assistTiles, assistSnapped, assistSnappedZone, assistSource,
-                assistCardZones, assistScreen, assistDesktop, assistFromZone)
+                assistCardZones, assistScreen, assistDesktop, assistFromZone, assistSwapped)
         } catch (e) {
             // Tile tree gone (its output removed): nothing to offer.
             offer = { empty: [], windows: [], badges: [], unfit: [], partner: null }
@@ -2022,6 +2038,7 @@ PlasmaCore.Dialog {
         assistBadges = []
         assistUnfit = []
         assistPlaced = []
+        assistSwapped = null
         assistSnappedZone = ""
         assistSource = ""
         assistCardZones = []
