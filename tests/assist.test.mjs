@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, swapPartner, swapFirst, isKeyboardSnap,' +
+    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, sittersFirst, swapPartner, swapFirst, isKeyboardSnap,' +
     ' isAssistCandidate, isTileable, assistOrder, assistBadges, screenLabel, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
     ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone,' +
     ' minFrameSize, FIT_TOLERANCE, fitsZone, unfitZones, UNFIT_CHIP }')()
@@ -110,6 +110,70 @@ test('topLayer: without overlaps every tiled window is kept (3a unchanged)', () 
         assert.deepEqual(layer.zones, zones, snapped)
         assert.deepEqual(layer.windows, windows, snapped)
     }
+})
+
+// A drop on a card asks for that card's zones: a window in a tile that is none
+// of them doesn't hold any.
+test('topLayer: a tile that is no zone of the card does not occupy its zones', () => {
+    const R = { name: 'R' }, Q = { name: 'Q' }
+    const offer = (snapped, card, tiled) => {
+        const layer = Logic.topLayer(snapped, tiled, card)
+        return [Logic.assistZones('card', snapped, card, layer.zones), layer.windows]
+    }
+    const quadrants = ['topLeft', 'topRight', 'bottomLeft', 'bottomRight']
+    // Each half + quarters card, dropped on its half, the facing half taken.
+    for (const [half, facing] of Object.entries(Logic.OPPOSITE_HALF)) {
+        const quarters = Logic.HALF_QUARTERS[facing]
+        assert.deepEqual(offer(half, [half, ...quarters], [{ window: R, zone: facing }]), [quarters, []], half)
+    }
+    assert.deepEqual(offer('topLeft', quadrants, [{ window: R, zone: 'right' }]),
+        [['topRight', 'bottomLeft', 'bottomRight'], []])
+    // A half across the card's zones, not just one it splits.
+    assert.deepEqual(offer('topRight', ['left', 'topRight', 'bottomRight'], [{ window: R, zone: 'bottom' }]),
+        [['left', 'bottomRight'], []])
+    assert.deepEqual(offer('bottomLeft', ['top', 'bottomLeft', 'bottomRight'], [{ window: R, zone: 'right' }]),
+        [['top', 'bottomRight'], []])
+    // A quarter in a zone the card keeps whole: the zone is offered.
+    assert.deepEqual(offer('left', ['left', 'right'], [{ window: Q, zone: 'topRight' }]), [['right'], []])
+    assert.deepEqual(offer('topRight', ['left', 'topRight', 'bottomRight'], [{ window: Q, zone: 'bottomLeft' }]),
+        [['left', 'bottomRight'], []])
+    // A quarter on top still holds its zone; the split half under it doesn't.
+    assert.deepEqual(offer('left', ['left', 'topRight', 'bottomRight'],
+        [{ window: Q, zone: 'topRight' }, { window: R, zone: 'right' }]), [['bottomRight'], [Q]])
+    // A window hidden under the split half stays hidden: it holds nothing.
+    assert.deepEqual(offer('left', ['left', 'topRight', 'bottomRight'],
+        [{ window: R, zone: 'right' }, { window: Q, zone: 'topRight' }]), [['topRight', 'bottomRight'], []])
+    // Cards that keep the half whole, and snaps without a card: as before.
+    assert.deepEqual(offer('left', ['left', 'right'], [{ window: R, zone: 'right' }]), [[], [R]])
+    assert.deepEqual(offer('topRight', ['left', 'topRight', 'bottomRight'], [{ window: R, zone: 'left' }]),
+        [['bottomRight'], [R]])
+    assert.deepEqual(Logic.topLayer('left', [{ window: R, zone: 'right' }], []), { zones: ['left', 'right'], windows: [R] })
+})
+
+test('topLayer: a window the assist placed always holds its zone', () => {
+    const R = { name: 'R' }, C = { name: 'C' }
+    const card = ['left', 'topRight', 'bottomRight']
+    // Swapped into the half the card splits: the half is filled.
+    assert.deepEqual(Logic.topLayer('left', [{ window: R, zone: 'right' }], card, [R]), { zones: ['left', 'right'], windows: [R] })
+    // Placed in a quarter under a keep-above R in that half (a raise leaves
+    // it below R): its quarter is filled, the other one still offered.
+    const layer = Logic.topLayer('left', [{ window: R, zone: 'right' }, { window: C, zone: 'topRight' }], card, [C])
+    assert.deepEqual(layer, { zones: ['left', 'topRight'], windows: [C] })
+    assert.deepEqual(Logic.assistZones('card', 'left', card, layer.zones), ['bottomRight'])
+    // The same under a keep-above half the snapped quarter covers.
+    assert.deepEqual(Logic.topLayer('topLeft', [{ window: R, zone: 'left' }, { window: C, zone: 'bottomLeft' }], [], [C]),
+        { zones: ['topLeft', 'bottomLeft'], windows: [C] })
+})
+
+test('sittersFirst: the windows seen in quarters of the zone holding the cards come first', () => {
+    const A = { name: 'A' }, Q = { name: 'Q' }, P = { name: 'P' }, L = { name: 'L' }
+    const tiled = [{ window: L, zone: 'bottomLeft' }, { window: Q, zone: 'topRight' }, { window: P, zone: 'bottomRight' }]
+    const seen = [L, Q, P]
+    assert.deepEqual(Logic.sittersFirst([A, L, Q, P], 'right', tiled, seen), [Q, P, A, L])
+    assert.deepEqual(Logic.sittersFirst([A, L, Q, P], 'right', tiled, [L, P]), [P, A, L, Q], 'a covered one keeps its place')
+    assert.deepEqual(Logic.sittersFirst([A, L, Q, P], 'topRight', tiled, seen), [A, L, Q, P], 'a quarter has no quarters')
+    assert.deepEqual(Logic.sittersFirst([A], 'right', tiled, seen), [A], 'only windows offered')
+    assert.deepEqual(Logic.sittersFirst([A, Q], undefined, tiled, seen), [A, Q], 'no zone')
 })
 
 // The swap offer: X left `from` and snapped into `to`; `tiled` are the other

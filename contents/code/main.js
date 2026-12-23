@@ -906,9 +906,9 @@ function readingOrder(ids) {
 
 // The empty zones to offer after a snap, in reading order. "card": the zones
 // of the card the window was dropped on, minus any that overlap an occupied
-// zone (a partly filled zone is not offered). "kwin": the half or quarter
-// KWin's own tiling used; a half offers the opposite half, or its quarters
-// where that is partly taken. `occupied` includes `snapped`.
+// zone (topLayer leaves out the tiles that are no zone of the card). "kwin": the half or quarter KWin's own
+// tiling used; a half offers the opposite half, or its quarters where that is
+// partly taken. `occupied` includes `snapped`.
 /**
  * @param {string} source "card" or "kwin"
  * @param {string} snapped
@@ -946,14 +946,24 @@ function assistZones(source, snapped, cardZones, occupied) {
 // zones, in stacking order from the top; the snapped zone counts as above
 // them all. A window is kept when its zone overlaps no zone of a window above
 // it, kept or not (a covered window still covers what lies below it).
+// `cardZones`: the zones of the card the snapped window was dropped on, if
+// any. That card asks for its own zones, so a window in a tile that is
+// none of them isn't kept: they are offered over it, and it with them (it
+// still covers what lies below it). The windows in `placed`, put there by the
+// assist itself, are always kept: a swap can fill such a tile, and a
+// keep-above window stays above one placed later.
 // `zones`: the snapped zone and the kept windows' zones, for assistZones;
 // `windows`: the kept windows, which are not offered.
 /**
  * @param {string} snappedZone
  * @param {{window: any, zone: string}[]} tiled
+ * @param {string[]} [cardZones]
+ * @param {any[]} [placed]
  * @returns {{zones: string[], windows: any[]}}
  */
-function topLayer(snappedZone, tiled) {
+function topLayer(snappedZone, tiled, cardZones, placed) {
+    var card = cardZones || [];
+    var own = placed || [];
     var above = [snappedZone];
     var zones = [snappedZone];
     /** @type {any[]} */
@@ -961,13 +971,36 @@ function topLayer(snappedZone, tiled) {
     for (var i = 0; i < tiled.length; i++) {
         var zone = tiled[i].zone;
         var covered = above.some(function (z) { return zonesOverlap(z, zone); });
-        if (!covered) {
+        var foreign = card.length > 0 && card.indexOf(zone) < 0;
+        if (own.indexOf(tiled[i].window) >= 0 || (!covered && !foreign)) {
             windows.push(tiled[i].window);
             if (zones.indexOf(zone) < 0) zones.push(zone);
         }
         above.push(zone);
     }
     return { zones: zones, windows: windows };
+}
+
+// `windows` with those sitting in a quarter of `zone`, a half, first: they
+// are what the user sees there, and a pick enlarges them to it, where any other
+// would cover them. `seen`: the visible top layer (topLayer without a card).
+/**
+ * @template W
+ * @param {W[]} windows
+ * @param {string | undefined} zone
+ * @param {{window: any, zone: string}[]} tiled
+ * @param {any[]} seen
+ * @returns {W[]}
+ */
+function sittersFirst(windows, zone, tiled, seen) {
+    var quarters = (zone && HALF_QUARTERS[zone]) || [];
+    /** @param {W} w */
+    var sits = function (w) {
+        return seen.indexOf(w) >= 0 && tiled.some(function (t) {
+            return t.window === w && quarters.indexOf(t.zone) >= 0;
+        });
+    };
+    return windows.filter(sits).concat(windows.filter(function (w) { return !sits(w); }));
 }
 
 // The swap offer. X left quick tile `from` and snapped into `to`, the same

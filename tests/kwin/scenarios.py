@@ -3413,6 +3413,89 @@ def s_assist_layered_three_layers(sb_factory):
         _layered_pick(sb, g, "bottomLeft", "A")
 
 
+def s_assist_card_splits_half(sb_factory):
+    """R fills the right half and D is dropped on the left of the "left half
+    + right quarters" card: the card's two right quarters light over R, with
+    C and R offered. C fills the top one, R (picked last) the bottom one.
+    With B on the bottom half, a drop on the card's top right lights its left
+    half and bottom right. The first drop on the columns card, and Meta+Left, light nothing."""
+    cfg = {"layoutSlot4": "3"}
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = _layered(sb, [("C", "topLeft"), ("R", "right")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "left", "card-splits-half",
+                       layout_index=3, cards=4)
+        aw = assist_on(sb, ["topRight", "bottomRight"])
+        check(aw is not None, "assist windows %s, expected the two right quarters" % sorted(assist_windows(sb)))
+        offer_is(sb, [("R", []), ("C", [])], "over the half")
+        pick_offered(sb, aw["topRight"], "C")
+        aw = assist_on(sb, ["bottomRight"])
+        check(aw is not None, "after the first pick: assist windows %s, expected bottomRight"
+              % sorted(assist_windows(sb)))
+        offer_is(sb, [("R", [])], "after the first pick")
+        pick_offered(sb, aw["bottomRight"], "R")
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        for c, z in (("D", "left"), ("C", "topRight"), ("R", "bottomRight")):
+            check(near(rect(sb.window(c)["geo"]), zone_rect(g, z)), "%s at %s, expected %s"
+                  % (c, sb.window(c)["geo"], z))
+        warnings = script_warnings(sb)
+        check(not warnings, "Qt warnings from the script: %s" % warnings)
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = _layered(sb, [("B", "bottom")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "topRight", "card-across-half",
+                       layout_index=3, cards=4)
+        aw = assist_on(sb, ["left", "bottomRight"])
+        check(aw is not None, "bottom half filled: assist windows %s, expected left and bottomRight"
+              % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", [])], "across the half")
+        pick_offered(sb, aw["left"], "B")
+        check(near(rect(sb.window("B")["geo"]), zone_rect(g, "left")), "B at %s, expected left" % sb.window("B")["geo"])
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open with no window left to offer")
+    for how in ("columns", "keyboard"):
+        with sb_factory(outputs=1, script_config=cfg) as sb:
+            g = _layered(sb, [("C", "topLeft"), ("R", "right")])
+            if how == "columns":
+                snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "left", "card-keeps-half",
+                               layout_index=0, cards=4)
+            else:
+                quick_tile(sb, "D", "left")
+            time.sleep(1)
+            check(near(rect(sb.window("D")["geo"]), zone_rect(g, "left")), "%s: D not snapped left" % how)
+            check(not assist_opens(sb), "%s: an assist opened: %s" % (how, assist_opens(sb)))
+
+
+def s_assist_card_over_quarter(sb_factory):
+    """Q in the top-right quarter, C floating and used later: D dropped on
+    the left of the columns card lights the whole right half, Q's card
+    first; picking it enlarges Q to that half and ends the assist. After
+    Meta+Left only the empty bottom-right quarter lights, for C."""
+    for how in ("columns", "keyboard"):
+        with sb_factory(outputs=1) as sb:
+            g = screen_of(sb, "Virtual-0")
+            sb.open_window("Q", 900, 150, 700, 450)
+            quick_tile(sb, "Q", "topRight")
+            sb.open_window("C", 700, 720, 500, 300)
+            sb.open_window("D", 200, 300, 600, 400)
+            sb.set_script_config(snapAssist="true")
+            sb.reconfigure()
+            if how == "keyboard":
+                quick_tile(sb, "D", "left")
+                check(assist_on(sb, ["bottomRight"]) is not None, "Meta+Left: assist windows %s, expected bottomRight"
+                      % sorted(assist_windows(sb)))
+                offer_is(sb, [("C", [])], "Meta+Left")
+                continue
+            snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "left", "card-over-quarter")
+            aw = assist_on(sb, ["right"])
+            check(aw is not None, "assist windows %s, expected the right half" % sorted(assist_windows(sb)))
+            offer_is(sb, [("Q", []), ("C", [])], "over the quarter")
+            pick_offered(sb, aw["right"], "Q")
+            check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+            check(near(rect(sb.window("Q")["geo"]), zone_rect(g, "right")), "Q at %s, expected the right half"
+                  % sb.window("Q")["geo"])
+            check(active_caption(sb) == "Q", "active %s, expected Q" % active_caption(sb))
+            warnings = script_warnings(sb)
+            check(not warnings, "Qt warnings from the script: %s" % warnings)
+
+
 def assist_offers(sb):
     """The script's "assist offer" debugLog lines so far (one each time the
     assist opens or is worked out again), each the cards in order as
@@ -5667,6 +5750,8 @@ SCENARIOS = [
     s_assist_ends_when_snapped_moves_desktop,
     s_assist_layered_quarter_over_half,
     s_assist_layered_three_layers,
+    s_assist_card_splits_half,
+    s_assist_card_over_quarter,
     s_assist_scope_all_desktops,
     s_assist_scope_every_screen,
     s_assist_include_minimized,

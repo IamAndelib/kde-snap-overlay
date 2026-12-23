@@ -107,7 +107,7 @@ const mkOutput = (name, x, y, w, h) => ({ name, geometry: { x, y, width: w, heig
 const ASSIST_STATE = ['pendingCardZones', 'kwinSnapWindow', 'lastQuickZones', 'maximizedFromZones', 'windowsBeingAdded', 'assistActive', 'assistEscapeHeld', 'assistScreen',
     'assistDesktop', 'assistSnapped', 'assistTiles', 'assistEmpty', 'assistWindows', 'assistBadges', 'assistPlaced',
     'assistSnappedZone', 'assistSource', 'assistCardZones', 'assistExcluded', 'assistOwnTileChange',
-    'assistFromZone', 'assistPartner', 'pendingFromTile', 'snapFromTile',
+    'assistFromZone', 'assistPartner', 'assistSwapped', 'pendingFromTile', 'snapFromTile',
     'snapWindow', 'snapSource', 'snapCardZones', 'dragStartTile', 'assistArriving', 'assistArrivingZone',
     'assistArriveStart', 'assistFocusTop', 'assistUnfit', 'dragMinFrame', 'unfitZones',
     'dragStartCursor', 'dragHeldMaximized', 'dragUnmaximized',
@@ -372,7 +372,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var pendingScreen = null, pendingCardZones = [], pendingFromTile = null, kwinSnapWindow = null, lastQuickZones = {}, maximizedFromZones = {}, windowsBeingAdded = [];
         var assistActive = false, assistEscapeHeld = false, assistScreen = null, assistDesktop = null, assistSnapped = null, assistTiles = null;
         var assistEmpty = [], assistWindows = [], assistBadges = [], assistPlaced = [], assistSnappedZone = "", assistSource = "";
-        var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false, assistFromZone = "", assistPartner = null;
+        var assistCardZones = [], assistExcluded = [], assistOwnTileChange = false, assistFromZone = "", assistPartner = null, assistSwapped = null;
         var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null, assistUnfit = [];
         var dragMinFrame = null, unfitZones = [];
         var snapWindow = null, snapSource = "", snapCardZones = [], snapFromTile = null, dragStartTile = null;
@@ -1529,6 +1529,147 @@ test('popup drop opens the assist on the other zones', () => {
     dropOnCard(q, qa, 3, 'topRight')
     settle(q)
     assert.deepEqual(emptyIds(q), ['left', 'bottomRight'])
+})
+
+test('popup drop on a half + quarters card offers its quarters over a window tiled in that half', () => {
+    const env = assistSetup({ config: { layoutSlot4: 3 } })
+    const [r, a, b] = [addWindow(env), addWindow(env), addWindow(env)]
+    env.placeInTile(r, env.tilesOf(r.output).right)
+    settle(env)
+    dropOnCard(env, a, 3, 'left')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomRight'])
+    assert.deepEqual(new Set(st(env, 'assistWindows')), new Set([r, b]), 'the window in that half is offered too')
+    // One quarter filled: the other stays lit, still over the half.
+    assert.equal(call(env, 'placeInZone', b, 'topRight'), true)
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['bottomRight'])
+    assert.deepEqual(st(env, 'assistWindows'), [r])
+    // The columns card keeps the half whole: taken, no assist.
+    const c = assistSetup()
+    const [cr, ca] = [addWindow(c), addWindow(c), addWindow(c)]
+    c.placeInTile(cr, c.tilesOf(cr.output).right)
+    settle(c)
+    dropOnCard(c, ca, 0, 'left')
+    settle(c)
+    assert.equal(st(c, 'assistActive'), false)
+    // KWin's edge tiling and Meta+arrow name no card: a plain half, no assist,
+    // even with that card in the popup.
+    for (const snap of [edgeSnap, keySnap]) {
+        const k = assistSetup({ config: { layoutSlot4: 3 } })
+        const [kr, ka] = [addWindow(k), addWindow(k), addWindow(k)]
+        k.placeInTile(kr, k.tilesOf(kr.output).right)
+        settle(k)
+        snap(k, ka, 'left')
+        settle(k)
+        assert.equal(ka.tile, k.tilesOf(ka.output).left)
+        assert.equal(st(k, 'assistActive'), false)
+    }
+})
+
+test('popup drop on the columns card offers the other half over a quarter in it, that window first', () => {
+    const env = assistSetup()
+    const [q, b, a] = [addWindow(env), addWindow(env), addWindow(env)]
+    const tiles = env.tilesOf(q.output)
+    env.placeInTile(q, tiles.topRight)
+    settle(env)
+    dropOnCard(env, a, 0, 'left')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['right'])
+    assert.deepEqual(st(env, 'assistWindows'), [q, b], 'q first, though b was used later')
+    assert.equal(call(env, 'placeInZone', q, 'right'), true)
+    settle(env)
+    assert.equal(q.tile, tiles.right)
+    assert.equal(st(env, 'assistActive'), false)
+    // KWin's edge tiling and Meta+arrow: the empty quarter alone, as ever.
+    for (const snap of [edgeSnap, keySnap]) {
+        const k = assistSetup()
+        const [kq, kb, ka] = [addWindow(k), addWindow(k), addWindow(k)]
+        k.placeInTile(kq, k.tilesOf(kq.output).topRight)
+        settle(k)
+        snap(k, ka, 'left')
+        settle(k)
+        assert.deepEqual(emptyIds(k), ['bottomRight'])
+        assert.deepEqual(st(k, 'assistWindows'), [kb])
+    }
+})
+
+test('swap offer and a window in a quarter of the zone lit: never both first', () => {
+    // X from the right half dropped on the left of the columns card, over Y.
+    const drop = (tileQ) => {
+        const env = assistSetup()
+        const [y, q, c, x] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+        const tiles = env.tilesOf(x.output)
+        env.placeInTile(y, tiles.left)
+        if (tileQ) env.placeInTile(q, tiles.topRight)
+        keySnap(env, x, 'right')
+        settle(env)
+        call(env, 'endAssist', 'test')
+        dropOnCard(env, x, 0, 'left')
+        settle(env)
+        assert.deepEqual(emptyIds(env), ['right'])
+        return { env, y, q, c }
+    }
+    // The place X left is empty: a swap, Y first.
+    const s = drop(false)
+    assert.equal(st(s.env, 'assistPartner'), s.y)
+    assert.equal(st(s.env, 'assistWindows')[0], s.y)
+    // Q shows in it: no swap, Q first; Y, under X, is offered after.
+    const n = drop(true)
+    assert.equal(st(n.env, 'assistPartner'), null)
+    assert.deepEqual(st(n.env, 'assistWindows'), [n.q, n.c, n.y])
+})
+
+test('swap offer first, then the window in a quarter of the next zone', () => {
+    // X from the bottom right dropped on the top right of "left half + right
+    // quarters", over Y; Q in the top left, C used later.
+    const env = assistSetup({ config: { layoutSlot4: 3 } })
+    const [y, q, c, x] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+    const tiles = env.tilesOf(x.output)
+    env.placeInTile(y, tiles.topRight)
+    env.placeInTile(q, tiles.topLeft)
+    keySnap(env, x, 'bottomRight')
+    settle(env)
+    call(env, 'endAssist', 'test')
+    dropOnCard(env, x, 3, 'topRight')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['bottomRight', 'left'])
+    assert.deepEqual(st(env, 'assistWindows'), [y, c, q], 'the swap first; Q is not in the zone holding the cards')
+    assert.equal(call(env, 'placeInZone', y, 'bottomRight'), true)
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['left'])
+    assert.deepEqual(st(env, 'assistWindows'), [q, c], 'now it is')
+})
+
+test('auto swap into a quarter: the card\'s half around it stays dark', () => {
+    // X from the top left dropped on the top right of "left half + right
+    // quarters", over Y, which goes to the top left.
+    const env = setup({ config: { snapAssist: true, autoSwap: true, layoutSlot4: 3 } })
+    const tiles = env.tilesOf(env.Workspace.screens[0])
+    const [y, c, x] = [addWindow(env), addWindow(env), addWindow(env)]
+    keySnap(env, y, 'topRight')
+    keySnap(env, x, 'topLeft')
+    settle(env)
+    call(env, 'endAssist', 'test')
+    dropOnCard(env, x, 3, 'topRight')
+    settle(env)
+    assert.equal(y.tile, tiles.topLeft)
+    assert.deepEqual(emptyIds(env), ['bottomRight'])
+    assert.deepEqual(st(env, 'assistWindows'), [c], 'nor is Y offered again')
+    // Y gone: that place is free again, the whole half of the card.
+    env.placeInTile(y, null)
+    env.Workspace.stackingOrder.splice(env.Workspace.stackingOrder.indexOf(y), 1)
+    env.Workspace.windowRemoved.emit(y)
+    assert.equal(st(env, 'assistSwapped'), null)
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['left', 'bottomRight'])
+    // Snap Assist off: the swap leaves nothing behind.
+    const off = swapPair({ autoSwap: true })
+    keySnap(off.env, off.x, 'right')
+    settle(off.env)
+    assert.equal(off.y.tile, off.tiles.left)
+    assert.deepEqual(st(off.env, 'assistExcluded'), [])
 })
 
 test('KWin edge snap opens the assist', () => {
@@ -3509,6 +3650,30 @@ test('auto swap with Snap Assist on: halves leave nothing to offer; quarters ope
     assert.equal(st(env, 'assistPartner'), null)
     assert.equal(st(env, 'assistFromZone'), '')
     assert.doesNotMatch(openLine(env), /swap=/)
+})
+
+test('a swap into a half fills it, though the card dropped on splits that half', () => {
+    // X from the right half dropped on the left of "left half + right
+    // quarters", over Y. Y ends in the right half: its quarters stay dark.
+    for (const autoSwap of [false, true]) {
+        const env = setup({ config: { snapAssist: true, autoSwap, layoutSlot4: 3 } })
+        const tiles = env.tilesOf(env.Workspace.screens[0])
+        const [y, c, x] = [addWindow(env), addWindow(env), addWindow(env)]
+        keySnap(env, y, 'left')
+        keySnap(env, x, 'right')
+        settle(env)
+        call(env, 'endAssist', 'test')
+        dropOnCard(env, x, 3, 'left')
+        settle(env)
+        if (!autoSwap) {
+            assert.deepEqual(emptyIds(env), ['right'], 'the swap offer')
+            assert.equal(call(env, 'placeInZone', y, 'right'), true)
+            settle(env)
+        }
+        assert.equal(x.tile, tiles.left)
+        assert.equal(y.tile, tiles.right)
+        assert.equal(st(env, 'assistActive'), false, 'autoSwap ' + autoSwap + ': nothing left to fill, though ' + (c.tile ? 'C is tiled' : 'C floats'))
+    }
 })
 
 test('auto swap: none when off (the default), from a floating window, between shapes, or under a keep-above window', () => {
