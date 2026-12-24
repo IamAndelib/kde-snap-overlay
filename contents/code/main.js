@@ -12,7 +12,8 @@
  * @typedef {{normalWindow?: boolean, resizeable?: boolean, fullScreen?: boolean,
  *     minimized?: boolean, skipTaskbar?: boolean, skipSwitcher?: boolean, output?: any,
  *     onAllDesktops?: boolean, desktops?: any[], deleted?: boolean,
- *     keepAbove?: boolean, transient?: boolean, transientFor?: any}} AssistWindow
+ *     keepAbove?: boolean, transient?: boolean, transientFor?: any,
+ *     maximizeMode?: number, tile?: any}} AssistWindow
  */
 /** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
 /**
@@ -867,6 +868,9 @@ function revealPositions(screen, others, popupX, popupW, popupH, peekHeight, cle
 /** @type {Object<string, string>} */
 var OPPOSITE_HALF = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
+// KWin's MaximizeFull (Window.maximizeMode).
+var MAXIMIZE_FULL = 3;
+
 /** @type {Object<string, string[]>} */
 var HALF_QUARTERS = {
     left: ["topLeft", "bottomLeft"],
@@ -939,6 +943,32 @@ function assistZones(source, snapped, cardZones, occupied) {
         });
     }
     return readingOrder(out);
+}
+
+// `tiled` (as for topLayer) without the windows hidden under a maximized or
+// fullscreen one: those below the highest such window under the snapped one,
+// on its screen and desktop. A window KWin has just tiled still reads
+// maximized until its app confirms, so a maximized one with a tile hides
+// nothing; a fullscreen one keeps its tile (XdgToplevelWindow::setFullScreen).
+// The windows in `placed`, put there by the assist, always stay. `order` is
+// Workspace.stackingOrder (bottom first).
+/**
+ * @param {{window: any, zone: string}[]} tiled
+ * @param {AssistWindow[]} order
+ * @param {{snapped: any, output: any, desktop: any, placed: any[]}} ctx
+ * @returns {{window: any, zone: string}[]}
+ */
+function uncoveredTiled(tiled, order, ctx) {
+    var cover = order.indexOf(ctx.snapped) - 1;
+    for (; cover >= 0; cover--) {
+        var w = order[cover];
+        if (w && !w.deleted && w.normalWindow && !w.minimized &&
+            (w.fullScreen || (w.maximizeMode === MAXIMIZE_FULL && !w.tile)) &&
+            w.output === ctx.output && assistOnDesktop(w, ctx.desktop)) break;
+    }
+    return tiled.filter(function (t) {
+        return order.indexOf(t.window) > cover || ctx.placed.indexOf(t.window) >= 0;
+    });
 }
 
 // The visible top layer of layered quick tiling. `tiled` lists the other
@@ -1080,14 +1110,116 @@ function groupStack(order, ctx) {
 // The windows to raise behind a raised snapped window, lowest first so that
 // raising them in turn keeps their order. `tiled`: the other quick-tiled
 // windows on the monitor and desktop from the top of the stack, without the
-// trigger.
+// trigger, each with the group it was snapped into (0 or missing: none
+// remembered). The trigger's group is `group`: its windows, wherever they are
+// in the stack. With none remembered, the visible top layer of the windows
+// like it (tiled before a login, or by another script).
 /**
  * @param {string} triggerZone
- * @param {{window: AssistWindow, zone: string}[]} tiled
+ * @param {{window: AssistWindow, zone: string, group?: number}[]} tiled
+ * @param {number} [group]
  * @returns {AssistWindow[]}
  */
-function groupToRaise(triggerZone, tiled) {
-    return topLayer(triggerZone, tiled).windows.slice().reverse();
+function groupToRaise(triggerZone, tiled, group) {
+    var id = group || 0;
+    var own = tiled.filter(function (t) { return (t.group || 0) === id; });
+    var windows = id ? own.map(function (t) { return t.window; }) : topLayer(triggerZone, own).windows.slice();
+    return windows.reverse();
+}
+
+// The groups snapped side by side, newest first: `maker`, the window whose
+// snap made it, in `tiles`, by window key, the tile each was in then, and the
+// `desktop` those tiles are on.
+/** @typedef {{id: number, maker: string, tiles: Object<string, any>, desktop?: any}} SnapGroup */
+
+// Whether a group older than the one at `index` holds all of `keys`, in the
+// same tiles.
+/**
+ * @param {SnapGroup[]} groups
+ * @param {number} index
+ * @param {string[]} keys
+ * @returns {boolean}
+ */
+function inOlderGroup(groups, index, keys) {
+    var tiles = groups[index].tiles;
+    return groups.slice(index + 1).some(function (g) {
+        return keys.every(function (key) { return g.tiles[key] === tiles[key]; });
+    });
+}
+
+// Which group each window is in now, by window key: the newest standing one
+// that has it in its tile (`tileOf`: each window's now). A group stands while
+// its maker is in it. When the maker has gone, or is in a newer group, the
+// others go back to the group they were in before, so a pair snapped over
+// another leaves that one whole; with none that has them all, they stay.
+/**
+ * @param {SnapGroup[]} groups
+ * @param {Object<string, any>} tileOf
+ * @returns {Object<string, number>}
+ */
+function groupsNow(groups, tileOf) {
+    /** @type {Object<string, number>} */
+    var ids = {};
+    groups.forEach(function (g, index) {
+        var here = Object.keys(g.tiles).filter(function (key) {
+            return !ids[key] && !!tileOf[key] && tileOf[key] === g.tiles[key];
+        });
+        if (here.indexOf(g.maker) >= 0 || (here.length > 1 && !inOlderGroup(groups, index, here))) {
+            here.forEach(function (key) { ids[key] = g.id; });
+        }
+    });
+    return ids;
+}
+
+// `groups` with a new one in front. A window seen beside an earlier snap and
+// covered by this one, back with a partner that group lacks, is out of that
+// group for good: else the two would split again once the new one's maker goes.
+/**
+ * @param {SnapGroup[]} groups
+ * @param {SnapGroup} added
+ * @param {Object<string, any>} tileOf
+ * @returns {SnapGroup[]}
+ */
+function addGroup(groups, added, tileOf) {
+    var all = [added].concat(groups);
+    var ids = groupsNow(all, tileOf);
+    var members = Object.keys(added.tiles);
+    Object.keys(ids).forEach(function (key) {
+        if (ids[key] === added.id) return;
+        var mates = Object.keys(ids).filter(function (k) { return ids[k] === ids[key]; });
+        for (var i = 1; i < all.length && all[i].id !== ids[key]; i++) {
+            var tiles = all[i].tiles;
+            if (members.some(function (k) { return tiles[k] === added.tiles[k]; })
+                    && mates.some(function (k) { return !(k in tiles); })) {
+                delete tiles[key];
+            }
+        }
+    });
+    return pruneGroups(all);
+}
+
+// `groups` less those whose maker is out for good and whose others are too
+// few or together in an older one too.
+/**
+ * @param {SnapGroup[]} groups
+ * @returns {SnapGroup[]}
+ */
+function pruneGroups(groups) {
+    return groups.filter(function (g, index) {
+        var keys = Object.keys(g.tiles);
+        return g.maker in g.tiles || (keys.length > 1 && !inOlderGroup(groups, index, keys));
+    });
+}
+
+// Whether a drag released at `x` is in KWin's edge tiling band, left or right
+// (Window::checkQuickTilingMaximizationZones: 20 px inside the MaximizeArea).
+/**
+ * @param {number} x
+ * @param {Rect} area
+ * @returns {boolean}
+ */
+function atSideEdge(x, area) {
+    return x <= area.x + 20 || x >= area.x + area.width - 20;
 }
 
 // Whether the group already sits on top: the trigger first, then exactly the

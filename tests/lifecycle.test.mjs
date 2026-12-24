@@ -46,7 +46,7 @@ const fns = extract(qml)
 // the dialog's own size and are evaluated at every read.
 const SETTINGS = ['gap', 'pad', 'activationDistance', 'topGapWanted',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'shadowClearance',
-    'customCard', 'slotCards', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'autoSwap', 'tracksSnaps',
+    'customCard', 'slotCards', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'snapGroupsRemember', 'remembersGroups', 'autoSwap', 'tracksSnaps',
     'autoSwapFitCheck', 'sizeAwareZones']
 const BINDINGS = ['cardSize', 'cardW', 'cardH', 'topGap', 'showDistance', 'peekHeight', 'layouts', 'grid']
 const LIVE = ['fittedW', 'fittedH', 'revealW', 'revealH', 'reveal']
@@ -376,7 +376,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null, assistUnfit = [];
         var dragMinFrame = null, unfitZones = [];
         var snapWindow = null, snapSource = "", snapCardZones = [], snapFromTile = null, dragStartTile = null;
-        var groupHooks = {}, groupRaised = [], groupRaising = false;
+        var groupHooks = {}, groupRaised = [], groupRaising = false, groupMemory = [], groupCount = 0;
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragStartCursor = { x: 0, y: 0 }, dragHeldMaximized = false, dragUnmaximized = false, dragWindow = null, dragScreen = null, quickTiles = null, customLayout = null, pendingCustomTile = null, previewCovers = [];
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
@@ -1440,6 +1440,8 @@ test('the band never extends above the work area (a top panel\'s strip)', () => 
 
 const assistSetup = (opts = {}) => setup({ ...opts, config: { snapAssist: true, ...opts.config } })
 const call = (env, name, ...args) => env.rt.get(name)(...args)
+// The remembered group a window is in now, 0 for none.
+const groupIdOf = (env, w) => call(env, 'currentGroups')[call(env, 'windowKey', w)] || 0
 const st = (env, name) => env.rt.get(name)
 const emptyIds = (env) => st(env, 'assistEmpty').map((z) => z.id)
 // The settle wait after a snap (assistTimer) runs out.
@@ -1879,7 +1881,7 @@ test('a quick-tiled window closing leaves no remembered zone', () => {
     env.Workspace.windowRemoved.emit(a)
     assert.deepEqual(st(env, 'lastQuickZones'), { [b.internalId]: { zone: 'right', tile: b.tile } })
     const sizes = env.logs.filter((l) => l.includes('sizes removed')).at(-1)
-    assert.match(sizes, /lastQuickZones=1 maximizedFromZones=0 groupHooks=0 assistWindows=\d+ assistBadges=\d+ assistPlaced=/)
+    assert.match(sizes, /lastQuickZones=1 maximizedFromZones=0 groupHooks=0 groupMemory=0 assistWindows=\d+ assistBadges=\d+ assistPlaced=/)
 })
 
 test('no other window opens nothing', () => {
@@ -3259,6 +3261,57 @@ test('a window announced earlier and tiled after the announcement is a snap', ()
     assert.deepEqual(st(env, 'assistWindows'), [b])
 })
 
+// Two windows tiled side by side, a third maximized over them, a fourth
+// snapped over that one: only the maximized one is seen beside it.
+test('Snap Assist: tiled windows under a maximized one hold no zone', () => {
+    const snaps = { popup: (env, w) => dropOnCard(env, w, 0, 'right'), keyboard: (env, w) => keySnap(env, w, 'right') }
+    for (const [how, snap] of Object.entries(snaps)) {
+        const env = assistSetup()
+        const [t1, t2, chrome, code] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+        env.placeInTile(t1, env.tilesOf(t1.output).left)
+        env.placeInTile(t2, env.tilesOf(t2.output).right)
+        settle(env)
+        if (st(env, 'assistActive')) call(env, 'endAssist', 'test')
+        maximize(env, chrome)
+        snap(env, code)
+        settle(env)
+        assert.equal(st(env, 'assistActive'), true, how + ': the assist opens')
+        assert.deepEqual(emptyIds(env), ['left'], how + ': on the left half')
+        assert.deepEqual(st(env, 'assistWindows'), [chrome, t2, t1], how + ': the maximized window first')
+        assert.equal(call(env, 'placeInZone', chrome, 'left'), true, how)
+        assert.equal(chrome.tile, env.tilesOf(chrome.output).left, how + ': tiled beside it')
+    }
+})
+
+// The card dropped on still decides the zones, its own ones hidden under the
+// maximized window included.
+test('Snap Assist: over a maximized window every other zone of the card lights', () => {
+    const env = assistSetup()
+    const [t1, t2, chrome, code] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+    env.placeInTile(t1, env.tilesOf(t1.output).topLeft)
+    env.placeInTile(t2, env.tilesOf(t2.output).right)
+    settle(env)
+    if (st(env, 'assistActive')) call(env, 'endAssist', 'test')
+    maximize(env, chrome)
+    dropOnCard(env, code, 2, 'bottomRight')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['topLeft', 'topRight', 'bottomLeft'])
+    assert.deepEqual(st(env, 'assistWindows'), [chrome, t2, t1])
+})
+
+test('Snap Assist: a picked keep-below window holds its zone, though the maximized one stays over it', () => {
+    const env = assistSetup()
+    const [low, chrome, code] = [addWindow(env), addWindow(env), addWindow(env)]
+    maximize(env, chrome)
+    dropOnCard(env, code, 2, 'bottomRight')
+    settle(env)
+    // KWin keeps it in the layer below: raising it doesn't lift it over chrome.
+    const raiseWindow = env.Workspace.raiseWindow
+    env.Workspace.raiseWindow = (w) => { if (w !== low) raiseWindow(w) }
+    assert.equal(call(env, 'placeInZone', low, 'topLeft'), true)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomLeft'])
+})
+
 // Meta+arrow (or a drag) on a maximized window: Tile::manage lists it in
 // the tile, then Window::requestTile unmaximizes it. That is the user's
 // snap, into the zone it was maximized from too, as in 2.0.0.
@@ -3907,10 +3960,10 @@ function groupOf(opts) {
 }
 
 test('snap groups: main.qml declares the setting, the state and the functions', () => {
-    for (const n of ['groupHooks', 'groupRaised', 'groupRaising']) {
+    for (const n of ['groupHooks', 'groupRaised', 'groupRaising', 'groupMemory', 'groupCount']) {
         assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'main.qml declares ' + n)
     }
-    for (const n of ['syncGroupHook', 'dropGroupHook', 'onGroupRestack', 'groupPass']) {
+    for (const n of ['syncGroupHook', 'dropGroupHook', 'onGroupRestack', 'groupPass', 'rememberGroup', 'currentGroups']) {
         assert.ok(fns[n], 'main.qml defines ' + n)
     }
 })
@@ -4132,6 +4185,498 @@ test('snap groups: the other screen is untouched', () => {
     assert.deepEqual(env.raises, [R, L, Y, X], 'its own group there, not screen A\'s windows')
     assert.deepEqual(onB(env), [G, Y, X])
     assert.deepEqual(env.Workspace.stackingOrder.filter((w) => w.output === SA), [F, R, L])
+})
+
+// Remembered groups: what was snapped side by side stays together.
+const rememberSetup = (opts = {}) => groupSetup({ ...opts, config: { snapGroupsRemember: true, ...opts.config } })
+const cancelTimers = (env) => { env.timers.assist.running = false; call(env, 'cancelSnap') }
+const snapNow = (env, w, zone) => { keySnap(env, w, zone); settle(env); env.runLater() }
+// Brings `w` up; returns what came up with it (the windows raised but it).
+const brings = (env, w) => {
+    env.raises.length = 0
+    click(env, w)
+    env.runLater()
+    return env.raises.filter((x) => x !== w)
+}
+// Opens a window another script tiles in `zone` as KWin announces it, heard
+// before our script or after it.
+function openTiled(env, zone, oursFirst) {
+    const w = mkWindow(env.Workspace)
+    env.Workspace._active = w
+    if (oursFirst) env.Workspace.windowAdded.emit(w)
+    env.placeInTile(w, env.tilesOf(w.output)[zone])
+    if (!oursFirst) env.Workspace.windowAdded.emit(w)
+    env.runLater()
+    settle(env)
+    return w
+}
+const closeWindow = (env, w) => {
+    env.placeInTile(w, null)
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== w)
+    env.Workspace.windowRemoved.emit(w)
+}
+// T1 left + T2 right, then M maximized over them, X right and M picked left.
+function twoPairs(config = {}) {
+    const env = rememberSetup({ config: { snapAssist: true, ...config } })
+    const [T1, T2, M, X] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+    snapNow(env, T1, 'left')
+    if (st(env, 'assistActive')) call(env, 'placeInZone', T2, 'right')
+    maximize(env, M)
+    click(env, X)
+    snapNow(env, X, 'right')
+    assert.deepEqual(emptyIds(env), ['left'], 'setup: the assist beside X')
+    return { env, T1, T2, M, X }
+}
+
+test('remembered groups: two pairs stay two pairs, whatever is clicked between', () => {
+    const { env, T1, T2, M, X } = twoPairs()
+    call(env, 'placeInZone', M, 'left')
+    env.runLater()
+    for (const [w, mate] of [[T1, T2], [X, M], [T2, T1], [M, X], [T1, T2], [T2, T1], [X, M], [T1, T2]]) {
+        const up = brings(env, w)
+        assert.deepEqual(topDown(env).slice(0, 2), [w, mate])
+        assert.ok(up.every((u) => u === mate), 'nothing but its partner came up')
+    }
+})
+
+test('remembered groups: the assist dismissed leaves the snapped window alone', () => {
+    const { env, T1, T2, M, X } = twoPairs()
+    call(env, 'endAssist', 'escape')
+    click(env, M)
+    env.runLater()
+    assert.deepEqual(brings(env, X), [], 'X comes up alone, no terminal')
+    assert.deepEqual(brings(env, T1), [T2], 'and the pair under it is whole')
+})
+
+test('remembered groups: a new snap changes partners, by dropping on the zone it already fills too', () => {
+    const { env, T1, T2, M, X } = twoPairs()
+    call(env, 'placeInZone', M, 'left')
+    env.runLater()
+    brings(env, X)
+    // T2, in the right half under X, dropped there again beside M.
+    dropOnCard(env, T2, 0, 'right')
+    settle(env)
+    env.runLater()
+    brings(env, T1)
+    assert.deepEqual(brings(env, M), [T2])
+    assert.deepEqual(brings(env, X), [], 'X lost its partner')
+    assert.deepEqual(brings(env, T1), [], 'and so did T1')
+})
+
+test('remembered groups: back to the same tile at the screen edge is a snap, an Escape is not', () => {
+    for (const [x, mates] of [[1910, 'M'], [900, 'T1']]) {
+        const { env, T1, T2, M, X } = twoPairs()
+        call(env, 'placeInZone', M, 'left')
+        env.runLater()
+        brings(env, X)
+        const tile = T2.tile
+        env.restack(T2)
+        env.Workspace._active = T2
+        startDrag(env, T2)
+        env.placeInTile(T2, null)
+        T2.x += 200
+        env.Workspace.cursorPos = { x, y: 500 }
+        env.rt.onTick()
+        finish(T2, () => env.placeInTile(T2, tile))
+        settle(env)
+        env.runLater()
+        assert.equal(st(env, 'assistActive'), false, 'no assist either way')
+        brings(env, X)
+        assert.deepEqual(brings(env, T2), [mates === 'M' ? M : T1], 'released at x=' + x)
+    }
+})
+
+test('remembered groups: a member that leaves its tile is out, the others stay together', () => {
+    const env = rememberSetup()
+    const [a, b, c, d, f] = [0, 1, 2, 3, 4].map(() => addWindow(env))
+    for (const [w, z] of [[a, 'topLeft'], [b, 'topRight'], [c, 'bottomLeft'], [d, 'bottomRight']]) snapNow(env, w, z)
+    assert.deepEqual(new Set([a, b, c, d].map((w) => groupIdOf(env, w))).size, 1, 'one group of four')
+    maximize(env, b)
+    env.restack(b)
+    env.runLater()
+    assert.deepEqual(brings(env, a), [c, d], 'without the maximized b')
+    // Put back where it was as it is restored (Window Geometry Restore): in again.
+    unmaximize(env, b, () => env.placeInTile(b, env.tilesOf(b.output).topRight))
+    env.restack(f)
+    env.runLater()
+    assert.ok(brings(env, a).includes(b), 'back in its tile')
+    // f snapped over the left half takes a's and c's place.
+    snapNow(env, f, 'left')
+    brings(env, a)
+    assert.deepEqual(new Set(brings(env, f)), new Set([b, d]))
+    assert.deepEqual(brings(env, a), [c], 'the two it replaced stay together')
+    env.Workspace.windowRemoved.emit(d)
+    assert.equal(groupIdOf(env, d), 0, 'a closed window is forgotten')
+    assert.equal(st(env, 'groupMemory').some((g) => Object.keys(g.tiles).includes(String(d.internalId))), false)
+})
+
+test('remembered groups: a window moved to another monitor leaves its group', () => {
+    const [SA, SB] = twoScreens()
+    const env = rememberSetup({ screens: [SA, SB] })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    const q = addWindow(env, { output: SB, x: 2300 })
+    env.placeInTile(q, env.tilesOf(SB).right)
+    cancelTimers(env)
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    moveTiled(env, a, SB, 'left') // Meta+Shift+arrow: a move, no snap
+    settle(env)
+    assert.deepEqual(brings(env, b), [], 'b lost it')
+    env.restack(q)
+    env.runLater()
+    const f = addWindow(env, { output: SB, x: 2300 })
+    env.restack(f)
+    assert.deepEqual(brings(env, a), [q], 'and it goes by what it sees there')
+})
+
+test('remembered groups: a layout filled over a group leaves that group whole', () => {
+    // Card 3: left half + right quarters. b's half is no zone of it, so b is
+    // seen beside d until q and r cover it.
+    const env = rememberSetup({ config: { snapAssist: true, layoutSlot4: 3 } })
+    const [a, b, q, r, d] = [0, 1, 2, 3, 4].map(() => addWindow(env))
+    snapNow(env, a, 'left')
+    if (st(env, 'assistActive')) call(env, 'placeInZone', b, 'right')
+    click(env, d)
+    env.runLater()
+    dropOnCard(env, d, 3, 'left')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomRight'], 'setup')
+    call(env, 'placeInZone', q, 'topRight')
+    assert.equal(groupIdOf(env, b), groupIdOf(env, a), 'b is back with a')
+    call(env, 'placeInZone', r, 'bottomRight')
+    env.runLater()
+    assert.deepEqual(brings(env, a), [b], 'the pair under it')
+    assert.deepEqual(new Set(brings(env, d)), new Set([q, r]))
+    // Dismissed instead: b is seen beside d, so they are a pair.
+    const e = rememberSetup({ config: { snapAssist: true, layoutSlot4: 3 } })
+    const [a2, b2, , d2] = [0, 1, 2, 3].map(() => addWindow(e))
+    snapNow(e, a2, 'left')
+    if (st(e, 'assistActive')) call(e, 'placeInZone', b2, 'right')
+    click(e, d2)
+    e.runLater()
+    dropOnCard(e, d2, 3, 'left')
+    settle(e)
+    call(e, 'endAssist', 'escape')
+    assert.equal(groupIdOf(e, d2), groupIdOf(e, b2))
+})
+
+test('remembered groups: a pair snapped over another, one window at a time, leaves that one whole', () => {
+    for (const snapAssist of [false, true]) {
+        const env = rememberSetup({ config: { snapAssist } })
+        const [a, b, d, e] = [0, 1, 2, 3].map(() => addWindow(env))
+        const over = (w, zone) => {
+            click(env, w)
+            env.runLater()
+            snapNow(env, w, zone)
+            call(env, 'endAssist', 'test')
+            env.runLater()
+        }
+        over(a, 'left')
+        over(b, 'right')
+        over(d, 'left')
+        assert.equal(groupIdOf(env, d), groupIdOf(env, b), 'd is seen beside b')
+        over(e, 'right')
+        for (const [w, mate] of [[a, b], [d, e], [b, a], [e, d], [a, b]]) {
+            brings(env, w)
+            assert.deepEqual(topDown(env).slice(0, 2), [w, mate])
+        }
+        // e pulled off its tile again: a and b are still a pair.
+        env.placeInTile(e, null)
+        assert.equal(groupIdOf(env, a), groupIdOf(env, b), 'a and b')
+        assert.notEqual(groupIdOf(env, d), groupIdOf(env, b), 'd on its own')
+    }
+})
+
+test('remembered groups: quarters over a group, one at a time, leave that group whole', () => {
+    const env = rememberSetup()
+    const [a, b, c, d, e, f] = [0, 1, 2, 3, 4, 5].map(() => addWindow(env))
+    for (const [w, z] of [[a, 'left'], [b, 'topRight'], [c, 'bottomRight'], [d, 'left'], [e, 'topRight'], [f, 'bottomRight']]) {
+        click(env, w)
+        env.runLater()
+        snapNow(env, w, z)
+    }
+    assert.deepEqual(new Set(brings(env, a)), new Set([b, c]))
+    assert.deepEqual(new Set(brings(env, d)), new Set([e, f]))
+})
+
+// Whole layouts snapped one over the other, each in any order: every one is a
+// group, and still is as windows close, whichever they are.
+test('remembered groups: layouts stacked at random stay whole, also as windows close', () => {
+    let seed = 7
+    const tl = 'topLeft', tr = 'topRight', bl = 'bottomLeft', br = 'bottomRight'
+    const cards = [['left', 'right'], ['top', 'bottom'], [tl, tr, bl, br], ['left', tr, br], [tl, bl, 'right'],
+        ['top', bl, br], [tl, tr, 'bottom']]
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n }
+    for (let round = 0; round < 150; round++) {
+        const env = rememberSetup()
+        const layers = []
+        const log = []
+        for (let k = 0; k < 2 + rnd(2); k++) {
+            const zones = [...cards[rnd(cards.length)]]
+            const layer = []
+            while (zones.length) {
+                const zone = zones.splice(rnd(zones.length), 1)[0]
+                const w = addWindow(env)
+                click(env, w)
+                env.runLater()
+                snapNow(env, w, zone)
+                layer.push(w)
+                log.push(k + zone)
+            }
+            layers.push(layer)
+        }
+        const whole = (when) => {
+            const ids = layers.map((l) => [...new Set(l.map((w) => groupIdOf(env, w)))])
+            layers.forEach((l, k) => {
+                if (l.length < 2) return
+                assert.equal(ids[k].length, 1, 'round ' + round + ' layer ' + k + ' split ' + when + ': ' + log)
+                assert.ok(ids[k][0] > 0)
+                layers.forEach((m, j) => assert.ok(j === k || !ids[j].includes(ids[k][0]),
+                    'round ' + round + ' layers ' + k + ' and ' + j + ' mixed ' + when + ': ' + log))
+            })
+        }
+        whole('as snapped')
+        while (layers.some((l) => l.length)) {
+            const l = layers[rnd(layers.length)]
+            if (!l.length) continue
+            const w = l.splice(rnd(l.length), 1)[0]
+            const zone = w.tile.zone
+            closeWindow(env, w)
+            whole('after closing ' + zone)
+        }
+        assert.equal(st(env, 'groupMemory').length, 0)
+    }
+})
+
+test('remembered groups: a reopened window joins its pair with another pair under it', () => {
+    const env = rememberSetup()
+    const [a, b, d, e] = [0, 1, 2, 3].map(() => addWindow(env))
+    for (const [w, z] of [[a, 'left'], [b, 'right'], [d, 'left'], [e, 'right']]) {
+        click(env, w)
+        env.runLater()
+        snapNow(env, w, z)
+    }
+    brings(env, d)
+    closeWindow(env, e)
+    const again = openTiled(env, 'right', true)
+    assert.equal(groupIdOf(env, again), groupIdOf(env, d))
+    assert.equal(groupIdOf(env, a), groupIdOf(env, b))
+    assert.notEqual(groupIdOf(env, a), groupIdOf(env, d))
+})
+
+test('remembered groups: a window restored to a place taken meanwhile is out of that group', () => {
+    const env = rememberSetup()
+    const [a, b] = [addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    const right = b.tile
+    env.placeInTile(b, null)
+    brings(env, a)
+    const c = openTiled(env, 'right', true)
+    env.placeInTile(b, right)
+    const [ia, ib, ic] = [a, b, c].map((w) => groupIdOf(env, w))
+    assert.equal(ia, ic)
+    assert.notEqual(ib, ic)
+})
+
+test('remembered groups: a placement goes with the snapped window, not with one above it', () => {
+    const env = rememberSetup({ config: { snapAssist: true } })
+    const [k, d, m] = [addWindow(env), addWindow(env), addWindow(env)]
+    env.placeInTile(k, env.tilesOf(k.output).right)
+    k.keepAbove = true
+    cancelTimers(env)
+    snapNow(env, d, 'right')
+    env.restack(k) // keep-above: over the snapped window
+    env.runLater()
+    assert.deepEqual(emptyIds(env), ['left'], 'setup')
+    call(env, 'placeInZone', m, 'left')
+    assert.equal(groupIdOf(env, m), groupIdOf(env, d))
+    assert.equal(groupIdOf(env, k), 0)
+})
+
+test('remembered groups: an Escape at another monitor\'s edge changes nothing', () => {
+    const [SA, SB] = twoScreens()
+    const env = rememberSetup({ screens: [SA, SB] })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    const id = groupIdOf(env, a)
+    const tile = a.tile
+    env.Workspace._active = a
+    startDrag(env, a)
+    env.placeInTile(a, null)
+    a.x += 200
+    env.Workspace.cursorPos = { x: 3835, y: 500 }
+    env.rt.onTick()
+    finish(a, () => env.placeInTile(a, tile))
+    assert.equal(groupIdOf(env, a), id)
+})
+
+// KWin keeps one tile per desktop for a window on all desktops, and
+// Window.tile is the current desktop's.
+for (const [what, on] of [['all', {}], ['some', { desktops: [D1, D2] }]]) test('remembered groups: a window on ' + what + ' desktops has a group on each', () => {
+    const env = rememberSetup()
+    const w = addWindow(env, on)
+    const [b, c] = [addWindow(env, { desktops: [D1] }), addWindow(env, { desktops: [D2] })]
+    const [one, two] = [env.tilesOf(w.output, D1), env.tilesOf(w.output, D2)]
+    assert.notEqual(one.left, two.left, 'setup: a tile tree per desktop')
+    snapNow(env, b, 'right')
+    snapNow(env, w, 'left')
+    const id = groupIdOf(env, b)
+    assert.equal(groupIdOf(env, w), id, 'setup: w and b')
+    env.Workspace.currentDesktop = D2
+    env.placeInTile(c, two.right)
+    env.placeInTile(w, two.left)
+    one.left.windows = [w] // Tile::manage clears that desktop's tiles only
+    env.timers.assist.running = false
+    call(env, 'cancelSnap')
+    call(env, 'rememberGroup', w, w.output, [])
+    assert.equal(groupIdOf(env, w), groupIdOf(env, c), 'w and c there')
+    w.tile = one.left // back on the first desktop
+    assert.equal(groupIdOf(env, w), id, 'still b\'s here')
+    // b's own first, w's on each; no other is kept.
+    assert.equal(st(env, 'groupMemory').length, 3)
+    call(env, 'rememberGroup', w, w.output, [])
+    assert.equal(st(env, 'groupMemory').length, 3, 'nothing piles up')
+})
+
+test('remembered groups: a window sent to another desktop leaves its partner to the group before', () => {
+    const env = rememberSetup()
+    const [a, b, c] = [0, 1, 2].map(() => addWindow(env, { desktops: [D1] }))
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    snapNow(env, c, 'right')
+    assert.equal(groupIdOf(env, a), groupIdOf(env, c), 'setup: c over b')
+    c.desktops = [D2]
+    assert.equal(c.tile, env.tilesOf(c.output, D1).right, 'setup: KWin leaves it its tile')
+    assert.equal(groupIdOf(env, c), 0)
+    assert.ok(groupIdOf(env, a) > 0)
+    assert.equal(groupIdOf(env, a), groupIdOf(env, b))
+    c.desktops = [D1]
+    assert.equal(groupIdOf(env, a), groupIdOf(env, c), 'back in its place')
+})
+
+test('remembered groups: a window reopened into its place joins the group again', () => {
+    for (const oursFirst of [true, false]) {
+        const env = rememberSetup()
+        const [a, b] = [addWindow(env), addWindow(env)]
+        snapNow(env, a, 'left')
+        snapNow(env, b, 'right')
+        closeWindow(env, b)
+        const again = openTiled(env, 'right', oursFirst)
+        assert.ok(groupIdOf(env, again) > 0)
+        assert.equal(groupIdOf(env, again), groupIdOf(env, a))
+        const over = addWindow(env)
+        click(env, over)
+        env.runLater()
+        assert.deepEqual(brings(env, a), [again])
+    }
+})
+
+test('remembered groups: a reopened window stays with the rest when the last one snapped goes', () => {
+    const env = rememberSetup()
+    const [a, b, c, d] = [0, 1, 2, 3].map(() => addWindow(env))
+    for (const [w, z] of [[a, 'topLeft'], [b, 'topRight'], [c, 'bottomLeft'], [d, 'bottomRight']]) snapNow(env, w, z)
+    closeWindow(env, a)
+    const again = openTiled(env, 'topLeft', true)
+    env.placeInTile(d, null)
+    assert.deepEqual(new Set([again, b, c].map((w) => groupIdOf(env, w))).size, 1)
+    assert.ok(groupIdOf(env, again) > 0)
+})
+
+test('remembered groups: a window that opens tiled joins only a group with that place free', () => {
+    // The place is still held (by a window under it, or a minimized one).
+    for (const minimized of [false, true]) {
+        const env = rememberSetup()
+        const [a, b] = [addWindow(env), addWindow(env)]
+        snapNow(env, a, 'left')
+        snapNow(env, b, 'right')
+        b.minimized = minimized
+        const c = openTiled(env, 'right', true)
+        assert.equal(groupIdOf(env, c), 0, 'minimized: ' + minimized)
+        assert.equal(groupIdOf(env, b), groupIdOf(env, a))
+    }
+    // The one that had it was sent to another desktop: KWin's tile lists it on.
+    const sent = rememberSetup()
+    const [p, q] = [addWindow(sent), addWindow(sent)]
+    snapNow(sent, p, 'left')
+    snapNow(sent, q, 'right')
+    p.desktops = [{ name: 'elsewhere' }]
+    assert.ok(sent.tilesOf(p.output).left.windows.includes(p), 'setup: still listed')
+    const r = openTiled(sent, 'left', true)
+    assert.ok(groupIdOf(sent, q) > 0)
+    assert.equal(groupIdOf(sent, r), groupIdOf(sent, q), 'its place is free')
+    // The group is out of sight, under a maximized window.
+    const env = rememberSetup()
+    const [a, m] = [addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    maximize(env, m)
+    env.runLater()
+    assert.equal(groupIdOf(env, openTiled(env, 'right', true)), 0, 'hidden')
+    // The setting off: nothing kept.
+    const off = groupSetup({})
+    const x = addWindow(off)
+    snapNow(off, x, 'left')
+    openTiled(off, 'right', true)
+    assert.deepEqual(st(off, 'groupMemory'), [])
+})
+
+test('remembered groups: an auto swap keeps the pair', () => {
+    const env = rememberSetup({ config: { autoSwap: true } })
+    const [a, b, f] = [addWindow(env), addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    click(env, a)
+    env.runLater()
+    snapNow(env, a, 'right')
+    assert.equal(b.tile, env.tilesOf(b.output).left, 'setup: swapped')
+    click(env, f)
+    env.runLater()
+    assert.deepEqual(brings(env, a), [b])
+})
+
+test('remembered groups: windows tiled with no snap see only one another', () => {
+    const { env, M, X } = twoPairs()
+    call(env, 'placeInZone', M, 'left')
+    const [p, q] = [addWindow(env), addWindow(env)]
+    env.placeInTile(p, env.tilesOf(p.output).left)
+    env.placeInTile(q, env.tilesOf(q.output).right)
+    cancelTimers(env)
+    brings(env, X)
+    assert.deepEqual(brings(env, p), [q], 'not X on top')
+})
+
+test('remembered groups: not remembered with the option off, as before', () => {
+    const { env, T1, T2, M, X } = twoPairs({ snapGroupsRemember: false })
+    call(env, 'placeInZone', M, 'left')
+    env.runLater()
+    assert.deepEqual(st(env, 'groupMemory'), [])
+    assert.deepEqual(brings(env, T1), [X], 'the window seen beside it')
+    // Turned on: from the next snap on. Turned off again: forgotten.
+    env.config.snapGroupsRemember = true
+    env.rt.onSettingsChanged()
+    brings(env, T2)
+    snapNow(env, T2, 'left')
+    assert.equal(st(env, 'groupMemory').length > 0, true)
+    env.config.snapGroupsRemember = false
+    env.rt.onSettingsChanged()
+    assert.deepEqual(st(env, 'groupMemory'), [])
+    // Alone on, it tracks nothing.
+    const off = groupSetup()
+    assert.equal(st(off, 'tracksSnaps'), false)
+})
+
+test('remembered groups: nothing kept while snap groups is off', () => {
+    const env = setup({ config: { snapAssist: true, snapGroupsRemember: true } })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    call(env, 'placeInZone', b, 'right')
+    assert.deepEqual(st(env, 'groupMemory'), [])
+    const { env: on } = twoPairs()
+    assert.ok(st(on, 'groupMemory').length > 0, 'setup')
+    on.config.snapGroups = false
+    on.rt.onSettingsChanged()
+    assert.deepEqual(st(on, 'groupMemory'), [], 'forgotten when turned off')
 })
 
 test('reconfigure connects and disconnects', () => {

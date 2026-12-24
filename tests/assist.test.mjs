@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, topLayer, sittersFirst, swapPartner, swapFirst, isKeyboardSnap,' +
+    '\nreturn { OPPOSITE_HALF, HALF_QUARTERS, zonesOverlap, readingOrder, assistZones, uncoveredTiled, topLayer, sittersFirst, swapPartner, swapFirst, isKeyboardSnap,' +
     ' isAssistCandidate, isTileable, assistOrder, assistBadges, screenLabel, ASSIST_PADDING, ASSIST_GAP, ASSIST_CARD_MAX_W, ASSIST_CARD_MIN_W,' +
     ' ASSIST_CAPTION_H, ASSIST_THUMB_RATIO, assistCardGrid, ASSIST_ZONE_GAP, insetZoneRect, sameList, sameZone,' +
     ' minFrameSize, FIT_TOLERANCE, fitsZone, unfitZones, UNFIT_CHIP }')()
@@ -114,6 +114,28 @@ test('topLayer: without overlaps every tiled window is kept (3a unchanged)', () 
 
 // A drop on a card asks for that card's zones: a window in a tile that is none
 // of them doesn't hold any.
+test('uncoveredTiled: a maximized window under the snapped one hides the tiles below it', () => {
+    const OUT = { name: 'out' }, DESK = { name: 'desk' }
+    const w = (name, extra = {}) => ({ name, normalWindow: true, output: OUT, desktops: [DESK], tile: null, ...extra })
+    const [T1, T2, X] = [w('T1'), w('T2'), w('X')]
+    const tiled = [{ window: T2, zone: 'right' }, { window: T1, zone: 'left' }]
+    const seen = (order, placed = []) => Logic.uncoveredTiled(tiled, order,
+        { snapped: X, output: OUT, desktop: DESK, placed }).map((t) => t.window)
+    const max = (extra) => w('M', { maximizeMode: 3, ...extra })
+    assert.deepEqual(seen([T1, T2, max(), X]), [], 'both hidden')
+    assert.deepEqual(seen([T1, T2, w('F', { fullScreen: true }), X]), [], 'fullscreen hides too')
+    assert.deepEqual(seen([T1, w('F', { fullScreen: true, tile: {} }), T2, X]), [T2], 'also one that keeps its tile, as KWin has it')
+    assert.deepEqual(seen([T1, max(), T2, X]), [T2], 'only what is below it')
+    assert.deepEqual(seen([T1, T2, max({ desktops: [], onAllDesktops: true }), X]), [], 'on all desktops')
+    assert.deepEqual(seen([T1, T2, max(), X], [T1]), [T1], 'a window the assist placed always counts')
+    const no = { floating: w('F'), 'maximized one way': max({ maximizeMode: 1 }), minimized: max({ minimized: true }),
+        'another screen': max({ output: {} }), 'another desktop': max({ desktops: [{}] }), closed: max({ deleted: true }),
+        'no normal window': max({ normalWindow: false }), 'just tiled, not acked': max({ tile: {} }) }
+    for (const [what, m] of Object.entries(no)) assert.deepEqual(seen([T1, T2, m, X]), [T2, T1], what)
+    assert.deepEqual(seen([T1, T2, X, max()]), [T2, T1], 'above the snapped window: as before')
+    assert.deepEqual(seen([T1, T2, X]), [T2, T1], 'nothing maximized')
+})
+
 test('topLayer: a tile that is no zone of the card does not occupy its zones', () => {
     const R = { name: 'R' }, Q = { name: 'Q' }
     const offer = (snapped, card, tiled) => {

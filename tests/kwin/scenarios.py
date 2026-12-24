@@ -3413,6 +3413,87 @@ def s_assist_layered_three_layers(sb_factory):
         _layered_pick(sb, g, "bottomLeft", "A")
 
 
+def _under_maximized(sb, tiled):
+    """The windows of `tiled` ([(caption, zone)]) quick-tiled, M maximized
+    over them and D floating on top; returns the screen geometry."""
+    g = screen_of(sb, "Virtual-0")
+    for c, z in tiled:
+        sb.open_window(c, g[0] + 300, g[1] + 200, 700, 450)
+        quick_tile(sb, c, z)
+    sb.open_window("M", g[0] + 350, g[1] + 220, 700, 450)
+    sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP)
+    check(near(rect(sb.window("M")["geo"]), g), "setup: Meta+PgUp did not maximize M (%s)" % sb.window("M")["geo"])
+    sb.open_window("D", g[0] + 500, g[1] + 300, 800, 500)
+    sb.settle(0.5)
+    check(not assist_windows(sb), "setup: an assist is open: %s" % sorted(assist_windows(sb)))
+    return g
+
+
+def s_assist_under_maximized(sb_factory):
+    """A left and B right, M maximized over both, then D snapped right by
+    the popup, KWin's edge tiling or Meta+Right: A and B are hidden, so the left half
+    lights with M's card first; a click tiles M there beside D."""
+    for how in ("popup", "edge", "keyboard"):
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g = _under_maximized(sb, [("A", "left"), ("B", "right")])
+            if how == "popup":
+                snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "right", "under-maximized")
+            elif how == "edge":
+                edge = (g[0] + g[2] - 1, g[1] + 540)
+                sb.drag([titlebar(sb, "D"), (edge[0] - 400, edge[1]), edge], hold_ms=600)
+            else:
+                sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+            check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: %s: D not snapped right" % how)
+            aw = assist_on(sb, ["left"])
+            check(aw is not None, "%s: assist windows %s, expected left" % (how, sorted(assist_windows(sb))))
+            offer_is(sb, [("M", []), ("B", []), ("A", [])], how)
+            pick_offered(sb, aw["left"], "M")
+            check(wait_for(lambda: near(rect(sb.window("M")["geo"]), zone_rect(g, "left"))),
+                  "%s: M at %s, expected left" % (how, sb.window("M")["geo"]))
+            check(wait_for(lambda: not assist_windows(sb)), "%s: the assist stayed open" % how)
+            check(stacking(sb, "ABMD") == ["A", "B", "D", "M"], "%s: stacking %s" % (how, stacking(sb, "ABMD")))
+
+
+def s_assist_under_fullscreen(sb_factory):
+    """A left, B right and F tiled right over B, then fullscreen (KWin keeps
+    its tile): D snapped right over F lights the left half, for A is hidden,
+    and offers B and A, not F."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z in (("A", "left"), ("B", "right"), ("F", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+        sb.probe("win('F').fullScreen = true; return 1")
+        check(wait_for(lambda: near(rect(sb.window("F")["geo"]), g)), "setup: F not fullscreen")
+        check(sb.window("F")["tile"] is not None, "KWin took F's tile as it went fullscreen (see uncoveredTiled)")
+        sb.open_window("D", 500, 300, 800, 500)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: D not snapped right")
+        aw = assist_on(sb, ["left"])
+        check(aw is not None, "assist windows %s, expected left" % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", []), ("A", [])], "over a fullscreen window")
+
+
+def s_assist_under_maximized_quarters(sb_factory):
+    """A left and B bottom right, M maximized over both, D dropped top right on
+    the quadrants card: the other three quarters light. B put in one leaves
+    the rest lit; M, no longer maximized once it is picked, uncovers nothing
+    beside them, so the last one is filled too."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = _under_maximized(sb, [("A", "left"), ("B", "bottomRight")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "topRight", "under-maximized-quarters",
+                       layout_index=2)
+        zones = ["topLeft", "bottomLeft", "bottomRight"]
+        for zone, pick in zip(list(zones), "BMA"):
+            aw = assist_on(sb, zones)
+            check(aw is not None, "before %s: assist windows %s, expected %s" % (pick, sorted(assist_windows(sb)), zones))
+            pick_offered(sb, aw[zone], pick)
+            zones.remove(zone)
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        for c, z in (("D", "topRight"), ("B", "topLeft"), ("M", "bottomLeft"), ("A", "bottomRight")):
+            check(near(rect(sb.window(c)["geo"]), zone_rect(g, z)), "%s at %s, expected %s" % (c, sb.window(c)["geo"], z))
+
+
 def s_assist_card_splits_half(sb_factory):
     """R fills the right half and D is dropped on the left of the "left half
     + right quarters" card: the card's two right quarters light over R, with
@@ -4738,6 +4819,241 @@ def s_group_covered_layer(sb_factory):
 
 
 
+def _bring(sb, caption, names, top):
+    """Activate `caption` as a taskbar does: `top` (top first) are then the
+    top windows of `names`, and `caption` alone is active."""
+    sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(caption))
+    check(wait_for(lambda: stacking(sb, names)[::-1][:len(top)] == top),
+          "%s brought up: stacking from the top %s, expected %s first" % (caption, stacking(sb, names)[::-1], top))
+    sb.settle(0.3)
+    got = stacking(sb, names)[::-1]
+    check(got[:len(top)] == top, "%s brought up: stacking changed late to %s" % (caption, got))
+    check(active_caption(sb) == caption, "%s brought up: active %s" % (caption, active_caption(sb)))
+    return got
+
+
+def s_group_two_pairs(sb_factory):
+    """Snap groups remember what was snapped together, the owner's case: A
+    left + B right, M maximized over them, D snapped right and M picked
+    for the left half. Whichever is brought up, in any order, comes with
+    its own partner. Then B, pulled out and dropped right beside M, is
+    M's partner, and D and A each come up alone."""
+    cfg = dict(ASSIST_ON, snapGroups="true", snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        names = "ABMD"
+        g = _under_maximized(sb, [("A", "left"), ("B", "right")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "right", "two-pairs")
+        aw = assist_on(sb, ["left"])
+        check(aw is not None, "setup: assist windows %s, expected left" % sorted(assist_windows(sb)))
+        pick_offered(sb, aw["left"], "M")
+        check(wait_for(lambda: near(rect(sb.window("M")["geo"]), zone_rect(g, "left")) and not assist_windows(sb)),
+              "setup: M not placed left (%s)" % sb.window("M")["geo"])
+        mate = {"A": "B", "B": "A", "M": "D", "D": "M"}
+        for c in "ADBMABDAMB":
+            _bring(sb, c, names, [c, mate[c]])
+        # B, on top beside A, dragged off its tile; then M (and D) up, B
+        # over them, dropped right.
+        sb.drag([titlebar(sb, "B"), (g[0] + 900, g[1] + 500), (g[0] + 1000, g[1] + 560)])
+        check(sb.window("B")["tile"] is None, "setup: B is still tiled")
+        _bring(sb, "M", names, ["M", "D"])
+        sb.probe("workspace.activeWindow = win('B'); return 1")
+        sb.settle(0.3)
+        snap_via_popup(sb, "B", titlebar(sb, "B"), (g[0] + g[2] / 2, 40), "right", "two-pairs-new")
+        sb.settle(0.5)
+        check(near(rect(sb.window("B")["geo"]), zone_rect(g, "right")), "setup: B not snapped right")
+        _bring(sb, "A", names, ["A", "B"])  # alone: B was next to the top already
+        _bring(sb, "M", names, ["M", "B"])
+        _bring(sb, "D", names, ["D", "M"])  # alone: M was on top
+        _bring(sb, "B", names, ["B", "M"])
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_group_pair_over_pair(sb_factory):
+    """Nothing maximized, no Snap Assist: A left, B right, then D left over
+    A (seen beside B) and E right over B. A+B and D+E are two pairs, in any
+    order; E pulled off, A+B still are and D is alone."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        names = "ABDE"
+        for c, z in (("A", "left"), ("B", "right"), ("D", "left"), ("E", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        mate = {"A": "B", "B": "A", "D": "E", "E": "D"}
+        for c in "ADBEABDEAE":
+            _bring(sb, c, names, [c, mate[c]])
+        sb.drag([titlebar(sb, "E"), (g[0] + 900, g[1] + 500), (g[0] + 1000, g[1] + 560)])
+        check(sb.window("E")["tile"] is None, "setup: E is still tiled")
+        _bring(sb, "A", names, ["A", "B"])
+        _bring(sb, "D", names, ["D"])
+        _bring(sb, "B", names, ["B", "A"])
+
+
+def s_group_pinned_window(sb_factory):
+    """W, on all desktops, is snapped left beside B on desktop 1 and beside
+    C on desktop 2: a group on each. B still brings W up over E on desktop
+    1 after the snap on desktop 2, and C brings it up over F there."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, desktops=2, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 300, 200, 700, 450)
+        sb.probe("win('W').onAllDesktops = true; return 1")
+        for desktop, mate, cover in ((0, "B", "E"), (1, "C", "F")):
+            _set_desktop(sb, 0, desktop)
+            sb.open_window(mate, 500, 250, 700, 450)
+            quick_tile(sb, mate, "right")
+            sb.probe("workspace.activeWindow = win('W'); return 1")
+            sb.settle(0.3)
+            quick_tile(sb, "W", "left")
+            check(near(rect(sb.window("W")["geo"]), zone_rect(g, "left")), "setup: W not left on desktop %d" % (desktop + 1))
+            sb.settle(0.4)
+            sb.open_window(cover, 200, 150, 900, 600)
+        for desktop, mate, cover in ((0, "B", "E"), (1, "C", "F"), (0, "B", "E")):
+            _set_desktop(sb, 0, desktop)
+            sb.probe("workspace.activeWindow = win('%s'); workspace.raiseWindow(win('%s')); return 1" % (cover, cover))
+            sb.settle(0.4)
+            check(stacking(sb, ["W", mate, cover])[-1] == cover, "setup: %s not on top" % cover)
+            _bring(sb, mate, ["W", mate, cover], [mate, "W"])
+
+
+# A script that quick-tiles a window (condition on w, side) as KWin announces it.
+TILE_ON_OPEN = """
+import QtQuick
+import org.kde.kwin
+Item {
+    Component.onCompleted: Workspace.windowAdded.connect(function (w) {
+        if (%s) Workspace.slotWindowQuickTile%s()
+    })
+}
+"""
+
+
+def s_group_reopened_rejoins(sb_factory):
+    """A left + B right are a pair. B closes, and a script tiles the new B
+    right as KWin announces it (as Window Geometry Restore does): it is A's
+    partner again, also from under a floating C. A third window opened the
+    same way over B, whose place is taken, joins nothing."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z in (("A", "left"), ("B", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        sb.load_qml_script("kso-tile-on-open", TILE_ON_OPEN % ('w.caption === "B" || w.caption === "D"', "Right"))
+        def tiled_right(c):
+            return wait_for(lambda: sb.window(c)["tile"] is not None
+                            and near(rect(sb.window(c)["geo"]), zone_rect(g, "right")))
+        sb.close_window("B")
+        sb.settle(0.5)
+        sb.open_window("B", 0, 0, 0, 0, place=False)
+        check(tiled_right("B"), "setup: B not tiled right as it opened (%s)" % sb.window("B")["geo"])
+        sb.settle(0.4)
+        sb.open_window("C", 200, 150, 1400, 700)
+        _bring(sb, "A", "ABC", ["A", "B"])
+        sb.probe("workspace.activeWindow = win('C'); return 1")
+        sb.settle(0.4)
+        _bring(sb, "B", "ABC", ["B", "A"])
+        sb.open_window("D", 0, 0, 0, 0, place=False)
+        check(tiled_right("D"), "setup: D not tiled right as it opened (%s)" % sb.window("D")["geo"])
+        sb.settle(0.4)
+        _bring(sb, "A", "ABD", ["A", "B"])
+
+
+def s_group_sent_away(sb_factory):
+    """A left + B right, then C right over B (A+C). C sent to desktop 2 keeps
+    its tile (KWin), but A and B are a pair again; C sent back is A's."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, desktops=2, script_config=cfg) as sb:
+        for c, z in (("A", "left"), ("B", "right"), ("C", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        sb.probe("win('C').desktops = [workspace.desktops[1]]; return 1")
+        sb.settle(0.4)
+        sb.open_window("Z", 200, 150, 1400, 700)
+        _bring(sb, "A", "ABZ", ["A", "B"])
+        _bring(sb, "B", "ABZ", ["B", "A"])
+        sb.probe("win('C').desktops = [workspace.desktops[0]]; return 1")
+        sb.settle(0.4)
+        _bring(sb, "Z", "ABCZ", ["Z"])
+        _bring(sb, "A", "ABCZ", ["A", "C"])
+
+
+def s_group_opened_for_sent_away(sb_factory):
+    """A left + B right are a pair on desktop 1; A is sent to desktop 2, which
+    KWin's left tile goes on listing. D, tiled left as it opens, is B's
+    partner."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, desktops=2, script_config=cfg) as sb:
+        for c, z in (("A", "left"), ("B", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        sb.load_qml_script("kso-tile-on-open", TILE_ON_OPEN % ('w.caption === "D"', "Left"))
+        sb.probe("win('A').desktops = [workspace.desktops[1]]; return 1")
+        sb.settle(0.4)
+        sb.open_window("D", 0, 0, 0, 0, place=False)
+        check(wait_for(lambda: sb.window("D")["tile"] is not None), "setup: D not tiled as it opened")
+        sb.settle(0.4)
+        sb.open_window("C", 200, 150, 1400, 700)
+        _bring(sb, "B", "BCD", ["B", "D"])
+
+
+def s_group_layout_over_pair(sb_factory):
+    """A left + B right are a pair. D dropped on the left of the "left half
+    + right quarters" card is seen beside B until M and N fill the card's
+    quarters over it: A and B are still a pair, D, M and N the other group."""
+    cfg = dict(ASSIST_ON, snapGroups="true", snapGroupsRemember="true", layoutSlot4="3")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z in (("A", "left"), ("B", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+        for i, c in enumerate("MND"):
+            sb.open_window(c, 400 + 60 * i, 250 + 50 * i, 700, 450)
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "left", "layout-over-pair",
+                       layout_index=3, cards=4)
+        for zone, c, lit in (("topRight", "M", ["topRight", "bottomRight"]), ("bottomRight", "N", ["bottomRight"])):
+            aw = assist_on(sb, lit)
+            check(aw is not None, "setup: assist windows %s, expected %s" % (sorted(assist_windows(sb)), lit))
+            pick_offered(sb, aw[zone], c)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open")
+        names = "ABMND"
+        for _ in range(2):
+            _bring(sb, "A", names, ["A", "B"])
+            check(set(_bring(sb, "D", names, ["D"])[:3]) == set("DMN"), "D came up without M and N")
+            _bring(sb, "B", names, ["B", "A"])
+            check(set(_bring(sb, "N", names, ["N"])[:3]) == set("DMN"), "N came up without M and D")
+
+
+def s_group_dismissed_alone(sb_factory):
+    """D snapped right over the maximized M and the assist closed with
+    Escape: D has no partner, so nothing comes up with it, and A and B
+    under M are still a pair. D then taken to the right screen edge, into
+    the tile it already fills, beside the A it sees there: a pair."""
+    cfg = dict(ASSIST_ON, snapGroups="true", snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        names = "ABMD"
+        g = _under_maximized(sb, [("A", "left"), ("B", "right")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "right", "dismissed")
+        check(assist_on(sb, ["left"]) is not None, "setup: no assist")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: Escape did not close the assist")
+        since = len(sb.log_text())
+        _bring(sb, "M", names, ["M", "D"])
+        _bring(sb, "D", names, ["D", "M"])
+        check(not group_raises(sb, since), "D brought up a group: %s" % group_raises(sb, since))
+        _bring(sb, "A", names, ["A", "B"])
+        _bring(sb, "D", names, ["D", "A", "B"])
+        edge = (g[0] + g[2] - 1, g[1] + 540)
+        sb.drag([titlebar(sb, "D"), (edge[0] - 400, edge[1]), edge], hold_ms=600)
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: D not back in the right half")
+        _bring(sb, "M", names, ["M"])
+        _bring(sb, "D", names, ["D", "A", "M"])
+
+
 def _visible_point(sb, caption, order):
     """A point inside `caption` (clear of its edges and title bar) that no
     window above it in `order` (bottom first) covers, or None."""
@@ -5750,6 +6066,9 @@ SCENARIOS = [
     s_assist_ends_when_snapped_moves_desktop,
     s_assist_layered_quarter_over_half,
     s_assist_layered_three_layers,
+    s_assist_under_maximized,
+    s_assist_under_fullscreen,
+    s_assist_under_maximized_quarters,
     s_assist_card_splits_half,
     s_assist_card_over_quarter,
     s_assist_scope_all_desktops,
@@ -5780,6 +6099,14 @@ SCENARIOS = [
     s_group_raise_on_click,
     s_group_ffm_hover_no_raise,
     s_group_covered_layer,
+    s_group_two_pairs,
+    s_group_pair_over_pair,
+    s_group_pinned_window,
+    s_group_reopened_rejoins,
+    s_group_sent_away,
+    s_group_opened_for_sent_away,
+    s_group_layout_over_pair,
+    s_group_dismissed_alone,
     s_group_other_desktop_untouched,
     s_group_other_screen_untouched,
     s_group_keep_above_stays,
@@ -5979,7 +6306,27 @@ def s_joint_wgr_reopen_on_other_monitor(sb_factory):
               % assist_opens(sb)[opened:])
 
 
-JOINT_SCENARIOS = [s_joint_wgr_reopen_into_tile, s_joint_wgr_maximize_round_trip, s_joint_wgr_reopen_on_other_monitor]
+def s_joint_wgr_reopen_rejoins_group(sb_factory):
+    """A left + B right are a remembered pair; B closed and reopened by WGR
+    into its tile is A's partner again."""
+    with sb_factory(outputs=1, script_config=dict(GROUPS_ON, snapGroupsRemember="true"),
+                    extra_scripts=[(WGR, {"debug": "true"})]) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z, app in (("A", "left", "kso.alpha"), ("B", "right", "kso.beta")):
+            sb.open_window(c, 300, 200, 700, 450, app_id=app)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        time.sleep(1.0)  # WGR notes the tile
+        sb.close_window("B")
+        time.sleep(0.5)
+        sb.open_window("B", 0, 0, 0, 0, app_id="kso.beta", place=False)
+        check(wait_tile(sb, "B", zone_rect(g, "right")), "setup: WGR did not reopen B right (%s)" % sb.window("B")["geo"])
+        sb.settle(0.5)
+        sb.open_window("C", 200, 150, 1400, 700, app_id="kso.gamma")
+        _bring(sb, "A", "ABC", ["A", "B"])
+
+
+JOINT_SCENARIOS = [s_joint_wgr_reopen_rejoins_group, s_joint_wgr_reopen_into_tile, s_joint_wgr_maximize_round_trip, s_joint_wgr_reopen_on_other_monitor]
 
 
 def main():

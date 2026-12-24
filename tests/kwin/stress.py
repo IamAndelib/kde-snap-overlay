@@ -94,6 +94,8 @@ OFFER_MARK = "[kde-snap-overlay] assist offer "
 ZONES_RE = re.compile(r"\[kde-snap-overlay\] assist zones (\S*)")
 SIZES_RE = re.compile(r"\[kde-snap-overlay\] sizes (\S+) ((?:\w+=\d+ ?)+)")
 GROUP_RE = re.compile(r"\[kde-snap-overlay\] group raise (.+) \+ (\d+)\s*$")
+# --groups: a group remembered, [caption, zone] for each of its windows.
+MADE_MARK = "[kde-snap-overlay] group of "
 # --groups: what the watcher (DRAG_JS) logs, so a group raise can be placed
 # against a drag and the activations of a step.
 DRAG_RE = re.compile(r"KSODRAG (start|end) ")
@@ -245,6 +247,10 @@ class Run:
         self.in_drag = False     # between a KSODRAG start and end line
         self.step_groups = []    # this step's group raises: (trigger caption, members)
         self.step_active = []    # this step's activations (KSOACTIVE)
+        # The groups remembered, newest first: (number, maker, {caption: (zone,
+        # screen, desktops)} as snapped together). As Logic.groupsNow and addGroup.
+        self.made = []
+        self.made_n = 0
 
     # ---- KWin's state and the log ----------------------------------------------
 
@@ -308,6 +314,10 @@ class Run:
             m = PLACE_RE.search(line)
             if m:
                 self.on_place(m.group(1), m.group(2) == "tiled", world)
+                continue
+            i = line.find(MADE_MARK)
+            if i >= 0:
+                self.on_group_made(json.loads(line[i + len(MADE_MARK):]), world)
                 continue
             m = GROUP_RE.search(line)
             if m:
@@ -438,11 +448,51 @@ class Run:
         if self.in_drag:
             self.sticky.append("a group raise (%s + %d) during a drag" % (trigger, members))
 
+    def on_group_made(self, members, world):
+        """The script remembers `members` as snapped together."""
+        self.stats["group of %d" % len(members)] += 1
+        if not self.groups:
+            self.sticky.append("a group remembered (%s) with snap groups off" % members)
+        zones = [z for _, z in members]
+        if any(zones_overlap(a, b) for i, a in enumerate(zones) for b in zones[:i]):
+            self.sticky.append("a group of windows that overlap: %s" % members)
+        self.made_n += 1
+        wins = {w["caption"]: w for w in world["windows"]}
+        maker = members[0][0]
+        places = {}
+        for cap, zone in members:
+            w = wins.get(cap)
+            places[cap] = (zone, w and w["output"], w and w["desktops"])
+        for _, _, at in self.made:
+            at.pop(maker, None)
+        self.made.insert(0, (self.made_n, maker, places))
+        ids = self.group_ids(world)
+        for cap, n in ids.items():
+            mates = [c for c in ids if ids[c] == n]
+            for g, _, at in self.made[1:]:
+                if n in (g, self.made_n):
+                    break
+                if any(at.get(c) == p for c, p in places.items()) and any(c not in at for c in mates):
+                    at.pop(cap, None)
+
+    def group_ids(self, world):
+        """{caption: the group it is in now}: a group stands while its maker is
+        in it, or its others are in no older group together."""
+        now = {w["caption"]: (self.zone_of(world, w["caption"])[0], w["output"], w["desktops"])
+               for w in world["windows"] if w["caption"] in self.windows}
+        ids = {}
+        for i, (n, maker, places) in enumerate(self.made):
+            here = [c for c, p in places.items() if c not in ids and now.get(c) == p]
+            older = any(all(at.get(c) == places[c] for c in here) for _, _, at in self.made[i + 1:])
+            if maker in here or (len(here) > 1 and not older):
+                ids.update((c, n) for c in here)
+        return ids
+
     def group_after_click(self, world, cap):
         """After a click on `cap`: each group raise of this step is `cap`'s,
-        which stays active, with its visible top layer (top_layer over the
-        quick-tiled windows below it on its screen and that screen's
-        desktop) right below it, and nothing but `cap` was activated."""
+        which stays active, with the windows snapped together with it on its
+        screen and that screen's desktop (none remembered: the top_layer of
+        the tiled windows like it) right below it, and nothing but `cap` was activated."""
         if not self.step_groups:
             return None
         if any(t != cap for t, _ in self.step_groups):
@@ -462,7 +512,10 @@ class Run:
         if not stack or stack[0] != cap or zone is None:
             return "after the group raise of %s it is not on top of its screen's windows or not tiled (%s)" % (cap, stack)
         tiled = [(c, z) for c, z in ((c, self.zone_of(world, c)[0]) for c in stack[1:]) if z]
-        members = top_layer(zone, tiled)
+        ids = self.group_ids(world)
+        own = ids.get(cap, 0)
+        tiled = [(c, z) for c, z in tiled if ids.get(c, 0) == own]
+        members = [c for c, _ in tiled] if own else top_layer(zone, tiled)
         n = self.step_groups[-1][1]
         if len(members) != n or set(stack[1:1 + n]) != set(members):
             return "after the group raise of %s + %d: below it %s, its top layer %s" % (cap, n, stack[1:], members)
@@ -847,7 +900,7 @@ class Run:
 
     def a_popup_snap(self, world, u):
         win, grab = self.window_with_point(world, self.shown(world), "title", u[0], u[7])
-        if not win:
+        if not win or self.placing(win["caption"]):
             return None
         screen = pick(sorted(world["screens"], key=lambda s: s["name"]), u[1])
         g = rect(screen["geo"])
@@ -882,7 +935,7 @@ class Run:
 
     def a_edge_snap(self, world, u):
         win, grab = self.window_with_point(world, self.shown(world), "title", u[0], u[7])
-        if not win:
+        if not win or self.placing(win["caption"]):
             return None
         geos = [rect(s["geo"]) for s in world["screens"]]
         left = min(geos, key=lambda g: g[0])
@@ -909,7 +962,12 @@ class Run:
         """Whether `cap` is frozen or placed by the assist and not yet seen
         in its tile: a snap of it now would move it before its placement
         is judged."""
-        return cap in self.frozen or any(p["target"] == cap for p in self.pending)
+        return cap in self.frozen or self.placing(cap)
+
+    def placing(self, cap):
+        """Whether the assist placed `cap` and that is not judged yet (its app
+        was frozen): a drag or a maximize now would take it out first."""
+        return any(p["target"] == cap for p in self.pending)
 
     def a_meta_arrow(self, world, u):
         if world["active"] not in self.windows or self.arriving(world["active"]):
@@ -1161,7 +1219,7 @@ class Run:
         a = self.assist
         placed = [c for c in (a["placed"] if a else []) if c in self.windows]
         cap = pick(sorted(placed), u[2]) if placed and u[1] < 0.5 else pick(sorted(self.windows), u[2])
-        if cap is None:
+        if cap is None or self.placing(cap):
             return None
         was = self.sb.probe("var c = win(%s); var m = c.maximizeMode === 3; c.setMaximize(!m, !m); return m"
                             % json.dumps(cap))["result"]
@@ -1351,6 +1409,8 @@ def run_one(seed, args):
     config = {"snapAssist": "true"}
     if args.groups:
         config["snapGroups"] = "true"
+    if args.remember:
+        config["snapGroupsRemember"] = "true"
     sb = Sandbox(outputs=args.outputs, desktops=args.desktops, windows_config=windows, plugins=plugins,
                  script_config=config, keep=True)
     run = None
@@ -1388,7 +1448,8 @@ def run_one(seed, args):
              "".join(" " + f for f in (("--outputs %d" % args.outputs) if args.outputs != 1 else "",
                                        ("--desktops %d" % args.desktops) if args.desktops != 2 else "",
                                        "--ffm" if args.ffm else "", "--dim" if args.dim else "",
-                                       "--groups" if args.groups else "") if f),
+                                       "--groups" if args.groups else "",
+                                       "--remember" if args.remember else "") if f),
              sb.root, "\n".join(log)), flush=True)
     return False
 
@@ -1402,6 +1463,8 @@ def main():
     ap.add_argument("--desktops", type=int, default=2, help="virtual desktops (default 2)")
     ap.add_argument("--ffm", action="store_true", help="focus follows mouse")
     ap.add_argument("--dim", action="store_true", help="KWin's Dim Inactive effect on")
+    ap.add_argument("--remember", action="store_true",
+                    help="with --groups, they are remembered (Remember snapped groups)")
     ap.add_argument("--groups", action="store_true", help="snap groups on (Bring up snapped windows together)")
     ap.add_argument("--endurance", type=int, metavar="N", default=0,
                     help="N assist cycles, then N window open/close cycles, recording KWin's memory and the"

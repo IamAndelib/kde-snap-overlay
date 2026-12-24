@@ -60,7 +60,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 23)
+    assert.equal(Object.keys(q).length, 24)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -145,7 +145,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 23)
+    assert.equal(checked, 24)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -243,6 +243,14 @@ test('auto swap: a check box in the Snapping group, after snap groups, off by de
         && at('kcfg_autoSwap') < at('debugGroup'), 'in the Snapping group, under snap groups')
     assert.match(qml, /readonly property bool autoSwap: readSetting\("autoSwap", false\)/)
     assert.match(guide, /Auto swap windows snapped into the same zone/)
+})
+
+test('remembering snap groups is a sub-option, off by default, greyed out while snap groups is off', () => {
+    assert.equal(entries.snapGroupsRemember?.type, 'Bool')
+    assert.equal(entries.snapGroupsRemember.def, 'false')
+    assert.match(widgetBlock('kcfg_snapGroupsRemember'), /<property name="enabled"><bool>false<\/bool>/)
+    assert.match(ui, /<sender>kcfg_snapGroups<\/sender>\s*<signal>toggled\(bool\)<\/signal>\s*<receiver>kcfg_snapGroupsRemember<\/receiver>\s*<slot>setEnabled\(bool\)<\/slot>/)
+    assert.match(qml, /readonly property bool snapGroupsRemember: readSetting\("snapGroupsRemember", false\)/)
 })
 
 test('auto swap fit check: under auto swap, off by default, greyed out while auto swap is off', () => {

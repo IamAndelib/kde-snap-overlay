@@ -109,6 +109,10 @@
             <label>Bring up snapped windows together</label>
             <default>false</default>
         </entry>
+        <entry name="snapGroupsRemember" type="Bool">
+            <label>Bring up snapped windows together: remember snapped groups</label>
+            <default>false</default>
+        </entry>
         <entry name="autoSwap" type="Bool">
             <label>Auto swap windows snapped into the same zone</label>
             <default>false</default>
