@@ -3259,6 +3259,44 @@ test('a window announced earlier and tiled after the announcement is a snap', ()
     assert.deepEqual(st(env, 'assistWindows'), [b])
 })
 
+// Two windows tiled side by side, a third maximized over them, a fourth
+// snapped over that one: only the maximized one is seen beside it.
+test('Snap Assist: tiled windows under a maximized one hold no zone', () => {
+    const snaps = { popup: (env, w) => dropOnCard(env, w, 0, 'right'), keyboard: (env, w) => keySnap(env, w, 'right') }
+    for (const [how, snap] of Object.entries(snaps)) {
+        const env = assistSetup()
+        const [t1, t2, chrome, code] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+        env.placeInTile(t1, env.tilesOf(t1.output).left)
+        env.placeInTile(t2, env.tilesOf(t2.output).right)
+        settle(env)
+        if (st(env, 'assistActive')) call(env, 'endAssist', 'test')
+        maximize(env, chrome)
+        snap(env, code)
+        settle(env)
+        assert.equal(st(env, 'assistActive'), true, how + ': the assist opens')
+        assert.deepEqual(emptyIds(env), ['left'], how + ': on the left half')
+        assert.deepEqual(st(env, 'assistWindows'), [chrome, t2, t1], how + ': the maximized window first')
+        assert.equal(call(env, 'placeInZone', chrome, 'left'), true, how)
+        assert.equal(chrome.tile, env.tilesOf(chrome.output).left, how + ': tiled beside it')
+    }
+})
+
+// The card dropped on still decides the zones, its own ones hidden under the
+// maximized window included.
+test('Snap Assist: over a maximized window every other zone of the card lights', () => {
+    const env = assistSetup()
+    const [t1, t2, chrome, code] = [addWindow(env), addWindow(env), addWindow(env), addWindow(env)]
+    env.placeInTile(t1, env.tilesOf(t1.output).topLeft)
+    env.placeInTile(t2, env.tilesOf(t2.output).right)
+    settle(env)
+    if (st(env, 'assistActive')) call(env, 'endAssist', 'test')
+    maximize(env, chrome)
+    dropOnCard(env, code, 2, 'bottomRight')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['topLeft', 'topRight', 'bottomLeft'])
+    assert.deepEqual(st(env, 'assistWindows'), [chrome, t2, t1])
+})
+
 // Meta+arrow (or a drag) on a maximized window: Tile::manage lists it in
 // the tile, then Window::requestTile unmaximizes it. That is the user's
 // snap, into the zone it was maximized from too, as in 2.0.0.

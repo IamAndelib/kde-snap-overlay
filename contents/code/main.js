@@ -12,7 +12,8 @@
  * @typedef {{normalWindow?: boolean, resizeable?: boolean, fullScreen?: boolean,
  *     minimized?: boolean, skipTaskbar?: boolean, skipSwitcher?: boolean, output?: any,
  *     onAllDesktops?: boolean, desktops?: any[], deleted?: boolean,
- *     keepAbove?: boolean, transient?: boolean, transientFor?: any}} AssistWindow
+ *     keepAbove?: boolean, transient?: boolean, transientFor?: any,
+ *     maximizeMode?: number, tile?: any}} AssistWindow
  */
 /** @typedef {{cols: number, rows: number, cardW: number, cardH: number, scroll: boolean}} AssistGrid */
 /**
@@ -867,6 +868,9 @@ function revealPositions(screen, others, popupX, popupW, popupH, peekHeight, cle
 /** @type {Object<string, string>} */
 var OPPOSITE_HALF = { left: "right", right: "left", top: "bottom", bottom: "top" };
 
+// KWin's MaximizeFull (Window.maximizeMode).
+var MAXIMIZE_FULL = 3;
+
 /** @type {Object<string, string[]>} */
 var HALF_QUARTERS = {
     left: ["topLeft", "bottomLeft"],
@@ -939,6 +943,31 @@ function assistZones(source, snapped, cardZones, occupied) {
         });
     }
     return readingOrder(out);
+}
+
+// `tiled` (as for topLayer) without the windows hidden under a maximized or
+// fullscreen one: those below the highest such window under the snapped one,
+// on its screen and desktop. A window KWin has just tiled still reads
+// maximized until its app confirms, so one with a tile hides nothing. The
+// windows in `placed`, put there by the assist, always stay. `order` is
+// Workspace.stackingOrder (bottom first).
+/**
+ * @param {{window: any, zone: string}[]} tiled
+ * @param {AssistWindow[]} order
+ * @param {{snapped: any, output: any, desktop: any, placed: any[]}} ctx
+ * @returns {{window: any, zone: string}[]}
+ */
+function uncoveredTiled(tiled, order, ctx) {
+    var cover = order.indexOf(ctx.snapped) - 1;
+    for (; cover >= 0; cover--) {
+        var w = order[cover];
+        if (w && !w.deleted && w.normalWindow && !w.minimized && !w.tile &&
+            (w.maximizeMode === MAXIMIZE_FULL || w.fullScreen) &&
+            w.output === ctx.output && assistOnDesktop(w, ctx.desktop)) break;
+    }
+    return tiled.filter(function (t) {
+        return order.indexOf(t.window) > cover || ctx.placed.indexOf(t.window) >= 0;
+    });
 }
 
 // The visible top layer of layered quick tiling. `tiled` lists the other

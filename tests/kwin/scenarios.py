@@ -3413,6 +3413,67 @@ def s_assist_layered_three_layers(sb_factory):
         _layered_pick(sb, g, "bottomLeft", "A")
 
 
+def _under_maximized(sb, tiled):
+    """The windows of `tiled` ([(caption, zone)]) quick-tiled, M maximized
+    over them and D floating on top; returns the screen geometry."""
+    g = screen_of(sb, "Virtual-0")
+    for c, z in tiled:
+        sb.open_window(c, g[0] + 300, g[1] + 200, 700, 450)
+        quick_tile(sb, c, z)
+    sb.open_window("M", g[0] + 350, g[1] + 220, 700, 450)
+    sb.shortcut(KEY_LEFTMETA, KEY_PAGEUP)
+    check(near(rect(sb.window("M")["geo"]), g), "setup: Meta+PgUp did not maximize M (%s)" % sb.window("M")["geo"])
+    sb.open_window("D", g[0] + 500, g[1] + 300, 800, 500)
+    sb.settle(0.5)
+    check(not assist_windows(sb), "setup: an assist is open: %s" % sorted(assist_windows(sb)))
+    return g
+
+
+def s_assist_under_maximized(sb_factory):
+    """A left and B right, M maximized over both, then D snapped right by
+    the popup, KWin's edge tiling or Meta+Right: A and B are hidden, so the left half
+    lights with M's card first; a click tiles M there beside D."""
+    for how in ("popup", "edge", "keyboard"):
+        with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+            g = _under_maximized(sb, [("A", "left"), ("B", "right")])
+            if how == "popup":
+                snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "right", "under-maximized")
+            elif how == "edge":
+                edge = (g[0] + g[2] - 1, g[1] + 540)
+                sb.drag([titlebar(sb, "D"), (edge[0] - 400, edge[1]), edge], hold_ms=600)
+            else:
+                sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+            check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: %s: D not snapped right" % how)
+            aw = assist_on(sb, ["left"])
+            check(aw is not None, "%s: assist windows %s, expected left" % (how, sorted(assist_windows(sb))))
+            offer_is(sb, [("M", []), ("B", []), ("A", [])], how)
+            pick_offered(sb, aw["left"], "M")
+            check(wait_for(lambda: near(rect(sb.window("M")["geo"]), zone_rect(g, "left"))),
+                  "%s: M at %s, expected left" % (how, sb.window("M")["geo"]))
+            check(wait_for(lambda: not assist_windows(sb)), "%s: the assist stayed open" % how)
+            check(stacking(sb, "ABMD") == ["A", "B", "D", "M"], "%s: stacking %s" % (how, stacking(sb, "ABMD")))
+
+
+def s_assist_under_maximized_quarters(sb_factory):
+    """A left and B bottom right, M maximized over both, D dropped top right on
+    the quadrants card: the other three quarters light. B put in one leaves
+    the rest lit; M, no longer maximized once it is picked, uncovers nothing
+    beside them, so the last one is filled too."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = _under_maximized(sb, [("A", "left"), ("B", "bottomRight")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "topRight", "under-maximized-quarters",
+                       layout_index=2)
+        zones = ["topLeft", "bottomLeft", "bottomRight"]
+        for zone, pick in zip(list(zones), "BMA"):
+            aw = assist_on(sb, zones)
+            check(aw is not None, "before %s: assist windows %s, expected %s" % (pick, sorted(assist_windows(sb)), zones))
+            pick_offered(sb, aw[zone], pick)
+            zones.remove(zone)
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open after its last zone was filled")
+        for c, z in (("D", "topRight"), ("B", "topLeft"), ("M", "bottomLeft"), ("A", "bottomRight")):
+            check(near(rect(sb.window(c)["geo"]), zone_rect(g, z)), "%s at %s, expected %s" % (c, sb.window(c)["geo"], z))
+
+
 def s_assist_card_splits_half(sb_factory):
     """R fills the right half and D is dropped on the left of the "left half
     + right quarters" card: the card's two right quarters light over R, with
@@ -5750,6 +5811,8 @@ SCENARIOS = [
     s_assist_ends_when_snapped_moves_desktop,
     s_assist_layered_quarter_over_half,
     s_assist_layered_three_layers,
+    s_assist_under_maximized,
+    s_assist_under_maximized_quarters,
     s_assist_card_splits_half,
     s_assist_card_over_quarter,
     s_assist_scope_all_desktops,

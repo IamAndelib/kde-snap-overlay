@@ -1619,7 +1619,8 @@ PlasmaCore.Dialog {
     // each one's badges (where it comes from, Logic.assistBadges), from
     // KWin's quick tiles now. Only the visible top layer occupies its zone
     // (Logic.topLayer): the snapped window, then each quick-tiled window on
-    // the desktop and not minimized that no window above it overlaps. A
+    // the desktop and not minimized that no window above it overlaps and no
+    // maximized one hides (Logic.uncoveredTiled). A
     // covered window is offered like any other, and so is one in a tile that
     // is no zone of the card dropped on; one seen in a quarter of the half
     // holding the cards comes first (Logic.sittersFirst). A snap from `fromZone` (""
@@ -1628,8 +1629,10 @@ PlasmaCore.Dialog {
     // the window an auto swap just moved (assistSwapped), else null.
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone, swapped) {
         var order = Workspace.stackingOrder
-        var tiled = tiledAround(tiles, snapped, desktop, order)
-        var layer = Logic.topLayer(snappedZone, tiled, cardZones, assistPlaced.concat(swapped ? [swapped] : []))
+        var placed = assistPlaced.concat(swapped ? [swapped] : [])
+        var tiled = Logic.uncoveredTiled(tiledAround(tiles, snapped, desktop, order), order,
+            { snapped: snapped, output: screen, desktop: desktop, placed: placed })
+        var layer = Logic.topLayer(snappedZone, tiled, cardZones, placed)
         var occupiedZones = layer.zones
         var occupiedWindows = [snapped].concat(layer.windows)
         var offered = []

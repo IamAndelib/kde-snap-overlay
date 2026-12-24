@@ -2,6 +2,11 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
+## [Unreleased]
+
+**Fixes**
+- **Snap Assist over a maximized window:** windows tiled underneath a maximized (or fullscreen) window no longer keep Snap Assist from opening. With two terminals side by side and a browser maximized over them, snapping your editor to the right half now lights the left half, with the browser as the first card. Before, the hidden terminals counted as filling both halves and nothing was offered. It works the same with every built-in layout, screen edges and Meta+arrow.
+
 ## [2.4.1] - 2026-12-24
 
 Snap Assist now offers the layout you picked, even when other windows are already tiled there.
