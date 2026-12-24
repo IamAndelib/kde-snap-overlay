@@ -2229,10 +2229,10 @@ PlasmaCore.Dialog {
     }
 
     // `window` was just snapped (or placed by Snap Assist) on `screen`: it and
-    // the snapped windows seen beside it (seenBeside) are one group from now on. Alone, it is a
-    // group of one. `beside`: the windows the assist or a swap put beside it,
-    // or it was placed beside: seen first, whatever is above them (a
-    // keep-above window).
+    // the snapped windows seen beside it (seenBeside) are one group from now
+    // on. Alone, it is a group of one. `beside`: the windows the assist or a
+    // swap put beside it, or it was placed beside: seen first, whatever is
+    // above them (a keep-above window).
     function rememberGroup(window, screen, beside) {
         if (!remembersGroups) {
             return
