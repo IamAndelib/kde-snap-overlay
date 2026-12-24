@@ -4895,6 +4895,46 @@ def s_group_pinned_window(sb_factory):
             _bring(sb, mate, ["W", mate, cover], [mate, "W"])
 
 
+def s_group_reopened_rejoins(sb_factory):
+    """A left + B right are a pair. B closes, and a script tiles the new B
+    right as KWin announces it (as Window Geometry Restore does): it is A's
+    partner again, also from under a floating C. A third window opened the
+    same way over B, whose place is taken, joins nothing."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z in (("A", "left"), ("B", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        sb.load_qml_script("kso-tile-on-open", """
+import QtQuick
+import org.kde.kwin
+Item {
+    Component.onCompleted: Workspace.windowAdded.connect(function (w) {
+        if (w.caption === "B" || w.caption === "D") Workspace.slotWindowQuickTileRight()
+    })
+}
+""")
+        def tiled_right(c):
+            return wait_for(lambda: sb.window(c)["tile"] is not None
+                            and near(rect(sb.window(c)["geo"]), zone_rect(g, "right")))
+        sb.close_window("B")
+        sb.settle(0.5)
+        sb.open_window("B", 0, 0, 0, 0, place=False)
+        check(tiled_right("B"), "setup: B not tiled right as it opened (%s)" % sb.window("B")["geo"])
+        sb.settle(0.4)
+        sb.open_window("C", 200, 150, 1400, 700)
+        _bring(sb, "A", "ABC", ["A", "B"])
+        sb.probe("workspace.activeWindow = win('C'); return 1")
+        sb.settle(0.4)
+        _bring(sb, "B", "ABC", ["B", "A"])
+        sb.open_window("D", 0, 0, 0, 0, place=False)
+        check(tiled_right("D"), "setup: D not tiled right as it opened (%s)" % sb.window("D")["geo"])
+        sb.settle(0.4)
+        _bring(sb, "A", "ABD", ["A", "B"])
+
+
 def s_group_layout_over_pair(sb_factory):
     """A left + B right are a pair. D dropped on the left of the "left half
     + right quarters" card is seen beside B until M and N fill the card's
@@ -5995,6 +6035,7 @@ SCENARIOS = [
     s_group_covered_layer,
     s_group_two_pairs,
     s_group_pinned_window,
+    s_group_reopened_rejoins,
     s_group_layout_over_pair,
     s_group_dismissed_alone,
     s_group_other_desktop_untouched,
@@ -6196,7 +6237,27 @@ def s_joint_wgr_reopen_on_other_monitor(sb_factory):
               % assist_opens(sb)[opened:])
 
 
-JOINT_SCENARIOS = [s_joint_wgr_reopen_into_tile, s_joint_wgr_maximize_round_trip, s_joint_wgr_reopen_on_other_monitor]
+def s_joint_wgr_reopen_rejoins_group(sb_factory):
+    """A left + B right are a remembered pair; B closed and reopened by WGR
+    into its tile is A's partner again."""
+    with sb_factory(outputs=1, script_config=dict(GROUPS_ON, snapGroupsRemember="true"),
+                    extra_scripts=[(WGR, {"debug": "true"})]) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z, app in (("A", "left", "kso.alpha"), ("B", "right", "kso.beta")):
+            sb.open_window(c, 300, 200, 700, 450, app_id=app)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        time.sleep(1.0)  # WGR notes the tile
+        sb.close_window("B")
+        time.sleep(0.5)
+        sb.open_window("B", 0, 0, 0, 0, app_id="kso.beta", place=False)
+        check(wait_tile(sb, "B", zone_rect(g, "right")), "setup: WGR did not reopen B right (%s)" % sb.window("B")["geo"])
+        sb.settle(0.5)
+        sb.open_window("C", 200, 150, 1400, 700, app_id="kso.gamma")
+        _bring(sb, "A", "ABC", ["A", "B"])
+
+
+JOINT_SCENARIOS = [s_joint_wgr_reopen_rejoins_group, s_joint_wgr_reopen_into_tile, s_joint_wgr_maximize_round_trip, s_joint_wgr_reopen_on_other_monitor]
 
 
 def main():

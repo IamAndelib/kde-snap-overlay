@@ -4388,6 +4388,69 @@ test('remembered groups: a window on all desktops has a group on each', () => {
     assert.equal(st(env, 'groupMemory')[String(b.internalId)].length, 1)
 })
 
+// Opens a window another script tiles in `zone` as KWin announces it, heard
+// before our script or after it.
+function openTiled(env, zone, oursFirst) {
+    const w = mkWindow(env.Workspace)
+    env.Workspace._active = w
+    if (oursFirst) env.Workspace.windowAdded.emit(w)
+    env.placeInTile(w, env.tilesOf(w.output)[zone])
+    if (!oursFirst) env.Workspace.windowAdded.emit(w)
+    env.runLater()
+    settle(env)
+    return w
+}
+const closeWindow = (env, w) => {
+    env.placeInTile(w, null)
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== w)
+    env.Workspace.windowRemoved.emit(w)
+}
+
+test('remembered groups: a window reopened into its place joins the group again', () => {
+    for (const oursFirst of [true, false]) {
+        const env = rememberSetup()
+        const [a, b] = [addWindow(env), addWindow(env)]
+        snapNow(env, a, 'left')
+        snapNow(env, b, 'right')
+        const id = call(env, 'groupIdOf', a)
+        closeWindow(env, b)
+        const again = openTiled(env, 'right', oursFirst)
+        assert.equal(call(env, 'groupIdOf', again), id)
+        assert.equal(call(env, 'groupIdOf', a), id, 'the group itself is unchanged')
+        const over = addWindow(env)
+        click(env, over)
+        env.runLater()
+        assert.deepEqual(brings(env, a), [again])
+    }
+})
+
+test('remembered groups: a window that opens tiled joins only a group with that place free', () => {
+    // The place is still held (by a window under it, or a minimized one).
+    for (const minimized of [false, true]) {
+        const env = rememberSetup()
+        const [a, b] = [addWindow(env), addWindow(env)]
+        snapNow(env, a, 'left')
+        snapNow(env, b, 'right')
+        b.minimized = minimized
+        const c = openTiled(env, 'right', true)
+        assert.equal(call(env, 'groupIdOf', c), 0, 'minimized: ' + minimized)
+        assert.equal(call(env, 'groupIdOf', b), call(env, 'groupIdOf', a))
+    }
+    // The group is out of sight, under a maximized window.
+    const env = rememberSetup()
+    const [a, m] = [addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    maximize(env, m)
+    env.runLater()
+    assert.equal(call(env, 'groupIdOf', openTiled(env, 'right', true)), 0, 'hidden')
+    // The setting off: nothing kept.
+    const off = groupSetup({})
+    const x = addWindow(off)
+    snapNow(off, x, 'left')
+    openTiled(off, 'right', true)
+    assert.deepEqual(Object.keys(st(off, 'groupMemory')), [])
+})
+
 test('remembered groups: an auto swap keeps the pair', () => {
     const env = rememberSetup({ config: { autoSwap: true } })
     const [a, b, f] = [addWindow(env), addWindow(env), addWindow(env)]

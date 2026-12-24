@@ -667,7 +667,11 @@ PlasmaCore.Dialog {
     }
 
     function windowsAdded() {
+        var added = windowsBeingAdded
         windowsBeingAdded = []
+        if (remembersGroups) {
+            added.forEach(rejoinGroup)
+        }
     }
 
     function connectWindow(window) {
@@ -2280,6 +2284,49 @@ PlasmaCore.Dialog {
         } catch (e) {
             // Tile tree gone (its output removed): nothing to remember.
         }
+    }
+
+    // A window tiled as it opened (Window Geometry Restore reopening an app)
+    // is no snap and makes no group, but joins the one it is seen beside if
+    // none of that group's windows, minimized ones too, holds any of its place.
+    function rejoinGroup(window) {
+        try {
+            var zone = window.deleted ? "" : quickZoneOf(window)
+            var tiles = zone !== "" && !groupIdOf(window) ? Logic.quickTilesOf(window.tile) : null
+            if (!tiles) {
+                return
+            }
+            var screen = tileScreen(window) || window.output
+            var desktop = desktopFor(screen)
+            var order = Workspace.stackingOrder
+            var seen = Logic.uncoveredTiled(tiledAround(tiles, window, desktop, order), order,
+                { snapped: window, output: screen, desktop: desktop, placed: [] })
+            var ids = Logic.topLayer(zone, seen).windows.map(groupIdOf)
+            for (var i = 0; i < ids.length; i++) {
+                if (ids[i] && !groupHolds(ids[i], tiles, zone)) {
+                    groupMemory[windowKey(window)] = [{ tile: window.tile, id: ids[i] }]
+                    if (debugLog) {
+                        console.info("[kde-snap-overlay] opened into the group beside it", zone)
+                    }
+                    return
+                }
+            }
+        } catch (e) {
+            // Closed meanwhile, or its tile tree gone: it joins nothing.
+        }
+    }
+
+    // Whether a window of group `id` holds a tile that overlaps `zone`.
+    function groupHolds(id, tiles, zone) {
+        return Logic.ZONE_IDS.some(function (z) {
+            var listed = tiles[z] && Logic.zonesOverlap(z, zone) ? tiles[z].windows : null
+            for (var i = 0; listed && i < listed.length; i++) {
+                if (groupIdOf(listed[i]) === id) {
+                    return true
+                }
+            }
+            return false
+        })
     }
 
     // The group a window was snapped into, 0 for none: it has left the tile
