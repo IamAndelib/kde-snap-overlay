@@ -61,8 +61,8 @@ PlasmaCore.Dialog {
         configRevision++
         clearSelection()
         // Snap Assist turned off: close an open assist. Snap tracking
-        // (tracksSnaps) turned off: forget a snap and the
-        // windows' zones (kept only while it is on, onTileRequested).
+        // (tracksSnaps) turned off: forget a snap and the windows' zones
+        // (kept only while it is on, onTileRequested).
         // Turned on: every window's zone at once, so the first tile change
         // is judged against it. Snap Assist still on: an open assist offers
         // what the scope and minimized settings cover now.
@@ -149,7 +149,8 @@ PlasmaCore.Dialog {
     // off. Opt in, off by default.
     readonly property bool autoSwap: readSetting("autoSwap", false)
     // Snap tracking (the windows' zones, telling snaps from moves) runs
-    // while Snap Assist, auto swap or remembered snap groups use it, and not at all otherwise.
+    // while Snap Assist, auto swap or remembered snap groups use it, and not
+    // at all otherwise.
     readonly property bool tracksSnaps: snapAssist || autoSwap || remembersGroups
     // Auto swap leaves the other window where it is when it doesn't fit
     // the zone left (Logic.fitsZone). Opt in, off by default.
@@ -413,8 +414,8 @@ PlasmaCore.Dialog {
     // the zone.
     property var lastQuickZones: ({})
     // The quick zone each window was maximized from, by internalId, while
-    // it is maximized and until the app confirms the restore (Snap Assist or
-    // auto swap on only): going back into it without a drag is a restore,
+    // it is maximized and until the app confirms the restore (only while snaps
+    // are tracked, tracksSnaps): going back into it without a drag is a restore,
     // not a snap.
     property var maximizedFromZones: ({})
     // Windows KWin is announcing (onWindowAdded), until the next pass of
@@ -720,9 +721,8 @@ PlasmaCore.Dialog {
                     kwinSnapWindow = quickZoneOf(window) !== "" ? window : null
                 }
             }
-            // Snap Assist and auto swap: keyboard snaps and the snapped
-            // window leaving its tile. While either is on, the window's zone
-            // is remembered from the start.
+            // Snap tracking: keyboard snaps and the snapped window leaving
+            // its tile. The window's zone is remembered from the start.
             if (tracksSnaps) {
                 rememberQuickZone(window)
             }
@@ -1667,8 +1667,7 @@ PlasmaCore.Dialog {
     function assistOffer(tiles, snapped, snappedZone, source, cardZones, screen, desktop, fromZone, swapped) {
         var order = Workspace.stackingOrder
         var placed = assistPlaced.concat(swapped ? [swapped] : [])
-        var tiled = Logic.uncoveredTiled(tiledAround(tiles, snapped, desktop, order), order,
-            { snapped: snapped, output: screen, desktop: desktop, placed: placed })
+        var tiled = tiledInSight(tiles, snapped, screen, desktop, placed)
         var layer = Logic.topLayer(snappedZone, tiled, cardZones, placed)
         var occupiedZones = layer.zones
         var occupiedWindows = [snapped].concat(layer.windows)
@@ -1800,6 +1799,14 @@ PlasmaCore.Dialog {
         } catch (e) {
             // Tile tree not reachable: no assist.
         }
+    }
+
+    // tiledAround without the windows hidden under a maximized or fullscreen
+    // one on `screen` (Logic.uncoveredTiled); those in `placed` always stay.
+    function tiledInSight(tiles, snapped, screen, desktop, placed) {
+        var order = Workspace.stackingOrder
+        return Logic.uncoveredTiled(tiledAround(tiles, snapped, desktop, order), order,
+            { snapped: snapped, output: screen, desktop: desktop, placed: placed })
     }
 
     // Auto swap: `snapped` left `fromZone` for `zone`, in the tile tree
@@ -2238,13 +2245,10 @@ PlasmaCore.Dialog {
                 return
             }
             var desktop = desktopFor(screen)
-            var order = Workspace.stackingOrder
             // Not one KWin still lists in a tile it has left.
-            var tiled = tiledAround(tiles, window, desktop, order).filter(function (t) {
+            var seen = tiledInSight(tiles, window, screen, desktop, beside).filter(function (t) {
                 return zoneOfTile(tiles, t.window.tile) !== ""
             })
-            var seen = Logic.uncoveredTiled(tiled, order,
-                { snapped: window, output: screen, desktop: desktop, placed: beside })
             var isBeside = function (t) { return beside.indexOf(t.window) >= 0 }
             seen = seen.filter(isBeside).concat(seen.filter(function (t) { return !isBeside(t) }))
             var members = [window].concat(Logic.topLayer(zone, seen).windows)
@@ -2274,16 +2278,13 @@ PlasmaCore.Dialog {
     function rejoinGroup(window) {
         try {
             var zone = window.deleted ? "" : quickZoneOf(window)
-            var tiles = zone !== "" && !groupIdOf(window) ? Logic.quickTilesOf(window.tile) : null
+            var tiles = zone !== "" ? Logic.quickTilesOf(window.tile) : null
             if (!tiles) {
                 return
             }
             var screen = tileScreen(window) || window.output
             var desktop = desktopFor(screen)
-            var order = Workspace.stackingOrder
-            var seen = Logic.uncoveredTiled(tiledAround(tiles, window, desktop, order), order,
-                { snapped: window, output: screen, desktop: desktop, placed: [] })
-            var beside = Logic.topLayer(zone, seen).windows
+            var beside = Logic.topLayer(zone, tiledInSight(tiles, window, screen, desktop, [])).windows
             var groups = currentGroups()
             for (var i = 0; i < beside.length; i++) {
                 var id = groups[windowKey(beside[i])]
@@ -2292,9 +2293,9 @@ PlasmaCore.Dialog {
                 // one's maker goes.
                 var open = groupMemory.filter(function (g) {
                     return mates.some(function (w) { return g.tiles[windowKey(w)] === w.tile })
-                        && !groupHolds(g, tiles, zone)
+                        && !groupHolds(g, tiles, zone, desktop)
                 })
-                if (id && open.some(function (g) { return g.id === id })) {
+                if (open.some(function (g) { return g.id === id })) {
                     open.forEach(function (g) {
                         // One that left this place is out for good.
                         Object.keys(g.tiles).forEach(function (k) {
@@ -2317,18 +2318,19 @@ PlasmaCore.Dialog {
         }
     }
 
-    // Whether a window of `group` is still in its tile there, one that
-    // overlaps `zone`.
-    function groupHolds(group, tiles, zone) {
-        return Logic.ZONE_IDS.some(function (z) {
-            var listed = tiles[z] && Logic.zonesOverlap(z, zone) ? tiles[z].windows : null
-            for (var i = 0; listed && i < listed.length; i++) {
-                if (group.tiles[windowKey(listed[i])] === tiles[z]) {
-                    return true
-                }
+    // Whether a window of `group` on `desktop` is still in its tile there, one
+    // that overlaps `zone`. By each window's own tile: a tile goes on listing a
+    // window sent to another desktop (docs/kwin-notes.md).
+    function groupHolds(group, tiles, zone, desktop) {
+        var windows = Workspace.stackingOrder
+        for (var i = 0; i < windows.length; i++) {
+            var w = windows[i]
+            if (w.tile && group.tiles[windowKey(w)] === w.tile && isOnDesktop(w, desktop)
+                    && Logic.zonesOverlap(zoneOfTile(tiles, w.tile), zone)) {
+                return true
             }
-            return false
-        })
+        }
+        return false
     }
 
     // Takes a window (by windowKey) out of every group but those where
@@ -2355,11 +2357,6 @@ PlasmaCore.Dialog {
     // The group each window is in now, by windowKey (Logic.groupsNow).
     function currentGroups() {
         return groupMemory.length > 0 ? Logic.groupsNow(groupMemory, currentTiles()) : {}
-    }
-
-    // The group a window is in now, 0 for none.
-    function groupIdOf(window) {
-        return currentGroups()[windowKey(window)] || 0
     }
 
     function dropGroupHook(key) {

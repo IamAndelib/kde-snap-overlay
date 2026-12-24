@@ -950,8 +950,7 @@ function assistZones(source, snapped, cardZones, occupied) {
 // on its screen and desktop. A window KWin has just tiled still reads
 // maximized until its app confirms, so a maximized one with a tile hides
 // nothing; a fullscreen one keeps its tile (XdgToplevelWindow::setFullScreen).
-// The
-// windows in `placed`, put there by the assist, always stay. `order` is
+// The windows in `placed`, put there by the assist, always stay. `order` is
 // Workspace.stackingOrder (bottom first).
 /**
  * @param {{window: any, zone: string}[]} tiled
@@ -1185,10 +1184,11 @@ function addGroup(groups, added, tileOf) {
     var ids = groupsNow(all, tileOf);
     var members = Object.keys(added.tiles);
     Object.keys(ids).forEach(function (key) {
+        if (ids[key] === added.id) return;
         var mates = Object.keys(ids).filter(function (k) { return ids[k] === ids[key]; });
         for (var i = 1; i < all.length && all[i].id !== ids[key]; i++) {
             var tiles = all[i].tiles;
-            if (ids[key] !== added.id && members.some(function (k) { return tiles[k] === added.tiles[k]; })
+            if (members.some(function (k) { return tiles[k] === added.tiles[k]; })
                     && mates.some(function (k) { return !(k in tiles); })) {
                 delete tiles[key];
             }

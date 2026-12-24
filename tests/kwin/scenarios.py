@@ -4917,6 +4917,18 @@ def s_group_pinned_window(sb_factory):
             _bring(sb, mate, ["W", mate, cover], [mate, "W"])
 
 
+# A script that quick-tiles a window (condition on w, side) as KWin announces it.
+TILE_ON_OPEN = """
+import QtQuick
+import org.kde.kwin
+Item {
+    Component.onCompleted: Workspace.windowAdded.connect(function (w) {
+        if (%s) Workspace.slotWindowQuickTile%s()
+    })
+}
+"""
+
+
 def s_group_reopened_rejoins(sb_factory):
     """A left + B right are a pair. B closes, and a script tiles the new B
     right as KWin announces it (as Window Geometry Restore does): it is A's
@@ -4929,15 +4941,7 @@ def s_group_reopened_rejoins(sb_factory):
             sb.open_window(c, 300, 200, 700, 450)
             quick_tile(sb, c, z)
             sb.settle(0.4)
-        sb.load_qml_script("kso-tile-on-open", """
-import QtQuick
-import org.kde.kwin
-Item {
-    Component.onCompleted: Workspace.windowAdded.connect(function (w) {
-        if (w.caption === "B" || w.caption === "D") Workspace.slotWindowQuickTileRight()
-    })
-}
-""")
+        sb.load_qml_script("kso-tile-on-open", TILE_ON_OPEN % ('w.caption === "B" || w.caption === "D"', "Right"))
         def tiled_right(c):
             return wait_for(lambda: sb.window(c)["tile"] is not None
                             and near(rect(sb.window(c)["geo"]), zone_rect(g, "right")))
@@ -4955,6 +4959,26 @@ Item {
         check(tiled_right("D"), "setup: D not tiled right as it opened (%s)" % sb.window("D")["geo"])
         sb.settle(0.4)
         _bring(sb, "A", "ABD", ["A", "B"])
+
+
+def s_group_opened_for_sent_away(sb_factory):
+    """A left + B right are a pair on desktop 1; A is sent to desktop 2, which
+    KWin's left tile goes on listing. D, tiled left as it opens, is B's
+    partner."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, desktops=2, script_config=cfg) as sb:
+        for c, z in (("A", "left"), ("B", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        sb.load_qml_script("kso-tile-on-open", TILE_ON_OPEN % ('w.caption === "D"', "Left"))
+        sb.probe("win('A').desktops = [workspace.desktops[1]]; return 1")
+        sb.settle(0.4)
+        sb.open_window("D", 0, 0, 0, 0, place=False)
+        check(wait_for(lambda: sb.window("D")["tile"] is not None), "setup: D not tiled as it opened")
+        sb.settle(0.4)
+        sb.open_window("C", 200, 150, 1400, 700)
+        _bring(sb, "B", "BCD", ["B", "D"])
 
 
 def s_group_layout_over_pair(sb_factory):
@@ -6059,6 +6083,7 @@ SCENARIOS = [
     s_group_pair_over_pair,
     s_group_pinned_window,
     s_group_reopened_rejoins,
+    s_group_opened_for_sent_away,
     s_group_layout_over_pair,
     s_group_dismissed_alone,
     s_group_other_desktop_untouched,
