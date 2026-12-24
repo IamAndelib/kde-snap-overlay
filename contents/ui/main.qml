@@ -433,7 +433,9 @@ PlasmaCore.Dialog {
     // The groups snapped side by side (Logic's SnapGroup), the newest first,
     // windows by windowKey (rememberGroup). Which one a window is in now:
     // Logic.groupsNow. A window makes one at most, but one on several desktops
-    // one for each tile tree (KWin gives it a tile per desktop, Tile::manage). Empty while remembersGroups is off.
+    // one for each tile tree (KWin gives it a tile per desktop, Tile::manage);
+    // one whose maker has left stays while it alone holds its others together
+    // (Logic.pruneGroups). Empty while remembersGroups is off.
     property var groupMemory: []
     property int groupCount: 0
 
@@ -1258,6 +1260,7 @@ PlasmaCore.Dialog {
     // debugLog: how much the script remembers per window (lastQuickZones,
     // kept for each quick-tiled window while snaps are tracked) and for the
     // open assist, next to how many windows KWin has: none may outgrow that
+    // (groupMemory can, by a group or so: see there)
     // (the test bed's endurance run, tests/kwin/stress.py --endurance,
     // reads it). Logged when a window goes away and when an assist ends.
     function logSizes(reason) {
