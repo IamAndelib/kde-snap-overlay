@@ -430,12 +430,10 @@ PlasmaCore.Dialog {
     property var groupRaised: []
     // Set while groupPass raises a group: those raises are its own.
     property bool groupRaising: false
-    // The groups snapped side by side, the newest first: {id, maker, tiles},
-    // the windowKey of the window whose snap made it and, by windowKey, the
-    // tile each of its windows was in then (rememberGroup). Which one a
-    // window is in now: Logic.groupsNow. A window makes one at most, but one
-    // on several desktops one for each tile tree (KWin gives it a tile per
-    // desktop, Tile::manage). Empty while remembersGroups is off.
+    // The groups snapped side by side (Logic's SnapGroup), the newest first,
+    // windows by windowKey (rememberGroup). Which one a window is in now:
+    // Logic.groupsNow. A window makes one at most, but one on several desktops
+    // one for each tile tree (KWin gives it a tile per desktop, Tile::manage). Empty while remembersGroups is off.
     property var groupMemory: []
     property int groupCount: 0
 
@@ -2256,7 +2254,7 @@ PlasmaCore.Dialog {
             })
             var held = {}
             members.forEach(function (w) { held[windowKey(w)] = w.tile })
-            groupMemory = [{ id: ++groupCount, maker: own, tiles: held }].concat(groupMemory)
+            groupMemory = Logic.addGroup(groupMemory, { id: ++groupCount, maker: own, tiles: held }, currentTiles())
             if (debugLog) {
                 console.info("[kde-snap-overlay] group of", JSON.stringify(members.map(function (w) {
                     return [w.caption, quickZoneOf(w)]
@@ -2294,7 +2292,17 @@ PlasmaCore.Dialog {
                         && !groupHolds(g, tiles, zone)
                 })
                 if (id && open.some(function (g) { return g.id === id })) {
-                    open.forEach(function (g) { g.tiles[windowKey(window)] = window.tile })
+                    open.forEach(function (g) {
+                        // One that left this place is out for good.
+                        Object.keys(g.tiles).forEach(function (k) {
+                            var z = zoneOfTile(tiles, g.tiles[k])
+                            if (z !== "" && Logic.zonesOverlap(z, zone)) {
+                                delete g.tiles[k]
+                            }
+                        })
+                        g.tiles[windowKey(window)] = window.tile
+                    })
+                    groupMemory = Logic.pruneGroups(groupMemory)
                     if (debugLog) {
                         console.info("[kde-snap-overlay] opened into the group beside it", zone)
                     }
@@ -2320,29 +2328,30 @@ PlasmaCore.Dialog {
         })
     }
 
-    // Takes a window (by windowKey) out of every group, and the groups it
-    // made with it, but for those where `keep` (optional) says so of its tile.
+    // Takes a window (by windowKey) out of every group but those where
+    // `keep` (optional) says so of its tile.
     function forgetGroups(key, keep) {
-        groupMemory = groupMemory.filter(function (g) {
-            if (!(key in g.tiles) || (keep && keep(g.tiles[key]))) {
-                return true
+        groupMemory.forEach(function (g) {
+            if (key in g.tiles && !(keep && keep(g.tiles[key]))) {
+                delete g.tiles[key]
             }
-            delete g.tiles[key]
-            return g.maker !== key
         })
+        groupMemory = Logic.pruneGroups(groupMemory)
     }
 
-    // The group each window is in now, by windowKey (Logic.groupsNow).
-    function currentGroups() {
-        if (groupMemory.length === 0) {
-            return {}
-        }
+    // Each window's tile now, by windowKey.
+    function currentTiles() {
         var tileOf = {}
         var windows = Workspace.stackingOrder
         for (var i = 0; i < windows.length; i++) {
             tileOf[windowKey(windows[i])] = windows[i].tile
         }
-        return Logic.groupsNow(groupMemory, tileOf)
+        return tileOf
+    }
+
+    // The group each window is in now, by windowKey (Logic.groupsNow).
+    function currentGroups() {
+        return groupMemory.length > 0 ? Logic.groupsNow(groupMemory, currentTiles()) : {}
     }
 
     // The group a window is in now, 0 for none.

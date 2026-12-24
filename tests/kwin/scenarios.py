@@ -4871,7 +4871,7 @@ def s_group_two_pairs(sb_factory):
 def s_group_pair_over_pair(sb_factory):
     """Nothing maximized, no Snap Assist: A left, B right, then D left over
     A (seen beside B) and E right over B. A+B and D+E are two pairs, in any
-    order; E pulled off, D is with B again, as before E came."""
+    order; E pulled off, A+B still are and D is alone."""
     cfg = dict(GROUPS_ON, snapGroupsRemember="true")
     with sb_factory(outputs=1, script_config=cfg) as sb:
         g = screen_of(sb, "Virtual-0")
@@ -4885,7 +4885,9 @@ def s_group_pair_over_pair(sb_factory):
             _bring(sb, c, names, [c, mate[c]])
         sb.drag([titlebar(sb, "E"), (g[0] + 900, g[1] + 500), (g[0] + 1000, g[1] + 560)])
         check(sb.window("E")["tile"] is None, "setup: E is still tiled")
-        _bring(sb, "D", names, ["D", "B"])
+        _bring(sb, "A", names, ["A", "B"])
+        _bring(sb, "D", names, ["D"])
+        _bring(sb, "B", names, ["B", "A"])
 
 
 def s_group_pinned_window(sb_factory):

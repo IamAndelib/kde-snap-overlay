@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { groupStack, groupToRaise, groupsNow, isGroupInPlace }')()
+    '\nreturn { groupStack, groupToRaise, groupsNow, addGroup, isGroupInPlace }')()
 
 const OUT = { name: 'out' }
 const OTHER_OUT = { name: 'other' }
@@ -130,7 +130,7 @@ test('isGroupInPlace: true: no members', () => {
     assert.equal(Logic.isGroupInPlace([T, F], T, []), true)
 })
 
-test('groupsNow: a group stands while its maker is in its tile and in no newer group', () => {
+test('groupsNow: a group stands while its maker is in it, else its windows are in the one before', () => {
     // a + b, then d over a (seen beside b), then e over b.
     const AB = { id: 2, maker: 'b', tiles: { a: 'L', b: 'R' } }
     const DB = { id: 3, maker: 'd', tiles: { d: 'L', b: 'R' } }
@@ -143,5 +143,12 @@ test('groupsNow: a group stands while its maker is in its tile and in no newer g
     assert.deepEqual(ids([ED, DB, AB], { ...now, a: null }), { e: 4, d: 4, b: 2 }, 'a left: b alone')
     assert.deepEqual(ids([AB], { a: 'L', b: null }), {}, 'its maker gone')
     assert.deepEqual(ids([AB], {}), {})
+    // Its maker gone, the others stay together, if no older group has both.
+    const PQT = { id: 5, maker: 't', tiles: { p: 'R', q: 'BL', t: 'TL' } }
+    assert.deepEqual(ids([PQT, { id: 1, maker: 'p', tiles: { p: 'R' } }], { p: 'R', q: 'BL' }), { p: 5, q: 5 })
+    assert.deepEqual(ids([PQT, { id: 1, maker: 'q', tiles: { p: 'R', q: 'BL' } }], { p: 'R', q: 'BL' }), { p: 1, q: 1 })
+    // Covered by e, b is out of d's group for good: e gone, it is still a's.
+    const all = Logic.addGroup([structuredClone(DB), structuredClone(AB)], ED, now)
+    assert.deepEqual(ids(all, { ...now, e: null }), { d: 3, b: 2, a: 2 })
     assert.deepEqual(ids([], now), {})
 })

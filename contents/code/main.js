@@ -1128,29 +1128,86 @@ function groupToRaise(triggerZone, tiled, group) {
     return windows.reverse();
 }
 
-// Which group each window is in now, by window key. `groups`, the newest
-// first: `tiles` holds the tile each of its windows was in as `maker` was
-// snapped. A group stands while its maker is in that tile and in no newer
-// group. When it goes (the maker is snapped elsewhere, seen beside a newer
-// snap, floated or closed), its other windows are back in the group they were
-// in before, so a pair snapped over another leaves that one whole. `tileOf`:
-// each window's tile now.
+// The groups snapped side by side, newest first: `maker`, the window whose
+// snap made it, and in `tiles`, by window key, the tile each was in then.
+/** @typedef {{id: number, maker: string, tiles: Object<string, any>}} SnapGroup */
+
+// Whether a group older than the one at `index` holds all of `keys`, in the
+// same tiles.
 /**
- * @param {{id: number, maker: string, tiles: Object<string, any>}[]} groups
+ * @param {SnapGroup[]} groups
+ * @param {number} index
+ * @param {string[]} keys
+ * @returns {boolean}
+ */
+function inOlderGroup(groups, index, keys) {
+    var tiles = groups[index].tiles;
+    return groups.slice(index + 1).some(function (g) {
+        return keys.every(function (key) { return g.tiles[key] === tiles[key]; });
+    });
+}
+
+// Which group each window is in now, by window key: the newest standing one
+// that has it in its tile (`tileOf`: each window's now). A group stands while
+// its maker is in it. When the maker has gone, or is in a newer group, the
+// others go back to the group they were in before, so a pair snapped over
+// another leaves that one whole; with none that has them all, they stay.
+/**
+ * @param {SnapGroup[]} groups
  * @param {Object<string, any>} tileOf
  * @returns {Object<string, number>}
  */
 function groupsNow(groups, tileOf) {
     /** @type {Object<string, number>} */
     var ids = {};
-    groups.forEach(function (g) {
-        /** @param {string} key */
-        var free = function (key) { return !ids[key] && !!tileOf[key] && tileOf[key] === g.tiles[key]; };
-        if (free(g.maker)) {
-            Object.keys(g.tiles).filter(free).forEach(function (key) { ids[key] = g.id; });
+    groups.forEach(function (g, index) {
+        var here = Object.keys(g.tiles).filter(function (key) {
+            return !ids[key] && !!tileOf[key] && tileOf[key] === g.tiles[key];
+        });
+        if (here.indexOf(g.maker) >= 0 || (here.length > 1 && !inOlderGroup(groups, index, here))) {
+            here.forEach(function (key) { ids[key] = g.id; });
         }
     });
     return ids;
+}
+
+// `groups` with a new one in front. A window seen beside an earlier snap and
+// covered by this one, back with a partner that group lacks, is out of that
+// group for good: else the two would split again once the new one's maker goes.
+/**
+ * @param {SnapGroup[]} groups
+ * @param {SnapGroup} added
+ * @param {Object<string, any>} tileOf
+ * @returns {SnapGroup[]}
+ */
+function addGroup(groups, added, tileOf) {
+    var all = [added].concat(groups);
+    var ids = groupsNow(all, tileOf);
+    var members = Object.keys(added.tiles);
+    Object.keys(ids).forEach(function (key) {
+        var mates = Object.keys(ids).filter(function (k) { return ids[k] === ids[key]; });
+        for (var i = 1; i < all.length && all[i].id !== ids[key]; i++) {
+            var tiles = all[i].tiles;
+            if (ids[key] !== added.id && members.some(function (k) { return tiles[k] === added.tiles[k]; })
+                    && mates.some(function (k) { return !(k in tiles); })) {
+                delete tiles[key];
+            }
+        }
+    });
+    return pruneGroups(all);
+}
+
+// `groups` less those whose maker is out for good and whose others are too
+// few or together in an older one too.
+/**
+ * @param {SnapGroup[]} groups
+ * @returns {SnapGroup[]}
+ */
+function pruneGroups(groups) {
+    return groups.filter(function (g, index) {
+        var keys = Object.keys(g.tiles);
+        return g.maker in g.tiles || (keys.length > 1 && !inOlderGroup(groups, index, keys));
+    });
 }
 
 // Whether a drag released at `x` is in KWin's edge tiling band, left or right

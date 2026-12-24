@@ -4183,6 +4183,23 @@ const brings = (env, w) => {
     env.runLater()
     return env.raises.filter((x) => x !== w)
 }
+// Opens a window another script tiles in `zone` as KWin announces it, heard
+// before our script or after it.
+function openTiled(env, zone, oursFirst) {
+    const w = mkWindow(env.Workspace)
+    env.Workspace._active = w
+    if (oursFirst) env.Workspace.windowAdded.emit(w)
+    env.placeInTile(w, env.tilesOf(w.output)[zone])
+    if (!oursFirst) env.Workspace.windowAdded.emit(w)
+    env.runLater()
+    settle(env)
+    return w
+}
+const closeWindow = (env, w) => {
+    env.placeInTile(w, null)
+    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== w)
+    env.Workspace.windowRemoved.emit(w)
+}
 // T1 left + T2 right, then M maximized over them, X right and M picked left.
 function twoPairs(config = {}) {
     const env = rememberSetup({ config: { snapAssist: true, ...config } })
@@ -4348,11 +4365,10 @@ test('remembered groups: a pair snapped over another, one window at a time, leav
             brings(env, w)
             assert.deepEqual(topDown(env).slice(0, 2), [w, mate])
         }
-        // e pulled off its tile again: as before it came.
+        // e pulled off its tile again: a and b are still a pair.
         env.placeInTile(e, null)
-        assert.equal(call(env, 'groupIdOf', d), call(env, 'groupIdOf', b), 'd and b')
-        env.placeInTile(d, null)
         assert.equal(call(env, 'groupIdOf', a), call(env, 'groupIdOf', b), 'a and b')
+        assert.notEqual(call(env, 'groupIdOf', d), call(env, 'groupIdOf', b), 'd on its own')
     }
 })
 
@@ -4366,6 +4382,86 @@ test('remembered groups: quarters over a group, one at a time, leave that group 
     }
     assert.deepEqual(new Set(brings(env, a)), new Set([b, c]))
     assert.deepEqual(new Set(brings(env, d)), new Set([e, f]))
+})
+
+// Whole layouts snapped one over the other, each in any order: every one is a
+// group, and still is as windows close, whichever they are.
+test('remembered groups: layouts stacked at random stay whole, also as windows close', () => {
+    let seed = 7
+    const tl = 'topLeft', tr = 'topRight', bl = 'bottomLeft', br = 'bottomRight'
+    const cards = [['left', 'right'], ['top', 'bottom'], [tl, tr, bl, br], ['left', tr, br], [tl, bl, 'right'],
+        ['top', bl, br], [tl, tr, 'bottom']]
+    const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n }
+    for (let round = 0; round < 150; round++) {
+        const env = rememberSetup()
+        const layers = []
+        const log = []
+        for (let k = 0; k < 2 + rnd(2); k++) {
+            const zones = [...cards[rnd(cards.length)]]
+            const layer = []
+            while (zones.length) {
+                const zone = zones.splice(rnd(zones.length), 1)[0]
+                const w = addWindow(env)
+                click(env, w)
+                env.runLater()
+                snapNow(env, w, zone)
+                layer.push(w)
+                log.push(k + zone)
+            }
+            layers.push(layer)
+        }
+        const whole = (when) => {
+            const ids = layers.map((l) => [...new Set(l.map((w) => call(env, 'groupIdOf', w)))])
+            layers.forEach((l, k) => {
+                if (l.length < 2) return
+                assert.equal(ids[k].length, 1, 'round ' + round + ' layer ' + k + ' split ' + when + ': ' + log)
+                assert.ok(ids[k][0] > 0)
+                layers.forEach((m, j) => assert.ok(j === k || !ids[j].includes(ids[k][0]),
+                    'round ' + round + ' layers ' + k + ' and ' + j + ' mixed ' + when + ': ' + log))
+            })
+        }
+        whole('as snapped')
+        while (layers.some((l) => l.length)) {
+            const l = layers[rnd(layers.length)]
+            if (!l.length) continue
+            const w = l.splice(rnd(l.length), 1)[0]
+            const zone = w.tile.zone
+            closeWindow(env, w)
+            whole('after closing ' + zone)
+        }
+        assert.equal(st(env, 'groupMemory').length, 0)
+    }
+})
+
+test('remembered groups: a reopened window joins its pair with another pair under it', () => {
+    const env = rememberSetup()
+    const [a, b, d, e] = [0, 1, 2, 3].map(() => addWindow(env))
+    for (const [w, z] of [[a, 'left'], [b, 'right'], [d, 'left'], [e, 'right']]) {
+        click(env, w)
+        env.runLater()
+        snapNow(env, w, z)
+    }
+    brings(env, d)
+    closeWindow(env, e)
+    const again = openTiled(env, 'right', true)
+    assert.equal(call(env, 'groupIdOf', again), call(env, 'groupIdOf', d))
+    assert.equal(call(env, 'groupIdOf', a), call(env, 'groupIdOf', b))
+    assert.notEqual(call(env, 'groupIdOf', a), call(env, 'groupIdOf', d))
+})
+
+test('remembered groups: a window restored to a place taken meanwhile is out of that group', () => {
+    const env = rememberSetup()
+    const [a, b] = [addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    const right = b.tile
+    env.placeInTile(b, null)
+    brings(env, a)
+    const c = openTiled(env, 'right', true)
+    env.placeInTile(b, right)
+    const [ia, ib, ic] = [a, b, c].map((w) => call(env, 'groupIdOf', w))
+    assert.equal(ia, ic)
+    assert.notEqual(ib, ic)
 })
 
 test('remembered groups: a placement goes with the snapped window, not with one above it', () => {
@@ -4428,24 +4524,6 @@ for (const [what, on] of [['all', {}], ['some', { desktops: [D1, D2] }]]) test('
     call(env, 'rememberGroup', w, w.output, [])
     assert.equal(st(env, 'groupMemory').length, 3, 'nothing piles up')
 })
-
-// Opens a window another script tiles in `zone` as KWin announces it, heard
-// before our script or after it.
-function openTiled(env, zone, oursFirst) {
-    const w = mkWindow(env.Workspace)
-    env.Workspace._active = w
-    if (oursFirst) env.Workspace.windowAdded.emit(w)
-    env.placeInTile(w, env.tilesOf(w.output)[zone])
-    if (!oursFirst) env.Workspace.windowAdded.emit(w)
-    env.runLater()
-    settle(env)
-    return w
-}
-const closeWindow = (env, w) => {
-    env.placeInTile(w, null)
-    env.Workspace.stackingOrder = env.Workspace.stackingOrder.filter((x) => x !== w)
-    env.Workspace.windowRemoved.emit(w)
-}
 
 test('remembered groups: a window reopened into its place joins the group again', () => {
     for (const oursFirst of [true, false]) {

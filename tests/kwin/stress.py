@@ -248,7 +248,7 @@ class Run:
         self.step_groups = []    # this step's group raises: (trigger caption, members)
         self.step_active = []    # this step's activations (KSOACTIVE)
         # The groups remembered, newest first: (number, maker, {caption: (zone,
-        # screen, desktops)} as snapped together). See Logic.groupsNow.
+        # screen, desktops)} as snapped together). As Logic.groupsNow and addGroup.
         self.made = []
         self.made_n = 0
 
@@ -463,18 +463,28 @@ class Run:
         for cap, zone in members:
             w = wins.get(cap)
             places[cap] = (zone, w and w["output"], w and w["desktops"])
-        self.made = [(n, m, {c: p for c, p in at.items() if c != maker}) for n, m, at in self.made if m != maker]
+        for _, _, at in self.made:
+            at.pop(maker, None)
         self.made.insert(0, (self.made_n, maker, places))
+        ids = self.group_ids(world)
+        for cap, n in ids.items():
+            mates = [c for c in ids if ids[c] == n]
+            for g, _, at in self.made[1:]:
+                if n in (g, self.made_n):
+                    break
+                if any(at.get(c) == p for c, p in places.items()) and any(c not in at for c in mates):
+                    at.pop(cap, None)
 
     def group_ids(self, world):
         """{caption: the group it is in now}: a group stands while its maker is
-        where it was snapped and in no newer group."""
+        in it, or its others are in no older group together."""
         now = {w["caption"]: (self.zone_of(world, w["caption"])[0], w["output"], w["desktops"])
                for w in world["windows"] if w["caption"] in self.windows}
         ids = {}
-        for n, maker, places in self.made:
+        for i, (n, maker, places) in enumerate(self.made):
             here = [c for c, p in places.items() if c not in ids and now.get(c) == p]
-            if maker in here:
+            older = any(all(at.get(c) == places[c] for c in here) for _, _, at in self.made[i + 1:])
+            if maker in here or (len(here) > 1 and not older):
                 ids.update((c, n) for c in here)
         return ids
 
