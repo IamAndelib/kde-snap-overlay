@@ -124,6 +124,7 @@ test('uncoveredTiled: a maximized window under the snapped one hides the tiles b
     const max = (extra) => w('M', { maximizeMode: 3, ...extra })
     assert.deepEqual(seen([T1, T2, max(), X]), [], 'both hidden')
     assert.deepEqual(seen([T1, T2, w('F', { fullScreen: true }), X]), [], 'fullscreen hides too')
+    assert.deepEqual(seen([T1, w('F', { fullScreen: true, tile: {} }), T2, X]), [T2], 'also one that keeps its tile, as KWin has it')
     assert.deepEqual(seen([T1, max(), T2, X]), [T2], 'only what is below it')
     assert.deepEqual(seen([T1, T2, max({ desktops: [], onAllDesktops: true }), X]), [], 'on all desktops')
     assert.deepEqual(seen([T1, T2, max(), X], [T1]), [T1], 'a window the assist placed always counts')

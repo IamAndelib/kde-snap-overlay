@@ -948,7 +948,9 @@ function assistZones(source, snapped, cardZones, occupied) {
 // `tiled` (as for topLayer) without the windows hidden under a maximized or
 // fullscreen one: those below the highest such window under the snapped one,
 // on its screen and desktop. A window KWin has just tiled still reads
-// maximized until its app confirms, so one with a tile hides nothing. The
+// maximized until its app confirms, so a maximized one with a tile hides
+// nothing; a fullscreen one keeps its tile (XdgToplevelWindow::setFullScreen).
+// The
 // windows in `placed`, put there by the assist, always stay. `order` is
 // Workspace.stackingOrder (bottom first).
 /**
@@ -961,8 +963,8 @@ function uncoveredTiled(tiled, order, ctx) {
     var cover = order.indexOf(ctx.snapped) - 1;
     for (; cover >= 0; cover--) {
         var w = order[cover];
-        if (w && !w.deleted && w.normalWindow && !w.minimized && !w.tile &&
-            (w.maximizeMode === MAXIMIZE_FULL || w.fullScreen) &&
+        if (w && !w.deleted && w.normalWindow && !w.minimized &&
+            (w.fullScreen || (w.maximizeMode === MAXIMIZE_FULL && !w.tile)) &&
             w.output === ctx.output && assistOnDesktop(w, ctx.desktop)) break;
     }
     return tiled.filter(function (t) {

@@ -376,7 +376,7 @@ function runtime({ screens = [mkOutput('A', 0, 0, 1920, 1080)], config = {}, per
         var assistArriving = null, assistArrivingZone = "", assistArriveStart = 0, assistFocusTop = null, assistUnfit = [];
         var dragMinFrame = null, unfitZones = [];
         var snapWindow = null, snapSource = "", snapCardZones = [], snapFromTile = null, dragStartTile = null;
-        var groupHooks = {}, groupRaised = [], groupRaising = false, groupMemory = {}, groupCount = 0;
+        var groupHooks = {}, groupRaised = [], groupRaising = false, groupMemory = {}, groupCount = 0, groupsTaken = {};
         var dropHandled = false, dragStartPos = { x: 0, y: 0 }, dragStartCursor = { x: 0, y: 0 }, dragHeldMaximized = false, dragUnmaximized = false, dragWindow = null, dragScreen = null, quickTiles = null, customLayout = null, pendingCustomTile = null, previewCovers = [];
         var hSplit = 0.5, vSplit = 0.5;
         var pollTimer = timers.poll, commitTimer = timers.commit, dwellTimer = timers.dwell, hideTimer = timers.hide;
@@ -3945,7 +3945,7 @@ function groupOf(opts) {
 }
 
 test('snap groups: main.qml declares the setting, the state and the functions', () => {
-    for (const n of ['groupHooks', 'groupRaised', 'groupRaising', 'groupMemory', 'groupCount']) {
+    for (const n of ['groupHooks', 'groupRaised', 'groupRaising', 'groupMemory', 'groupCount', 'groupsTaken']) {
         assert.match(qml, new RegExp('^    property \\w+ ' + n + ':', 'm'), 'main.qml declares ' + n)
     }
     for (const n of ['syncGroupHook', 'dropGroupHook', 'onGroupRestack', 'groupPass', 'rememberGroup', 'groupIdOf']) {
@@ -4295,6 +4295,70 @@ test('remembered groups: a window moved to another monitor leaves its group', ()
     const f = addWindow(env, { output: SB, x: 2300 })
     env.restack(f)
     assert.deepEqual(brings(env, a), [q], 'and it goes by what it sees there')
+})
+
+test('remembered groups: a layout filled over a group leaves that group whole', () => {
+    // Card 3: left half + right quarters. b's half is no zone of it, so b is
+    // seen beside d until q and r cover it.
+    const env = rememberSetup({ config: { snapAssist: true, layoutSlot4: 3 } })
+    const [a, b, q, r, d] = [0, 1, 2, 3, 4].map(() => addWindow(env))
+    snapNow(env, a, 'left')
+    if (st(env, 'assistActive')) call(env, 'placeInZone', b, 'right')
+    click(env, d)
+    env.runLater()
+    dropOnCard(env, d, 3, 'left')
+    settle(env)
+    assert.deepEqual(emptyIds(env), ['topRight', 'bottomRight'], 'setup')
+    call(env, 'placeInZone', q, 'topRight')
+    assert.equal(call(env, 'groupIdOf', b), call(env, 'groupIdOf', a), 'b is back with a')
+    call(env, 'placeInZone', r, 'bottomRight')
+    env.runLater()
+    assert.deepEqual(brings(env, a), [b], 'the pair under it')
+    assert.deepEqual(new Set(brings(env, d)), new Set([q, r]))
+    // Dismissed instead: b is seen beside d, so they are a pair.
+    const e = rememberSetup({ config: { snapAssist: true, layoutSlot4: 3 } })
+    const [a2, b2, , d2] = [0, 1, 2, 3].map(() => addWindow(e))
+    snapNow(e, a2, 'left')
+    if (st(e, 'assistActive')) call(e, 'placeInZone', b2, 'right')
+    click(e, d2)
+    e.runLater()
+    dropOnCard(e, d2, 3, 'left')
+    settle(e)
+    call(e, 'endAssist', 'escape')
+    assert.equal(call(e, 'groupIdOf', d2), call(e, 'groupIdOf', b2))
+})
+
+test('remembered groups: a placement goes with the snapped window, not with one above it', () => {
+    const env = rememberSetup({ config: { snapAssist: true } })
+    const [k, d, m] = [addWindow(env), addWindow(env), addWindow(env)]
+    env.placeInTile(k, env.tilesOf(k.output).right)
+    k.keepAbove = true
+    cancelTimers(env)
+    snapNow(env, d, 'right')
+    env.restack(k) // keep-above: over the snapped window
+    env.runLater()
+    assert.deepEqual(emptyIds(env), ['left'], 'setup')
+    call(env, 'placeInZone', m, 'left')
+    assert.equal(call(env, 'groupIdOf', m), call(env, 'groupIdOf', d))
+    assert.equal(call(env, 'groupIdOf', k), 0)
+})
+
+test('remembered groups: an Escape at another monitor\'s edge changes nothing', () => {
+    const [SA, SB] = twoScreens()
+    const env = rememberSetup({ screens: [SA, SB] })
+    const [a, b] = [addWindow(env), addWindow(env)]
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    const id = call(env, 'groupIdOf', a)
+    const tile = a.tile
+    env.Workspace._active = a
+    startDrag(env, a)
+    env.placeInTile(a, null)
+    a.x += 200
+    env.Workspace.cursorPos = { x: 3835, y: 500 }
+    env.rt.onTick()
+    finish(a, () => env.placeInTile(a, tile))
+    assert.equal(call(env, 'groupIdOf', a), id)
 })
 
 test('remembered groups: an auto swap keeps the pair', () => {

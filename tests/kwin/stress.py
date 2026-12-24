@@ -249,6 +249,7 @@ class Run:
         self.step_active = []    # this step's activations (KSOACTIVE)
         self.made = {}           # caption -> (group number, zone, screen, desktops) as snapped together
         self.made_n = 0
+        self.taken = {}          # what the open assist's snap and placements took from `made`
 
     # ---- KWin's state and the log ----------------------------------------------
 
@@ -454,6 +455,14 @@ class Run:
         zones = [z for _, z in members]
         if any(zones_overlap(a, b) for i, a in enumerate(zones) for b in zones[:i]):
             self.sticky.append("a group of windows that overlap: %s" % members)
+        # A placement (the assist is open; a snap's group is logged before it
+        # opens) starts from the groups before the assist's snap.
+        if self.assist is None:
+            self.taken = {}
+        for cap, entry in self.taken.items():
+            self.made[cap] = entry
+        for cap, _ in members[1:]:
+            self.taken.setdefault(cap, self.made.get(cap, (0, None, None, None)))
         self.made_n += 1
         wins = {w["caption"]: w for w in world["windows"]}
         for cap, zone in members:

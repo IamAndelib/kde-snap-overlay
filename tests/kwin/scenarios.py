@@ -3454,6 +3454,26 @@ def s_assist_under_maximized(sb_factory):
             check(stacking(sb, "ABMD") == ["A", "B", "D", "M"], "%s: stacking %s" % (how, stacking(sb, "ABMD")))
 
 
+def s_assist_under_fullscreen(sb_factory):
+    """A left, B right and F tiled right over B, then fullscreen (KWin keeps
+    its tile): D snapped right over F lights the left half, for A is hidden,
+    and offers B and A, not F."""
+    with sb_factory(outputs=1, script_config=ASSIST_ON) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z in (("A", "left"), ("B", "right"), ("F", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+        sb.probe("win('F').fullScreen = true; return 1")
+        check(wait_for(lambda: near(rect(sb.window("F")["geo"]), g)), "setup: F not fullscreen")
+        check(sb.window("F")["tile"] is not None, "KWin took F's tile as it went fullscreen (see uncoveredTiled)")
+        sb.open_window("D", 500, 300, 800, 500)
+        sb.shortcut(KEY_LEFTMETA, KEY_RIGHT)
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: D not snapped right")
+        aw = assist_on(sb, ["left"])
+        check(aw is not None, "assist windows %s, expected left" % sorted(assist_windows(sb)))
+        offer_is(sb, [("B", []), ("A", [])], "over a fullscreen window")
+
+
 def s_assist_under_maximized_quarters(sb_factory):
     """A left and B bottom right, M maximized over both, D dropped top right on
     the quadrants card: the other three quarters light. B put in one leaves
@@ -4848,6 +4868,33 @@ def s_group_two_pairs(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_group_layout_over_pair(sb_factory):
+    """A left + B right are a pair. D dropped on the left of the "left half
+    + right quarters" card is seen beside B until M and N fill the card's
+    quarters over it: A and B are still a pair, D, M and N the other group."""
+    cfg = dict(ASSIST_ON, snapGroups="true", snapGroupsRemember="true", layoutSlot4="3")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        for c, z in (("A", "left"), ("B", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+        for i, c in enumerate("MND"):
+            sb.open_window(c, 400 + 60 * i, 250 + 50 * i, 700, 450)
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "left", "layout-over-pair",
+                       layout_index=3, cards=4)
+        for zone, c, lit in (("topRight", "M", ["topRight", "bottomRight"]), ("bottomRight", "N", ["bottomRight"])):
+            aw = assist_on(sb, lit)
+            check(aw is not None, "setup: assist windows %s, expected %s" % (sorted(assist_windows(sb)), lit))
+            pick_offered(sb, aw[zone], c)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: the assist stayed open")
+        names = "ABMND"
+        for _ in range(2):
+            _bring(sb, "A", names, ["A", "B"])
+            check(set(_bring(sb, "D", names, ["D"])[:3]) == set("DMN"), "D came up without M and N")
+            _bring(sb, "B", names, ["B", "A"])
+            check(set(_bring(sb, "N", names, ["N"])[:3]) == set("DMN"), "N came up without M and D")
+
+
 def s_group_dismissed_alone(sb_factory):
     """D snapped right over the maximized M and the assist closed with
     Escape: D has no partner, so nothing comes up with it, and A and B
@@ -5887,6 +5934,7 @@ SCENARIOS = [
     s_assist_layered_quarter_over_half,
     s_assist_layered_three_layers,
     s_assist_under_maximized,
+    s_assist_under_fullscreen,
     s_assist_under_maximized_quarters,
     s_assist_card_splits_half,
     s_assist_card_over_quarter,
@@ -5919,6 +5967,7 @@ SCENARIOS = [
     s_group_ffm_hover_no_raise,
     s_group_covered_layer,
     s_group_two_pairs,
+    s_group_layout_over_pair,
     s_group_dismissed_alone,
     s_group_other_desktop_untouched,
     s_group_other_screen_untouched,

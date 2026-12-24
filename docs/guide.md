@@ -118,7 +118,7 @@ Off by default. Tick *Remember snapped groups*, under *Bring up snapped windows 
 
 - **What makes a group.** Each snap groups the window with the snapped windows you see beside it, and so does each window you pick in Snap Assist. A group has two to four windows, in any of the built-in layouts. A window with nothing beside it (say you closed Snap Assist without picking) comes up alone.
 - **Changing it.** The latest snap wins: snap a window beside another and those two belong together, and leave the groups they were in. If the window you want is part of another pair, drag it off its place first, bring up the one you want it with, then snap it there. A window you move away, maximize or close leaves its group; the others stay together.
-- **After a login** nothing is remembered: windows still snapped then bring up the ones like them that you can see beside them, until you snap them again.
+- **After a login**, or once the monitor they were on is unplugged, nothing is remembered: windows still snapped then bring up the ones like them that you can see beside them, until you snap them again.
 - **One window at a time?** Leave *Bring up snapped windows together* off: clicking a window then brings up only that one, and any two snapped windows can share the screen, one click each.
 
 ## Auto swap
