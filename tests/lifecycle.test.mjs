@@ -4361,6 +4361,33 @@ test('remembered groups: an Escape at another monitor\'s edge changes nothing', 
     assert.equal(call(env, 'groupIdOf', a), id)
 })
 
+// KWin keeps one tile per desktop for a window on all desktops, and
+// Window.tile is the current desktop's.
+test('remembered groups: a window on all desktops has a group on each', () => {
+    const env = rememberSetup()
+    const w = addWindow(env)
+    const [b, c] = [addWindow(env, { desktops: [D1] }), addWindow(env, { desktops: [D2] })]
+    const [one, two] = [env.tilesOf(w.output, D1), env.tilesOf(w.output, D2)]
+    assert.notEqual(one.left, two.left, 'setup: a tile tree per desktop')
+    snapNow(env, b, 'right')
+    snapNow(env, w, 'left')
+    const id = call(env, 'groupIdOf', b)
+    assert.equal(call(env, 'groupIdOf', w), id, 'setup: w and b')
+    env.Workspace.currentDesktop = D2
+    env.placeInTile(c, two.right)
+    env.placeInTile(w, two.left)
+    one.left.windows = [w] // Tile::manage clears that desktop's tiles only
+    env.timers.assist.running = false
+    call(env, 'cancelSnap')
+    call(env, 'rememberGroup', w, w.output, [], false)
+    assert.equal(call(env, 'groupIdOf', w), call(env, 'groupIdOf', c), 'w and c there')
+    w.tile = one.left // back on the first desktop
+    assert.equal(call(env, 'groupIdOf', w), id, 'still b\'s here')
+    assert.equal(st(env, 'groupMemory')[String(w.internalId)].length, 2)
+    // Any other window has one place only.
+    assert.equal(st(env, 'groupMemory')[String(b.internalId)].length, 1)
+})
+
 test('remembered groups: an auto swap keeps the pair', () => {
     const env = rememberSetup({ config: { autoSwap: true } })
     const [a, b, f] = [addWindow(env), addWindow(env), addWindow(env)]

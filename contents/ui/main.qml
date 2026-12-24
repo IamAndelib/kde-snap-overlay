@@ -431,9 +431,11 @@ PlasmaCore.Dialog {
     property var groupRaised: []
     // Set while groupPass raises a group: those raises are its own.
     property bool groupRaising: false
-    // The windows snapped side by side, by windowKey: {tile, id}, the tile it
-    // was in then and its group's number (rememberGroup). Counts only while
-    // the window is in that tile (groupIdOf). Empty while remembersGroups is off.
+    // The windows snapped side by side, by windowKey: [{tile, id}], the tile
+    // it was in then and its group's number (rememberGroup). Counts only while
+    // the window is in that tile (groupIdOf). One entry, but for a window on
+    // all desktops one for each tile tree (KWin gives it a tile per desktop,
+    // Tile::manage). Empty while remembersGroups is off.
     property var groupMemory: ({})
     property int groupCount: 0
     // What groupMemory held (null for nothing) for the windows the open
@@ -2265,7 +2267,10 @@ PlasmaCore.Dialog {
                 if (w !== window && !(key in groupsTaken)) {
                     groupsTaken[key] = groupMemory[key] || null
                 }
-                groupMemory[key] = { tile: w.tile, id: id }
+                var elsewhere = w.onAllDesktops ? (groupMemory[key] || []).filter(function (entry) {
+                    return zoneOfTile(tiles, entry.tile) === "" && tileLists(entry.tile, w)
+                }) : []
+                groupMemory[key] = elsewhere.concat([{ tile: w.tile, id: id }])
             })
             if (debugLog) {
                 console.info("[kde-snap-overlay] group of", JSON.stringify(members.map(function (w) {
@@ -2280,8 +2285,13 @@ PlasmaCore.Dialog {
     // The group a window was snapped into, 0 for none: it has left the tile
     // it was in then, or none was remembered (since a login).
     function groupIdOf(window) {
-        var entry = groupMemory[windowKey(window)]
-        return entry && entry.tile === window.tile ? entry.id : 0
+        var entries = groupMemory[windowKey(window)] || []
+        for (var i = 0; i < entries.length; i++) {
+            if (entries[i].tile === window.tile) {
+                return entries[i].id
+            }
+        }
+        return 0
     }
 
     function dropGroupHook(key) {

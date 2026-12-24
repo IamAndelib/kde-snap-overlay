@@ -4868,6 +4868,33 @@ def s_group_two_pairs(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_group_pinned_window(sb_factory):
+    """W, on all desktops, is snapped left beside B on desktop 1 and beside
+    C on desktop 2: a group on each. B still brings W up over E on desktop
+    1 after the snap on desktop 2, and C brings it up over F there."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, desktops=2, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("W", 300, 200, 700, 450)
+        sb.probe("win('W').onAllDesktops = true; return 1")
+        for desktop, mate, cover in ((0, "B", "E"), (1, "C", "F")):
+            _set_desktop(sb, 0, desktop)
+            sb.open_window(mate, 500, 250, 700, 450)
+            quick_tile(sb, mate, "right")
+            sb.probe("workspace.activeWindow = win('W'); return 1")
+            sb.settle(0.3)
+            quick_tile(sb, "W", "left")
+            check(near(rect(sb.window("W")["geo"]), zone_rect(g, "left")), "setup: W not left on desktop %d" % (desktop + 1))
+            sb.settle(0.4)
+            sb.open_window(cover, 200, 150, 900, 600)
+        for desktop, mate, cover in ((0, "B", "E"), (1, "C", "F"), (0, "B", "E")):
+            _set_desktop(sb, 0, desktop)
+            sb.probe("workspace.activeWindow = win('%s'); workspace.raiseWindow(win('%s')); return 1" % (cover, cover))
+            sb.settle(0.4)
+            check(stacking(sb, ["W", mate, cover])[-1] == cover, "setup: %s not on top" % cover)
+            _bring(sb, mate, ["W", mate, cover], [mate, "W"])
+
+
 def s_group_layout_over_pair(sb_factory):
     """A left + B right are a pair. D dropped on the left of the "left half
     + right quarters" card is seen beside B until M and N fill the card's
@@ -5967,6 +5994,7 @@ SCENARIOS = [
     s_group_ffm_hover_no_raise,
     s_group_covered_layer,
     s_group_two_pairs,
+    s_group_pinned_window,
     s_group_layout_over_pair,
     s_group_dismissed_alone,
     s_group_other_desktop_untouched,
