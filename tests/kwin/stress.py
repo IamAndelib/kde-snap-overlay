@@ -966,7 +966,7 @@ class Run:
 
     def placing(self, cap):
         """Whether the assist placed `cap` and that is not judged yet (its app
-        was frozen): a drag now would take it out of there first."""
+        was frozen): a drag or a maximize now would take it out first."""
         return any(p["target"] == cap for p in self.pending)
 
     def a_meta_arrow(self, world, u):
@@ -1219,7 +1219,7 @@ class Run:
         a = self.assist
         placed = [c for c in (a["placed"] if a else []) if c in self.windows]
         cap = pick(sorted(placed), u[2]) if placed and u[1] < 0.5 else pick(sorted(self.windows), u[2])
-        if cap is None:
+        if cap is None or self.placing(cap):
             return None
         was = self.sb.probe("var c = win(%s); var m = c.maximizeMode === 3; c.setMaximize(!m, !m); return m"
                             % json.dumps(cap))["result"]
