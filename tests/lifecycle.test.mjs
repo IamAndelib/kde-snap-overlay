@@ -4540,6 +4540,22 @@ for (const [what, on] of [['all', {}], ['some', { desktops: [D1, D2] }]]) test('
     assert.equal(st(env, 'groupMemory').length, 3, 'nothing piles up')
 })
 
+test('remembered groups: a window sent to another desktop leaves its partner to the group before', () => {
+    const env = rememberSetup()
+    const [a, b, c] = [0, 1, 2].map(() => addWindow(env, { desktops: [D1] }))
+    snapNow(env, a, 'left')
+    snapNow(env, b, 'right')
+    snapNow(env, c, 'right')
+    assert.equal(groupIdOf(env, a), groupIdOf(env, c), 'setup: c over b')
+    c.desktops = [D2]
+    assert.equal(c.tile, env.tilesOf(c.output, D1).right, 'setup: KWin leaves it its tile')
+    assert.equal(groupIdOf(env, c), 0)
+    assert.ok(groupIdOf(env, a) > 0)
+    assert.equal(groupIdOf(env, a), groupIdOf(env, b))
+    c.desktops = [D1]
+    assert.equal(groupIdOf(env, a), groupIdOf(env, c), 'back in its place')
+})
+
 test('remembered groups: a window reopened into its place joins the group again', () => {
     for (const oursFirst of [true, false]) {
         const env = rememberSetup()

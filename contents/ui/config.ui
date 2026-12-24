@@ -557,8 +557,8 @@
  </layout>
  </widget>
  <resources/>
- <!-- Snap Assist's own options are greyed out while it is off, and auto
-      swap's while it is off. They are saved disabled (the defaults are off); KConfigDialogManager sets the
+ <!-- Snap Assist's own options are greyed out while it is off, and so are
+      snap groups' and auto swap's. They are saved disabled (the defaults are off); KConfigDialogManager sets the
       check box from the stored value without blocking its signals. -->
  <connections>
   <connection>

@@ -1128,8 +1128,9 @@ function groupToRaise(triggerZone, tiled, group) {
 }
 
 // The groups snapped side by side, newest first: `maker`, the window whose
-// snap made it, and in `tiles`, by window key, the tile each was in then.
-/** @typedef {{id: number, maker: string, tiles: Object<string, any>}} SnapGroup */
+// snap made it, in `tiles`, by window key, the tile each was in then, and the
+// `desktop` those tiles are on.
+/** @typedef {{id: number, maker: string, tiles: Object<string, any>, desktop?: any}} SnapGroup */
 
 // Whether a group older than the one at `index` holds all of `keys`, in the
 // same tiles.

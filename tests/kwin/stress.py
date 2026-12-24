@@ -900,7 +900,7 @@ class Run:
 
     def a_popup_snap(self, world, u):
         win, grab = self.window_with_point(world, self.shown(world), "title", u[0], u[7])
-        if not win:
+        if not win or self.placing(win["caption"]):
             return None
         screen = pick(sorted(world["screens"], key=lambda s: s["name"]), u[1])
         g = rect(screen["geo"])
@@ -935,7 +935,7 @@ class Run:
 
     def a_edge_snap(self, world, u):
         win, grab = self.window_with_point(world, self.shown(world), "title", u[0], u[7])
-        if not win:
+        if not win or self.placing(win["caption"]):
             return None
         geos = [rect(s["geo"]) for s in world["screens"]]
         left = min(geos, key=lambda g: g[0])
@@ -962,7 +962,12 @@ class Run:
         """Whether `cap` is frozen or placed by the assist and not yet seen
         in its tile: a snap of it now would move it before its placement
         is judged."""
-        return cap in self.frozen or any(p["target"] == cap for p in self.pending)
+        return cap in self.frozen or self.placing(cap)
+
+    def placing(self, cap):
+        """Whether the assist placed `cap` and that is not judged yet (its app
+        was frozen): a drag now would take it out of there first."""
+        return any(p["target"] == cap for p in self.pending)
 
     def a_meta_arrow(self, world, u):
         if world["active"] not in self.windows or self.arriving(world["active"]):

@@ -2229,8 +2229,7 @@ PlasmaCore.Dialog {
     }
 
     // `window` was just snapped (or placed by Snap Assist) on `screen`: it and
-    // the snapped windows seen beside it (Logic.topLayer, less those hidden
-    // under a maximized window) are one group from now on. Alone, it is a
+    // the snapped windows seen beside it (seenBeside) are one group from now on. Alone, it is a
     // group of one. `beside`: the windows the assist or a swap put beside it,
     // or it was placed beside: seen first, whatever is above them (a
     // keep-above window).
@@ -2245,13 +2244,7 @@ PlasmaCore.Dialog {
                 return
             }
             var desktop = desktopFor(screen)
-            // Not one KWin still lists in a tile it has left.
-            var seen = tiledInSight(tiles, window, screen, desktop, beside).filter(function (t) {
-                return zoneOfTile(tiles, t.window.tile) !== ""
-            })
-            var isBeside = function (t) { return beside.indexOf(t.window) >= 0 }
-            seen = seen.filter(isBeside).concat(seen.filter(function (t) { return !isBeside(t) }))
-            var members = [window].concat(Logic.topLayer(zone, seen).windows)
+            var members = [window].concat(seenBeside(tiles, window, zone, screen, desktop, beside))
             // It leaves the groups it was in, but for those in a tile it
             // still has on another desktop.
             var own = windowKey(window)
@@ -2261,7 +2254,8 @@ PlasmaCore.Dialog {
             })
             var held = {}
             members.forEach(function (w) { held[windowKey(w)] = w.tile })
-            groupMemory = Logic.addGroup(groupMemory, { id: ++groupCount, maker: own, tiles: held }, currentTiles())
+            groupMemory = Logic.addGroup(groupMemory, { id: ++groupCount, maker: own, tiles: held, desktop: desktop },
+                currentTiles())
             if (debugLog) {
                 console.info("[kde-snap-overlay] group of", JSON.stringify(members.map(function (w) {
                     return [w.caption, quickZoneOf(w)]
@@ -2270,6 +2264,18 @@ PlasmaCore.Dialog {
         } catch (e) {
             // Tile tree gone (its output removed): nothing to remember.
         }
+    }
+
+    // The snapped windows seen beside `window` in `zone`, those in `beside`
+    // first, whatever is above them. Not one KWin still lists in a tile it has
+    // left.
+    function seenBeside(tiles, window, zone, screen, desktop, beside) {
+        var seen = tiledInSight(tiles, window, screen, desktop, beside).filter(function (t) {
+            return zoneOfTile(tiles, t.window.tile) !== ""
+        })
+        var isBeside = function (t) { return beside.indexOf(t.window) >= 0 }
+        seen = seen.filter(isBeside).concat(seen.filter(function (t) { return !isBeside(t) }))
+        return Logic.topLayer(zone, seen).windows
     }
 
     // A window tiled as it opened (Window Geometry Restore reopening an app)
@@ -2284,7 +2290,7 @@ PlasmaCore.Dialog {
             }
             var screen = tileScreen(window) || window.output
             var desktop = desktopFor(screen)
-            var beside = Logic.topLayer(zone, tiledInSight(tiles, window, screen, desktop, [])).windows
+            var beside = seenBeside(tiles, window, zone, screen, desktop, [])
             var groups = currentGroups()
             for (var i = 0; i < beside.length; i++) {
                 var id = groups[windowKey(beside[i])]
@@ -2344,12 +2350,17 @@ PlasmaCore.Dialog {
         groupMemory = Logic.pruneGroups(groupMemory)
     }
 
-    // Each window's tile now, by windowKey.
+    // Each window's tile now, by windowKey. Not one its groups know to be on a
+    // desktop the window has left: KWin leaves it that tile until the window's
+    // new desktop is shown (docs/kwin-notes.md).
     function currentTiles() {
         var tileOf = {}
         var windows = Workspace.stackingOrder
         for (var i = 0; i < windows.length; i++) {
-            tileOf[windowKey(windows[i])] = windows[i].tile
+            var w = windows[i]
+            var key = windowKey(w)
+            var left = groupMemory.some(function (g) { return g.tiles[key] === w.tile && !isOnDesktop(w, g.desktop) })
+            tileOf[key] = left ? null : w.tile
         }
         return tileOf
     }

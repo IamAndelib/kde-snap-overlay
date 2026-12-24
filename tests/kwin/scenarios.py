@@ -4961,6 +4961,26 @@ def s_group_reopened_rejoins(sb_factory):
         _bring(sb, "A", "ABD", ["A", "B"])
 
 
+def s_group_sent_away(sb_factory):
+    """A left + B right, then C right over B (A+C). C sent to desktop 2 keeps
+    its tile (KWin), but A and B are a pair again; C sent back is A's."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, desktops=2, script_config=cfg) as sb:
+        for c, z in (("A", "left"), ("B", "right"), ("C", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        sb.probe("win('C').desktops = [workspace.desktops[1]]; return 1")
+        sb.settle(0.4)
+        sb.open_window("Z", 200, 150, 1400, 700)
+        _bring(sb, "A", "ABZ", ["A", "B"])
+        _bring(sb, "B", "ABZ", ["B", "A"])
+        sb.probe("win('C').desktops = [workspace.desktops[0]]; return 1")
+        sb.settle(0.4)
+        _bring(sb, "Z", "ABCZ", ["Z"])
+        _bring(sb, "A", "ABCZ", ["A", "C"])
+
+
 def s_group_opened_for_sent_away(sb_factory):
     """A left + B right are a pair on desktop 1; A is sent to desktop 2, which
     KWin's left tile goes on listing. D, tiled left as it opens, is B's
@@ -6083,6 +6103,7 @@ SCENARIOS = [
     s_group_pair_over_pair,
     s_group_pinned_window,
     s_group_reopened_rejoins,
+    s_group_sent_away,
     s_group_opened_for_sent_away,
     s_group_layout_over_pair,
     s_group_dismissed_alone,
