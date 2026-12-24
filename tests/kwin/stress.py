@@ -247,9 +247,10 @@ class Run:
         self.in_drag = False     # between a KSODRAG start and end line
         self.step_groups = []    # this step's group raises: (trigger caption, members)
         self.step_active = []    # this step's activations (KSOACTIVE)
-        self.made = {}           # caption -> (group number, zone, screen, desktops) as snapped together
+        # The groups remembered, newest first: (number, maker, {caption: (zone,
+        # screen, desktops)} as snapped together). See Logic.groupsNow.
+        self.made = []
         self.made_n = 0
-        self.taken = {}          # what the open assist's snap and placements took from `made`
 
     # ---- KWin's state and the log ----------------------------------------------
 
@@ -455,26 +456,27 @@ class Run:
         zones = [z for _, z in members]
         if any(zones_overlap(a, b) for i, a in enumerate(zones) for b in zones[:i]):
             self.sticky.append("a group of windows that overlap: %s" % members)
-        # A placement (the assist is open; a snap's group is logged before it
-        # opens) starts from the groups before the assist's snap.
-        if self.assist is None:
-            self.taken = {}
-        for cap, entry in self.taken.items():
-            self.made[cap] = entry
-        for cap, _ in members[1:]:
-            self.taken.setdefault(cap, self.made.get(cap, (0, None, None, None)))
         self.made_n += 1
         wins = {w["caption"]: w for w in world["windows"]}
+        maker = members[0][0]
+        places = {}
         for cap, zone in members:
             w = wins.get(cap)
-            self.made[cap] = (self.made_n, zone, w and w["output"], w and w["desktops"])
+            places[cap] = (zone, w and w["output"], w and w["desktops"])
+        self.made = [(n, m, {c: p for c, p in at.items() if c != maker}) for n, m, at in self.made if m != maker]
+        self.made.insert(0, (self.made_n, maker, places))
 
-    def group_id(self, world, cap):
-        """The group `cap` was snapped into, 0 if it has left that place."""
-        n, zone, output, desktops = self.made.get(cap, (0, None, None, None))
-        w = next((x for x in world["windows"] if x["caption"] == cap), None)
-        same = w and (self.zone_of(world, cap)[0], w["output"], w["desktops"]) == (zone, output, desktops)
-        return n if same else 0
+    def group_ids(self, world):
+        """{caption: the group it is in now}: a group stands while its maker is
+        where it was snapped and in no newer group."""
+        now = {w["caption"]: (self.zone_of(world, w["caption"])[0], w["output"], w["desktops"])
+               for w in world["windows"] if w["caption"] in self.windows}
+        ids = {}
+        for n, maker, places in self.made:
+            here = [c for c, p in places.items() if c not in ids and now.get(c) == p]
+            if maker in here:
+                ids.update((c, n) for c in here)
+        return ids
 
     def group_after_click(self, world, cap):
         """After a click on `cap`: each group raise of this step is `cap`'s,
@@ -500,8 +502,9 @@ class Run:
         if not stack or stack[0] != cap or zone is None:
             return "after the group raise of %s it is not on top of its screen's windows or not tiled (%s)" % (cap, stack)
         tiled = [(c, z) for c, z in ((c, self.zone_of(world, c)[0]) for c in stack[1:]) if z]
-        own = self.group_id(world, cap)
-        tiled = [(c, z) for c, z in tiled if self.group_id(world, c) == own]
+        ids = self.group_ids(world)
+        own = ids.get(cap, 0)
+        tiled = [(c, z) for c, z in tiled if ids.get(c, 0) == own]
         members = [c for c, _ in tiled] if own else top_layer(zone, tiled)
         n = self.step_groups[-1][1]
         if len(members) != n or set(stack[1:1 + n]) != set(members):

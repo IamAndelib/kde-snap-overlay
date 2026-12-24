@@ -1128,6 +1128,31 @@ function groupToRaise(triggerZone, tiled, group) {
     return windows.reverse();
 }
 
+// Which group each window is in now, by window key. `groups`, the newest
+// first: `tiles` holds the tile each of its windows was in as `maker` was
+// snapped. A group stands while its maker is in that tile and in no newer
+// group. When it goes (the maker is snapped elsewhere, seen beside a newer
+// snap, floated or closed), its other windows are back in the group they were
+// in before, so a pair snapped over another leaves that one whole. `tileOf`:
+// each window's tile now.
+/**
+ * @param {{id: number, maker: string, tiles: Object<string, any>}[]} groups
+ * @param {Object<string, any>} tileOf
+ * @returns {Object<string, number>}
+ */
+function groupsNow(groups, tileOf) {
+    /** @type {Object<string, number>} */
+    var ids = {};
+    groups.forEach(function (g) {
+        /** @param {string} key */
+        var free = function (key) { return !ids[key] && !!tileOf[key] && tileOf[key] === g.tiles[key]; };
+        if (free(g.maker)) {
+            Object.keys(g.tiles).filter(free).forEach(function (key) { ids[key] = g.id; });
+        }
+    });
+    return ids;
+}
+
 // Whether a drag released at `x` is in KWin's edge tiling band, left or right
 // (Window::checkQuickTilingMaximizationZones: 20 px inside the MaximizeArea).
 /**

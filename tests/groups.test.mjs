@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 const ROOT = process.env.KSO_ROOT || fileURLToPath(new URL('..', import.meta.url))
 const Logic = new Function(readFileSync(ROOT + '/contents/code/main.js', 'utf8')
     .replace(/^\s*\.pragma library.*$/m, '') +
-    '\nreturn { groupStack, groupToRaise, isGroupInPlace }')()
+    '\nreturn { groupStack, groupToRaise, groupsNow, isGroupInPlace }')()
 
 const OUT = { name: 'out' }
 const OTHER_OUT = { name: 'other' }
@@ -128,4 +128,20 @@ test('isGroupInPlace: true: members in any order', () => {
 test('isGroupInPlace: true: no members', () => {
     const [T, F] = [win('T'), win('F')]
     assert.equal(Logic.isGroupInPlace([T, F], T, []), true)
+})
+
+test('groupsNow: a group stands while its maker is in its tile and in no newer group', () => {
+    // a + b, then d over a (seen beside b), then e over b.
+    const AB = { id: 2, maker: 'b', tiles: { a: 'L', b: 'R' } }
+    const DB = { id: 3, maker: 'd', tiles: { d: 'L', b: 'R' } }
+    const ED = { id: 4, maker: 'e', tiles: { e: 'R', d: 'L' } }
+    const now = { a: 'L', b: 'R', d: 'L', e: 'R' }
+    const ids = (groups, tileOf) => ({ ...Logic.groupsNow(groups, tileOf) })
+    assert.deepEqual(ids([DB, AB], now), { b: 3, d: 3 })
+    assert.deepEqual(ids([ED, DB, AB], now), { e: 4, d: 4, b: 2, a: 2 })
+    assert.deepEqual(ids([ED, DB, AB], { ...now, e: null }), { d: 3, b: 3 }, 'e floated: as before it came')
+    assert.deepEqual(ids([ED, DB, AB], { ...now, a: null }), { e: 4, d: 4, b: 2 }, 'a left: b alone')
+    assert.deepEqual(ids([AB], { a: 'L', b: null }), {}, 'its maker gone')
+    assert.deepEqual(ids([AB], {}), {})
+    assert.deepEqual(ids([], now), {})
 })

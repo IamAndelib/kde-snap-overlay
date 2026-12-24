@@ -4868,6 +4868,26 @@ def s_group_two_pairs(sb_factory):
         check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
 
 
+def s_group_pair_over_pair(sb_factory):
+    """Nothing maximized, no Snap Assist: A left, B right, then D left over
+    A (seen beside B) and E right over B. A+B and D+E are two pairs, in any
+    order; E pulled off, D is with B again, as before E came."""
+    cfg = dict(GROUPS_ON, snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        g = screen_of(sb, "Virtual-0")
+        names = "ABDE"
+        for c, z in (("A", "left"), ("B", "right"), ("D", "left"), ("E", "right")):
+            sb.open_window(c, 300, 200, 700, 450)
+            quick_tile(sb, c, z)
+            sb.settle(0.4)
+        mate = {"A": "B", "B": "A", "D": "E", "E": "D"}
+        for c in "ADBEABDEAE":
+            _bring(sb, c, names, [c, mate[c]])
+        sb.drag([titlebar(sb, "E"), (g[0] + 900, g[1] + 500), (g[0] + 1000, g[1] + 560)])
+        check(sb.window("E")["tile"] is None, "setup: E is still tiled")
+        _bring(sb, "D", names, ["D", "B"])
+
+
 def s_group_pinned_window(sb_factory):
     """W, on all desktops, is snapped left beside B on desktop 1 and beside
     C on desktop 2: a group on each. B still brings W up over E on desktop
@@ -6034,6 +6054,7 @@ SCENARIOS = [
     s_group_ffm_hover_no_raise,
     s_group_covered_layer,
     s_group_two_pairs,
+    s_group_pair_over_pair,
     s_group_pinned_window,
     s_group_reopened_rejoins,
     s_group_layout_over_pair,

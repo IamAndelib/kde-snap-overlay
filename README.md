@@ -77,7 +77,7 @@ Tick *Remember snapped groups* as well, and you can keep several layouts on one 
 | Terminal 1 + Terminal 2 | Terminal 1 | Terminal 2 |
 | Editor + browser, over the terminals | Editor | Browser |
 
-It works with all seven layouts, from pairs to four quarters. To change partners, snap a window beside another: the latest snap wins. Groups last until you log out. With snap groups off, a click brings up only the window you clicked. [More in the guide](docs/guide.md#snap-groups).
+It works with all seven layouts, from pairs to four quarters. To change partners, snap a window beside another: the latest snap wins. Groups last until you log out or unplug their monitor. With snap groups off, a click brings up only the window you clicked. [More in the guide](docs/guide.md#snap-groups).
 
 <p align="center"><img src="screenshots/snap-groups.gif" width="900" alt="Kate and Dolphin are snapped side by side under a floating Konsole; clicking Kate brings Dolphin up with it"></p>
 
