@@ -2,13 +2,22 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
-## [Unreleased]
+## [2.5.0] - 2026-12-24
+
+Snap groups can now remember which windows you snapped together, if you turn it on, and Snap Assist opens over a maximized window.
 
 **Changes**
 - **Snap groups can remember what you snapped together:** a new option, *Remember snapped groups* (off by default, under *Bring up snapped windows together*), lets you keep several groups on one desktop. With two terminals side by side and, over them, an editor beside a browser, clicking the editor brings up the browser and clicking a terminal brings up the other terminal, however often you switch. A new snap makes a new group; a window you move away, maximize or close leaves its group, and an app that Window Geometry Restore reopens into its place joins it again. Works with all the built-in layouts, and groups are forgotten when you log out. With it off, snap groups work as before: a window brings up the snapped windows you can see beside it.
 
 **Fixes**
 - **Snap Assist over a maximized window:** windows tiled underneath a maximized (or fullscreen) window no longer keep Snap Assist from opening. With two terminals side by side and a browser maximized over them, snapping your editor to the right half now lights the left half, with the browser as the first card. Before, the hidden terminals counted as filling both halves and nothing was offered. It works the same with every built-in layout, screen edges and Meta+arrow.
+
+**Under the hood**
+- New unit and real-KWin tests for both, and the random stress test now covers remembered groups.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland; the Meta+T card needs Plasma 6.4 or later. Works with Window Geometry Restore 1.5.0.
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
 
 ## [2.4.1] - 2026-12-24
 
