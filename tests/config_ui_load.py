@@ -119,6 +119,18 @@ def main():
                 problems.append("the fit check is not greyed out again with auto swap off")
             if not aware.isEnabled():
                 problems.append("size-aware zones is greyed out")
+        # Remembering snap groups, the same way under snap groups.
+        groups = form.findChild(QCheckBox, "kcfg_snapGroups")
+        remember = form.findChild(QCheckBox, "kcfg_snapGroupsRemember")
+        if groups is None or remember is None:
+            problems.append("snap groups or its remember option is missing")
+        else:
+            states = [remember.isEnabled()]
+            for on in (True, False):
+                groups.setChecked(on)
+                states.append(remember.isEnabled())
+            if states != [False, True, False]:
+                problems.append("remembering groups does not follow snap groups: enabled %s" % states)
         height = form.sizeHint().height()
         if height > MAX_HEIGHT:
             problems.append("the form is %d px tall, more than %d (the dialog would fill the screen)"

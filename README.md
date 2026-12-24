@@ -27,6 +27,7 @@ Drag a window to the top of the screen, drop it on a layout, done.
 | 🎨 **Looks like Plasma** | A real Plasma dialog in your theme and accent colour, with blur behind it. Light, dark, any accent. |
 | 🖥️ **Every monitor** | Multi-monitor and per-monitor virtual desktops. The cards take the shape of the monitor you're on: wide on an ultrawide, tall on a portrait one. |
 | 🤝 **Stays out of the way** | The very top edge still maximizes, corners and edges still tile, Escape still cancels. |
+| 👥 **Layouts that stay together** | Turn on snap groups and the windows snapped beside the one you click come up with it. Let it remember them and you can keep several layouts on one desktop. |
 | ✨ **Optional extras** | Your Meta+T layout as a card, Snap Assist, snap groups, auto swap and size-aware zones. Each is off until you turn it on. |
 
 ## Features
@@ -53,6 +54,8 @@ Floating tiles work too. Where they're stacked, the card draws them apart so eac
 
 Snap one window and the rest of the layout lights up, with a card for each of your other windows. Click a card, or drag it onto a zone, and it fills that zone. The next empty zone is offered until the layout is full. Escape closes it.
 
+It goes by what you see: windows hidden under a maximized one don't count as filling their places. Snap your editor over a maximized browser and the browser is the first one offered for the other half, whatever is tiled underneath.
+
 <p align="center"><img src="screenshots/snap-assist.gif" width="900" alt="Kate snaps to the left half; the right half lights up with cards of Dolphin and Konsole; a click on Dolphin tiles it there"></p>
 
 It can also offer windows from other desktops, other monitors and minimized ones. A pill in your accent colour says where each comes from. With many windows the cards shrink and the zone scrolls.
@@ -66,6 +69,15 @@ Move a snapped window onto another of the same size and it offers to swap them: 
 ### Snap groups <sup>opt in</sup>
 
 Bring up one snapped window (a click, its taskbar entry, Alt+Tab) and the windows snapped beside it come up with it, over whatever floated on top. Only the one you picked gets the focus.
+
+Tick *Remember snapped groups* as well, and you can keep several layouts on one desktop, one over the other:
+
+| You snapped | You click | Comes up with it |
+| --- | --- | --- |
+| Terminal 1 + Terminal 2 | Terminal 1 | Terminal 2 |
+| Editor + browser, over the terminals | Editor | Browser |
+
+It works with all seven layouts, from pairs to four quarters. To change partners, snap a window beside another: the latest snap wins. Groups last until you log out. With snap groups off, a click brings up only the window you clicked. [More in the guide](docs/guide.md#snap-groups).
 
 <p align="center"><img src="screenshots/snap-groups.gif" width="900" alt="Kate and Dolphin are snapped side by side under a floating Konsole; clicking Kate brings Dolphin up with it"></p>
 

@@ -44,6 +44,17 @@ test('groupToRaise: quarters, lowest first', () => {
         { window: Z, zone: 'bottomRight' }]), [Z, Y, X])
 })
 
+test('groupToRaise: remembered windows, whatever covers them', () => {
+    const [A, B, C, D, E] = ['A', 'B', 'C', 'D', 'E'].map((n) => win(n))
+    // A left + B right snapped first (1), then C left + D right (2); E was
+    // never snapped (tiled before a login).
+    const tiled = [{ window: D, zone: 'right', group: 2 }, { window: C, zone: 'left', group: 2 },
+        { window: E, zone: 'right', group: 0 }, { window: B, zone: 'right', group: 1 }]
+    assert.deepEqual(Logic.groupToRaise('left', tiled, 1), [B], 'its own partner, not D on top')
+    assert.deepEqual(Logic.groupToRaise('left', tiled, 3), [], 'a group of one comes up alone')
+    assert.deepEqual(Logic.groupToRaise('left', tiled, 0), [E], 'none remembered: what it sees of such windows')
+})
+
 test('groupToRaise: nothing beside it', () => {
     assert.deepEqual(Logic.groupToRaise('left', []), [])
 })

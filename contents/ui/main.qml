@@ -61,7 +61,7 @@ PlasmaCore.Dialog {
         configRevision++
         clearSelection()
         // Snap Assist turned off: close an open assist. Snap tracking
-        // (Snap Assist or auto swap) turned off: forget a snap and the
+        // (tracksSnaps) turned off: forget a snap and the
         // windows' zones (kept only while it is on, onTileRequested).
         // Turned on: every window's zone at once, so the first tile change
         // is judged against it. Snap Assist still on: an open assist offers
@@ -77,6 +77,9 @@ PlasmaCore.Dialog {
             rememberQuickZones()
         } else if (assistWasOn && snapAssist) {
             refreshAssist()
+        }
+        if (!remembersGroups) {
+            groupMemory = ({})
         }
         // Snap groups turned off: every hookup goes. On: the quick-tiled
         // windows are hooked (syncGroupHook adds none twice).
@@ -136,13 +139,18 @@ PlasmaCore.Dialog {
     // snapped beside it on that screen, raised behind it. Opt in, off by
     // default.
     readonly property bool snapGroups: readSetting("snapGroups", false)
+    // Which windows were snapped together is remembered (rememberGroup).
+    // Opt in, off by default: a group is then whatever is seen side by side
+    // at that moment.
+    readonly property bool snapGroupsRemember: readSetting("snapGroupsRemember", false)
+    readonly property bool remembersGroups: snapGroups && snapGroupsRemember
     // Auto swap: a snapped window moved onto another of the same shape
     // trades places with it at once (Logic.swapPartner), Snap Assist on or
     // off. Opt in, off by default.
     readonly property bool autoSwap: readSetting("autoSwap", false)
     // Snap tracking (the windows' zones, telling snaps from moves) runs
-    // while Snap Assist or auto swap uses it, and not at all otherwise.
-    readonly property bool tracksSnaps: snapAssist || autoSwap
+    // while Snap Assist, auto swap or remembered snap groups use it, and not at all otherwise.
+    readonly property bool tracksSnaps: snapAssist || autoSwap || remembersGroups
     // Auto swap leaves the other window where it is when it doesn't fit
     // the zone left (Logic.fitsZone). Opt in, off by default.
     readonly property bool autoSwapFitCheck: readSetting("autoSwapFitCheck", false)
@@ -400,7 +408,7 @@ PlasmaCore.Dialog {
     // on the first step): a drop back into it is a cancel, not a snap.
     property var dragStartTile: null
     // Each quick-tiled window's quick zone and its tile ({zone, tile}), by
-    // internalId, while Snap Assist or auto swap is on (a window not listed
+    // internalId, while snaps are tracked (tracksSnaps; a window not listed
     // has none): a tile change outside a drag is a snap only when it changes
     // the zone.
     property var lastQuickZones: ({})
@@ -422,6 +430,11 @@ PlasmaCore.Dialog {
     property var groupRaised: []
     // Set while groupPass raises a group: those raises are its own.
     property bool groupRaising: false
+    // The windows snapped side by side, by windowKey: {tile, id}, the tile it
+    // was in then and its group's number (rememberGroup). Counts only while
+    // the window is in that tile (groupIdOf). Empty while remembersGroups is off.
+    property var groupMemory: ({})
+    property int groupCount: 0
 
     // Current quick-tile grid splits (relative to the screen), read live
     // from KWin's own tiles. relativeGeometry notifies, so a split that
@@ -1158,6 +1171,11 @@ PlasmaCore.Dialog {
         dragStartTile = null
         if (kwinSnapped === window && window.tile !== startTile && quickZoneOf(window) !== "") {
             onSnap(window, "kwin", [], startTile)
+        } else if (kwinSnapped === window && remembersGroups && screenArea
+                && Logic.atSideEdge(Workspace.cursorPos.x, screenArea)) {
+            // Dropped at the edge into the tile it came from: for its snap
+            // group it is snapped anew, beside what is seen there now.
+            rememberGroup(window, dragScreen, [])
         }
     }
 
@@ -1186,6 +1204,7 @@ PlasmaCore.Dialog {
         try {
             delete lastQuickZones[windowKey(window)]
             delete maximizedFromZones[windowKey(window)]
+            delete groupMemory[windowKey(window)]
             dropGroupHook(windowKey(window))
         } catch (e) {
             // Nothing remembered for it.
@@ -1241,7 +1260,8 @@ PlasmaCore.Dialog {
             console.info("[kde-snap-overlay] sizes", reason, "windows=" + Workspace.stackingOrder.length,
                 "lastQuickZones=" + Object.keys(lastQuickZones).length,
                 "maximizedFromZones=" + Object.keys(maximizedFromZones).length,
-                "groupHooks=" + Object.keys(groupHooks).length, "assistWindows=" + assistWindows.length,
+                "groupHooks=" + Object.keys(groupHooks).length,
+                "groupMemory=" + Object.keys(groupMemory).length, "assistWindows=" + assistWindows.length,
                 "assistBadges=" + assistBadges.length,
                 "assistPlaced=" + assistPlaced.length, "assistExcluded=" + assistExcluded.length,
                 "assistEmpty=" + assistEmpty.length)
@@ -1400,7 +1420,7 @@ PlasmaCore.Dialog {
         return zone
     }
 
-    // Snap Assist or auto swap turned on: the zone of every window, as remembering them
+    // Snap tracking turned on: the zone of every window, as remembering them
     // all along would have it. A zone is told by its tile's edges
     // (Logic.quickZoneFor), so a split moved since changes none. Not a
     // closing window's: it keeps its tile (docs/kwin-notes.md), and its
@@ -1455,7 +1475,7 @@ PlasmaCore.Dialog {
     // a repeat sending it on to the next monitor); keeping the zone is a
     // move (Meta+Shift+arrow, KWin re-homing windows). The assist's own
     // placements (and an auto swap's) are neither a snap nor the snapped
-    // window leaving. With Snap Assist and auto swap off none of this
+    // window leaving. With no snap tracking (tracksSnaps) none of this
     // applies (turning them off forgets a snap and the zones): it returns
     // at once.
     function onTileRequested(window) {
@@ -1729,6 +1749,7 @@ PlasmaCore.Dialog {
             if (swapped) {
                 fromZone = ""
             }
+            rememberGroup(window, screen, swapped ? [swapped] : [])
             if (!snapAssist) {
                 return
             }
@@ -1908,6 +1929,7 @@ PlasmaCore.Dialog {
             if (Workspace.raiseWindow) {
                 Workspace.raiseWindow(window)
             }
+            rememberGroup(window, assistScreen, assistPlaced)
         } else {
             assistExcluded = assistExcluded.concat([window])
         }
@@ -2163,7 +2185,7 @@ PlasmaCore.Dialog {
     // ---- Snap groups ----
     // A quick-tiled window brought up (a click, its taskbar entry, Alt+Tab)
     // that is then on top of its screen's windows brings up the windows of
-    // its visible top layer right behind it: raised, never activated
+    // its group right behind it (rememberGroup): raised, never activated
     // (see the snap groups contract in docs/architecture.md). Brought up
     // means its Window.stackingOrder index rose, which a window closing,
     // minimized or moved away above it, a new window and a hover focus
@@ -2185,6 +2207,49 @@ PlasmaCore.Dialog {
         } else if (!wanted && entry) {
             dropGroupHook(key)
         }
+    }
+
+    // `window` was just snapped (or placed by Snap Assist) on `screen`: it and
+    // the snapped windows seen beside it (Logic.topLayer, less those hidden
+    // under a maximized window) are one group from now on, and leave the ones
+    // they were in. Alone, it is a group of one. `placed`: windows the assist
+    // or a swap just put beside it, always in.
+    function rememberGroup(window, screen, placed) {
+        if (!remembersGroups) {
+            return
+        }
+        try {
+            var zone = quickZoneOf(window)
+            var tiles = zone !== "" ? Logic.quickTilesOf(window.tile) : null
+            if (!tiles) {
+                return
+            }
+            var desktop = desktopFor(screen)
+            var order = Workspace.stackingOrder
+            // Not one KWin still lists in a tile it has left.
+            var tiled = tiledAround(tiles, window, desktop, order).filter(function (t) {
+                return zoneOfTile(tiles, t.window.tile) !== ""
+            })
+            var seen = Logic.uncoveredTiled(tiled, order,
+                { snapped: window, output: screen, desktop: desktop, placed: placed })
+            var members = [window].concat(Logic.topLayer(zone, seen, [], placed).windows)
+            var id = ++groupCount
+            members.forEach(function (w) { groupMemory[windowKey(w)] = { tile: w.tile, id: id } })
+            if (debugLog) {
+                console.info("[kde-snap-overlay] group of", JSON.stringify(members.map(function (w) {
+                    return [w.caption, quickZoneOf(w)]
+                })))
+            }
+        } catch (e) {
+            // Tile tree gone (its output removed): nothing to remember.
+        }
+    }
+
+    // The group a window was snapped into, 0 for none: it has left the tile
+    // it was in then, or none was remembered (since a login).
+    function groupIdOf(window) {
+        var entry = groupMemory[windowKey(window)]
+        return entry && entry.tile === window.tile ? entry.id : 0
     }
 
     function dropGroupHook(key) {
@@ -2217,7 +2282,7 @@ PlasmaCore.Dialog {
 
     // Each window raised since the last pass that is still quick-tiled and
     // now the top of its group stack (Logic.groupStack: its screen and
-    // desktop) brings up its top layer (Logic.groupToRaise), lowest first,
+    // desktop) brings up its group (Logic.groupToRaise), lowest first,
     // then itself again, unless that layer already sits right below it
     // (Logic.isGroupInPlace), which is what our own raises leave.
     function groupPass() {
@@ -2243,10 +2308,10 @@ PlasmaCore.Dialog {
             for (var k = 1; k < stack.length; k++) {
                 var at = quickZoneOf(stack[k])
                 if (at !== "") {
-                    tiled.push({ window: stack[k], zone: at })
+                    tiled.push({ window: stack[k], zone: at, group: groupIdOf(stack[k]) })
                 }
             }
-            var members = Logic.groupToRaise(zone, tiled)
+            var members = Logic.groupToRaise(zone, tiled, groupIdOf(trigger))
             if (Logic.isGroupInPlace(stack, trigger, members)) {
                 continue
             }

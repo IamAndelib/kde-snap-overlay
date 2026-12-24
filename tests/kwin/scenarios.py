@@ -4799,6 +4799,81 @@ def s_group_covered_layer(sb_factory):
 
 
 
+def _bring(sb, caption, names, top):
+    """Activate `caption` as a taskbar does: `top` (top first) are then the
+    top windows of `names`, and `caption` alone is active."""
+    sb.probe("workspace.activeWindow = win(%s); return 1" % json.dumps(caption))
+    check(wait_for(lambda: stacking(sb, names)[::-1][:len(top)] == top),
+          "%s brought up: stacking from the top %s, expected %s first" % (caption, stacking(sb, names)[::-1], top))
+    sb.settle(0.3)
+    got = stacking(sb, names)[::-1]
+    check(got[:len(top)] == top, "%s brought up: stacking changed late to %s" % (caption, got))
+    check(active_caption(sb) == caption, "%s brought up: active %s" % (caption, active_caption(sb)))
+    return got
+
+
+def s_group_two_pairs(sb_factory):
+    """Snap groups remember what was snapped together, the owner's case: A
+    left + B right, M maximized over them, D snapped right and M picked
+    for the left half. Whichever is brought up, in any order, comes with
+    its own partner. Then B, pulled out and dropped right beside M, is
+    M's partner, and D and A each come up alone."""
+    cfg = dict(ASSIST_ON, snapGroups="true", snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        names = "ABMD"
+        g = _under_maximized(sb, [("A", "left"), ("B", "right")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "right", "two-pairs")
+        aw = assist_on(sb, ["left"])
+        check(aw is not None, "setup: assist windows %s, expected left" % sorted(assist_windows(sb)))
+        pick_offered(sb, aw["left"], "M")
+        check(wait_for(lambda: near(rect(sb.window("M")["geo"]), zone_rect(g, "left")) and not assist_windows(sb)),
+              "setup: M not placed left (%s)" % sb.window("M")["geo"])
+        mate = {"A": "B", "B": "A", "M": "D", "D": "M"}
+        for c in "ADBMABDAMB":
+            _bring(sb, c, names, [c, mate[c]])
+        # B, on top beside A, dragged off its tile; then M (and D) up, B
+        # over them, dropped right.
+        sb.drag([titlebar(sb, "B"), (g[0] + 900, g[1] + 500), (g[0] + 1000, g[1] + 560)])
+        check(sb.window("B")["tile"] is None, "setup: B is still tiled")
+        _bring(sb, "M", names, ["M", "D"])
+        sb.probe("workspace.activeWindow = win('B'); return 1")
+        sb.settle(0.3)
+        snap_via_popup(sb, "B", titlebar(sb, "B"), (g[0] + g[2] / 2, 40), "right", "two-pairs-new")
+        sb.settle(0.5)
+        check(near(rect(sb.window("B")["geo"]), zone_rect(g, "right")), "setup: B not snapped right")
+        _bring(sb, "A", names, ["A", "B"])  # alone: B was next to the top already
+        _bring(sb, "M", names, ["M", "B"])
+        _bring(sb, "D", names, ["D", "M"])  # alone: M was on top
+        _bring(sb, "B", names, ["B", "M"])
+        check(not script_warnings(sb), "warnings in kwin.log: %s" % script_warnings(sb)[:5])
+
+
+def s_group_dismissed_alone(sb_factory):
+    """D snapped right over the maximized M and the assist closed with
+    Escape: D has no partner, so nothing comes up with it, and A and B
+    under M are still a pair. D then taken to the right screen edge, into
+    the tile it already fills, beside the A it sees there: a pair."""
+    cfg = dict(ASSIST_ON, snapGroups="true", snapGroupsRemember="true")
+    with sb_factory(outputs=1, script_config=cfg) as sb:
+        names = "ABMD"
+        g = _under_maximized(sb, [("A", "left"), ("B", "right")])
+        snap_via_popup(sb, "D", titlebar(sb, "D"), (g[0] + g[2] / 2, 40), "right", "dismissed")
+        check(assist_on(sb, ["left"]) is not None, "setup: no assist")
+        sb.shortcut(KEY_ESC)
+        check(wait_for(lambda: not assist_windows(sb)), "setup: Escape did not close the assist")
+        since = len(sb.log_text())
+        _bring(sb, "M", names, ["M", "D"])
+        _bring(sb, "D", names, ["D", "M"])
+        check(not group_raises(sb, since), "D brought up a group: %s" % group_raises(sb, since))
+        _bring(sb, "A", names, ["A", "B"])
+        _bring(sb, "D", names, ["D", "A", "B"])
+        edge = (g[0] + g[2] - 1, g[1] + 540)
+        sb.drag([titlebar(sb, "D"), (edge[0] - 400, edge[1]), edge], hold_ms=600)
+        check(near(rect(sb.window("D")["geo"]), zone_rect(g, "right")), "setup: D not back in the right half")
+        _bring(sb, "M", names, ["M"])
+        _bring(sb, "D", names, ["D", "A", "M"])
+
+
 def _visible_point(sb, caption, order):
     """A point inside `caption` (clear of its edges and title bar) that no
     window above it in `order` (bottom first) covers, or None."""
@@ -5843,6 +5918,8 @@ SCENARIOS = [
     s_group_raise_on_click,
     s_group_ffm_hover_no_raise,
     s_group_covered_layer,
+    s_group_two_pairs,
+    s_group_dismissed_alone,
     s_group_other_desktop_untouched,
     s_group_other_screen_untouched,
     s_group_keep_above_stays,

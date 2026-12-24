@@ -4,6 +4,9 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 ## [Unreleased]
 
+**Changes**
+- **Snap groups can remember what you snapped together:** a new option, *Remember snapped groups* (off by default, under *Bring up snapped windows together*), lets you keep several groups on one desktop. With two terminals side by side and, over them, an editor beside a browser, clicking the editor brings up the browser and clicking a terminal brings up the other terminal, however often you switch. A new snap makes a new group; a window you move away, maximize or close leaves its group. Works with all the built-in layouts, and groups are forgotten when you log out. With it off, snap groups work as before: a window brings up the snapped windows you can see beside it.
+
 **Fixes**
 - **Snap Assist over a maximized window:** windows tiled underneath a maximized (or fullscreen) window no longer keep Snap Assist from opening. With two terminals side by side and a browser maximized over them, snapping your editor to the right half now lights the left half, with the browser as the first card. Before, the hidden terminals counted as filling both halves and nothing was offered. It works the same with every built-in layout, screen edges and Meta+arrow.
 

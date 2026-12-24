@@ -1109,14 +1109,32 @@ function groupStack(order, ctx) {
 // The windows to raise behind a raised snapped window, lowest first so that
 // raising them in turn keeps their order. `tiled`: the other quick-tiled
 // windows on the monitor and desktop from the top of the stack, without the
-// trigger.
+// trigger, each with the group it was snapped into (0 or missing: none
+// remembered). The trigger's group is `group`: its windows, wherever they are
+// in the stack. With none remembered, the visible top layer of the windows
+// like it (tiled before a login, or by another script).
 /**
  * @param {string} triggerZone
- * @param {{window: AssistWindow, zone: string}[]} tiled
+ * @param {{window: AssistWindow, zone: string, group?: number}[]} tiled
+ * @param {number} [group]
  * @returns {AssistWindow[]}
  */
-function groupToRaise(triggerZone, tiled) {
-    return topLayer(triggerZone, tiled).windows.slice().reverse();
+function groupToRaise(triggerZone, tiled, group) {
+    var id = group || 0;
+    var own = tiled.filter(function (t) { return (t.group || 0) === id; });
+    var windows = id ? own.map(function (t) { return t.window; }) : topLayer(triggerZone, own).windows.slice();
+    return windows.reverse();
+}
+
+// Whether a drag released at `x` is in KWin's edge tiling band, left or right
+// (Window::checkQuickTilingMaximizationZones: 20 px inside the MaximizeArea).
+/**
+ * @param {number} x
+ * @param {Rect} area
+ * @returns {boolean}
+ */
+function atSideEdge(x, area) {
+    return x <= area.x + 20 || x >= area.x + area.width - 20;
 }
 
 // Whether the group already sits on top: the trigger first, then exactly the
