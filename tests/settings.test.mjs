@@ -277,14 +277,14 @@ test('size-aware zones: the first check box of the Snapping group, off by defaul
     const box = widgetBlock('kcfg_sizeAwareZones')
     assert.ok(box, 'kcfg_sizeAwareZones')
     assert.match(box, /^<widget class="QCheckBox"/)
-    assert.equal(prop(box, 'text'), 'Dim the zones a window is too big for')
+    assert.equal(prop(box, 'text'), 'Mark zones too small for a window')
     assert.doesNotMatch(box, /name="enabled"/, 'on its own')
     assert.doesNotMatch(ui, /<receiver>kcfg_sizeAwareZones<\/receiver>/, 'tied to nothing')
     const at = (n) => ui.indexOf(`name="${n}"`)
     assert.ok(at('snapGroupsGroup') < at('kcfg_sizeAwareZones') && at('kcfg_sizeAwareZones') < at('kcfg_snapGroups'),
         'first in the Snapping group')
     assert.match(qml, /readonly property bool sizeAwareZones: readSetting\("sizeAwareZones", false\)/)
-    assert.match(guide, /Dim the zones a window is too big for/)
+    assert.match(guide, /Mark zones too small for a window/)
 })
 
 test('the Meta+T card: a check box under the 7th card, off by default', () => {

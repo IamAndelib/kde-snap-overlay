@@ -50,14 +50,14 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `snapGroupsRemember` | false   | — | Remember snapped groups, so several groups can lie on one desktop. Off: a window brings up the snapped windows you can see beside it (only matters with `snapGroups` on) |
 | `autoSwap`           | false   | — | Auto swap windows snapped into the same zone: move a snapped window onto another of the same size (half onto half, quarter onto quarter) and that window moves into the place you left at once (see Auto swap) |
 | `autoSwapFitCheck`   | false   | — | Don't swap a window into a zone too small for it: auto swap leaves the other window where it is when it can't be made small enough for the place you left (only matters with `autoSwap`) |
-| `sizeAwareZones`     | false   | — | Dim the zones a window is too big for: while you drag a window, the popup's zones it can't fit are dimmed and can't be picked; in Snap Assist its card is marked *Oversized* where it doesn't fit (see Size-aware zones) |
+| `sizeAwareZones`     | false   | — | Mark zones too small for a window: while you drag a window, the popup's zones it can't fit are dimmed and can't be picked; in Snap Assist its card is marked *Oversized* where it doesn't fit (see Size-aware zones) |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps, and what Snap Assist offers, with window titles) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
 
 ### Without the popup
 
 If you snap with **Meta+arrow** or the screen edges and only want Snap Assist, untick *Show the popup when you drag a window to the top of the screen* (or set `showPopup` to `false`). Dragging a window to the top then shows no popup and no zone preview. The *Layout cards*, *Popup* and *Zone overlay* settings are greyed out but kept, for when you turn it back on.
 
-Everything else works as before: KWin's own edge and corner snaps, the edge-tiling highlight, Snap Assist, snap groups and auto swap. Snap Assist is off by default, so tick *Suggest windows for the empty zones after a snap* too.
+Everything else works as before: KWin's own edge and corner snaps, the edge-tiling highlight, Snap Assist, snap groups and auto swap. Snap Assist is off by default, so tick *Suggest windows for the empty zones after a snap* too. *Mark zones too small for a window* stays available, because it also marks Snap Assist's cards (see Size-aware zones).
 
 ### Layout cards
 
@@ -139,7 +139,7 @@ Some apps can't be made smaller than a certain size, and KWin tiles them anyway:
 
 ## Size-aware zones
 
-Off by default. Tick *Dim the zones a window is too big for* in the *Snapping* group of the settings page (or set `sizeAwareZones` to `true`), then reload KWin's configuration or log in again (see Settings).
+Off by default. Tick *Mark zones too small for a window* in the *Snapping* group of the settings page (or set `sizeAwareZones` to `true`), then reload KWin's configuration or log in again (see Settings).
 
 Some apps can't be made smaller than a certain size (their minimum size, which the app declares). KWin's tiling doesn't check it: snapped into a zone smaller than that, the window keeps its size and spills over its neighbour. With this on:
 

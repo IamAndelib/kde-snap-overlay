@@ -6,6 +6,7 @@ Notable changes to KDE Snap Overlay. Each release's GitHub notes are published f
 
 **Changes**
 - **You can turn the popup off:** untick *Show the popup when you drag a window to the top of the screen*, at the top of the settings page (on by default). Dragging a window then shows no popup and no zone preview, while Meta+arrow, KWin's edge snaps, Snap Assist, snap groups and auto swap work as before. Made for anyone who only wants Snap Assist's window suggestions (issue #33).
+- **A clearer name:** *Dim the zones a window is too big for* is now *Mark zones too small for a window*, since it marks Snap Assist's cards as well as the popup's zones. It works as before and keeps your choice.
 
 **Under the hood**
 - New unit and real-KWin tests with the popup off.

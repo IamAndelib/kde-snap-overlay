@@ -490,7 +490,7 @@
           <layout class="QVBoxLayout" name="snapGroupsLayout">
            <item>
             <widget class="QCheckBox" name="kcfg_sizeAwareZones">
-             <property name="text"><string>Dim the zones a window is too big for</string></property>
+             <property name="text"><string>Mark zones too small for a window</string></property>
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Some apps can't be made smaller than a certain size. While you drag such a window, the popup's zones it can't fit are dimmed and can't be picked. In Snap Assist, its card is dimmed and marked Oversized when it doesn't fit the zone holding the cards; you can still drag it onto a lit zone it fits. KWin's own edge tiling and Meta+arrow are not affected.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
             </widget>
            </item>

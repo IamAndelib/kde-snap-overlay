@@ -83,7 +83,7 @@ It works with all seven layouts, from pairs to four quarters. To change partners
 
 ### Size-aware zones <sup>opt in</sup>
 
-Some apps can't shrink below a certain size, and KWin tiles them anyway, so they spill over their neighbour. Tick *Dim the zones a window is too big for* and, while you drag such a window, the zones it can't fit are dimmed and can't be picked. In Snap Assist its card is marked *Oversized* where it doesn't fit, and you can still drag it onto a zone that's big enough. Auto swap has a matching option: *Don't swap a window into a zone too small for it*.
+Some apps can't shrink below a certain size, and KWin tiles them anyway, so they spill over their neighbour. Tick *Mark zones too small for a window* and, while you drag such a window, the zones it can't fit are dimmed and can't be picked. In Snap Assist its card is marked *Oversized* where it doesn't fit, and you can still drag it onto a zone that's big enough. Auto swap has a matching option: *Don't swap a window into a zone too small for it*.
 
 ### A settings page
 

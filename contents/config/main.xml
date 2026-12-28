@@ -126,7 +126,7 @@
             <default>false</default>
         </entry>
         <entry name="sizeAwareZones" type="Bool">
-            <label>Dim the zones a window is too big for</label>
+            <label>Mark zones too small for a window</label>
             <default>false</default>
         </entry>
         <entry name="debugLog" type="Bool">
