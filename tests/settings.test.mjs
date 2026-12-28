@@ -60,7 +60,7 @@ test('every main.xml entry has a kcfg_ widget and vice versa', () => {
 
 test('main.xml defaults equal the readSetting defaults in main.qml', () => {
     const q = qmlDefaults()
-    assert.equal(Object.keys(q).length, 24)
+    assert.equal(Object.keys(q).length, 25)
     for (let n = 1; n <= 7; n++) assert.ok(`layoutSlot${n}` in q, `layoutSlot${n} read`)
     for (const [k, def] of Object.entries(q)) {
         assert.ok(entries[k], `${k} missing from main.xml`)
@@ -145,7 +145,7 @@ test('every setting has a tooltip on its label and its widget, wrapped to a read
         }
         checked++
     }
-    assert.equal(checked, 24)
+    assert.equal(checked, 25)
 })
 
 // The text of a widget's string property, XML-unescaped.
@@ -277,14 +277,14 @@ test('size-aware zones: the first check box of the Snapping group, off by defaul
     const box = widgetBlock('kcfg_sizeAwareZones')
     assert.ok(box, 'kcfg_sizeAwareZones')
     assert.match(box, /^<widget class="QCheckBox"/)
-    assert.equal(prop(box, 'text'), 'Dim the zones a window is too big for')
+    assert.equal(prop(box, 'text'), 'Mark zones too small for a window')
     assert.doesNotMatch(box, /name="enabled"/, 'on its own')
     assert.doesNotMatch(ui, /<receiver>kcfg_sizeAwareZones<\/receiver>/, 'tied to nothing')
     const at = (n) => ui.indexOf(`name="${n}"`)
     assert.ok(at('snapGroupsGroup') < at('kcfg_sizeAwareZones') && at('kcfg_sizeAwareZones') < at('kcfg_snapGroups'),
         'first in the Snapping group')
     assert.match(qml, /readonly property bool sizeAwareZones: readSetting\("sizeAwareZones", false\)/)
-    assert.match(guide, /Dim the zones a window is too big for/)
+    assert.match(guide, /Mark zones too small for a window/)
 })
 
 test('the Meta+T card: a check box under the 7th card, off by default', () => {
@@ -307,6 +307,29 @@ test('the card position rows come in order, after the explanation, and the card 
     assert.doesNotMatch(ui, /kcfg_layout(?!Slot)\w+/, 'no card check box left')
     assert.equal(prop(widgetBlock('cardsNote'), 'text'), 'The popup shows these cards from left to right, in this ' +
         'order (top to bottom). Choose None to leave a position empty; the cards close up. A card chosen twice is shown once.')
+})
+
+test('the popup\'s own check box: first on the page, on by default, greying out its three groups while off', () => {
+    assert.equal(entries.showPopup?.type, 'Bool')
+    assert.equal(entries.showPopup.def, 'true')
+    const box = widgetBlock('kcfg_showPopup')
+    assert.ok(box, 'kcfg_showPopup')
+    assert.match(box, /^<widget class="QCheckBox"/)
+    assert.equal(prop(box, 'text'), 'Show the popup when you drag a window to the top of the screen')
+    // Saved ticked with the groups enabled, like its default: the form's
+    // connections only fire when the stored value differs.
+    assert.match(box, /<property name="checked"><bool>true<\/bool><\/property>/)
+    for (const group of ['cardsGroup', 'popupGroup', 'overlayGroup']) {
+        assert.match(ui, new RegExp('<sender>kcfg_showPopup</sender>\\s*<signal>toggled\\(bool\\)</signal>\\s*' +
+            `<receiver>${group}</receiver>\\s*<slot>setEnabled\\(bool\\)</slot>`), `${group} follows it`)
+    }
+    assert.equal([...ui.matchAll(/<sender>kcfg_showPopup<\/sender>/g)].length, 3, 'and nothing else does')
+    const at = (n) => ui.indexOf(`name="${n}"`)
+    // One row with the note, or the form grows too tall (config_ui_load.py).
+    assert.ok(at('topRow') < at('kcfg_showPopup') && at('kcfg_showPopup') < at('noteLabel')
+        && at('noteLabel') < at('cardsGroup'), 'above the groups')
+    assert.match(qml, /readonly property bool showPopup: readSetting\("showPopup", true\)/)
+    assert.match(guide, /Show the popup when you drag a window to the top of the screen/)
 })
 
 test('the note at the top of the page says when changes apply, in plain words', () => {

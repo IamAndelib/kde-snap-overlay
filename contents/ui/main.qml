@@ -95,6 +95,10 @@ PlasmaCore.Dialog {
             }
         }
     }
+    // Off: the popup is never shown, so there is no card, zone or overlay to
+    // drop on. Drags are still followed: one closes an open Snap Assist, and
+    // KWin's own edge snap is told from an Escape cancel (onDrop).
+    readonly property bool showPopup: readSetting("showPopup", true)
     readonly property int activationDistance: Logic.clampNumber(readSetting("activationDistance", 150), 150, 100, 400)
     // topGap is the popup's resting offset below the top edge: the setting,
     // clamped so the whole card row (cardInsetTop + pad + cardH below the
@@ -855,7 +859,7 @@ PlasmaCore.Dialog {
         // truth. The dialog starts retracted (fully above the screen),
         // placed there directly (see placeInstantly).
         placeInstantly = true
-        visible = true
+        visible = showPopup
         placeInstantly = false
         pollTimer.start()
         onTick()
@@ -992,7 +996,7 @@ PlasmaCore.Dialog {
         var hovering = pointInRect(pos, g.x, g.y, zoneSelector.width, zoneSelector.height)
         var overPopup = fullZone && pos.y >= screenArea.y &&
             pointInRect(pos, g.x - 6, g.y - 6, zoneSelector.width + 12, zoneSelector.height + 12)
-        var inBand = overPopup || nearTop
+        var inBand = showPopup && (overPopup || nearTop)
         if (inBand) {
             // Back inside the band: reveal the selector again. The dialog
             // stays mapped for the whole drag (mapped at the grab, hidden

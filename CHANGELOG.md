@@ -2,6 +2,21 @@
 
 Notable changes to KDE Snap Overlay. Each release's GitHub notes are published from its section here.
 
+## [2.6.0] - 2026-12-28
+
+You can now turn the popup off and use Snap Assist on its own, with Meta+arrow or the screen edges.
+
+**Changes**
+- **You can turn the popup off:** untick *Show the popup when you drag a window to the top of the screen*, at the top of the settings page (on by default). Dragging a window then shows no popup and no zone preview, while Meta+arrow, KWin's edge snaps, Snap Assist, snap groups and auto swap work as before. Made for anyone who only wants Snap Assist's window suggestions (issue #33).
+- **A clearer name:** *Dim the zones a window is too big for* is now *Mark zones too small for a window*, since it marks Snap Assist's cards as well as the popup's zones. It works as before and keeps your choice.
+
+**Under the hood**
+- New unit and real-KWin tests with the popup off.
+
+**Requirements:** Plasma / KWin 6 (tested on 6.8), Wayland; the Meta+T card needs Plasma 6.4 or later. Works with Window Geometry Restore 1.5.0.
+
+Install via System Settings → Window Management → KWin Scripts → *Get New Scripts…* or *Install from File…*, or clone and run `./install.sh` (log out and back in after an upgrade).
+
 ## [2.5.0] - 2026-12-24
 
 Snap groups can now remember which windows you snapped together, if you turn it on, and Snap Assist opens over a maximized window.

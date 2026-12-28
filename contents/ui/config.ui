@@ -4,10 +4,21 @@
  <widget class="QWidget" name="KdeSnapOverlayConfig">
  <layout class="QVBoxLayout" name="rootLayout">
   <item>
-   <widget class="QLabel" name="noteLabel">
-    <property name="text"><string>Changes take effect at your next login.</string></property>
-    <property name="wordWrap"><bool>true</bool></property>
-   </widget>
+   <layout class="QHBoxLayout" name="topRow" stretch="0,1">
+    <item>
+     <widget class="QCheckBox" name="kcfg_showPopup">
+      <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Turn this off if you only snap with the keyboard or the screen edges. Snap Assist, snap groups and auto swap keep working without the popup.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
+      <property name="text"><string>Show the popup when you drag a window to the top of the screen</string></property>
+      <property name="checked"><bool>true</bool></property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QLabel" name="noteLabel">
+      <property name="text"><string>Changes take effect at your next login.</string></property>
+      <property name="alignment"><set>Qt::AlignRight|Qt::AlignVCenter</set></property>
+     </widget>
+    </item>
+   </layout>
   </item>
   <item>
    <layout class="QGridLayout" name="columnsGrid" columnstretch="1,1">
@@ -479,7 +490,7 @@
           <layout class="QVBoxLayout" name="snapGroupsLayout">
            <item>
             <widget class="QCheckBox" name="kcfg_sizeAwareZones">
-             <property name="text"><string>Dim the zones a window is too big for</string></property>
+             <property name="text"><string>Mark zones too small for a window</string></property>
              <property name="toolTip"><string>&lt;table width=&quot;300&quot;&gt;&lt;tr&gt;&lt;td&gt;Some apps can't be made smaller than a certain size. While you drag such a window, the popup's zones it can't fit are dimmed and can't be picked. In Snap Assist, its card is dimmed and marked Oversized when it doesn't fit the zone holding the cards; you can still drag it onto a lit zone it fits. KWin's own edge tiling and Meta+arrow are not affected.&lt;/td&gt;&lt;/tr&gt;&lt;/table&gt;</string></property>
             </widget>
            </item>
@@ -558,9 +569,28 @@
  </widget>
  <resources/>
  <!-- Snap Assist's own options are greyed out while it is off, and so are
-      snap groups' and auto swap's. They are saved disabled (the defaults are off); KConfigDialogManager sets the
+      snap groups' and auto swap's. They are saved disabled (the defaults are off), and
+      the popup's three groups, which follow its own check box, enabled (on by default); KConfigDialogManager sets the
       check box from the stored value without blocking its signals. -->
  <connections>
+  <connection>
+   <sender>kcfg_showPopup</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>cardsGroup</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+  <connection>
+   <sender>kcfg_showPopup</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>popupGroup</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
+  <connection>
+   <sender>kcfg_showPopup</sender>
+   <signal>toggled(bool)</signal>
+   <receiver>overlayGroup</receiver>
+   <slot>setEnabled(bool)</slot>
+  </connection>
   <connection>
    <sender>kcfg_snapAssist</sender>
    <signal>toggled(bool)</signal>

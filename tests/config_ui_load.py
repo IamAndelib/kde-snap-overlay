@@ -22,6 +22,8 @@ from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QLabel, QWidge
 CARD_IDS = ["columns", "rows", "quadrants", "leftHalfRightQuarters",
             "rightHalfLeftQuarters", "topHalfBottomQuarters", "bottomHalfTopQuarters"]
 SLOTS = 7
+# The groups that only matter with the popup on.
+FOLLOW_THE_POPUP = ["cardsGroup", "popupGroup", "overlayGroup"]
 # The options that only matter with Snap Assist on.
 DEPENDS_ON_SNAP_ASSIST = ["label_snapAssistScope", "kcfg_snapAssistScope", "kcfg_snapAssistMinimized"]
 MAX_HEIGHT = 700  # px, the form's size hint; one column of six groups was about 960
@@ -81,6 +83,19 @@ def main():
             problems.append("no supportLabel (the Ko-fi line)")
         elif not support.openExternalLinks() or 'href="https://ko-fi.com/iamandelib"' not in support.text():
             problems.append("supportLabel does not open https://ko-fi.com/iamandelib")
+        # The popup's three groups follow its check box, on by default: saved
+        # enabled, greyed out while it is off, back again with it on.
+        popup = form.findChild(QCheckBox, "kcfg_showPopup")
+        followers = [form.findChild(QWidget, n) for n in FOLLOW_THE_POPUP]
+        if popup is None or None in followers:
+            problems.append("the popup's check box or one of its groups is missing")
+        else:
+            states = [popup.isChecked(), [g.isEnabled() for g in followers]]
+            for on in (False, True):
+                popup.setChecked(on)
+                states.append([g.isEnabled() for g in followers])
+            if states != [True, [True] * 3, [False] * 3, [True] * 3]:
+                problems.append("the popup's groups do not follow its check box: %s" % states)
         # Snap Assist's own options are greyed out while it is off: saved
         # disabled (its default is off), and the form's own connections
         # follow the check box, which KConfigDialogManager sets from the
