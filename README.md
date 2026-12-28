@@ -113,7 +113,7 @@ After an upgrade, log out and back in: KWin keeps running the old version until 
 
 ## Settings
 
-KWin Scripts → *KDE Snap Overlay* → **Configure** (the gear). The Meta+T card, Snap Assist, snap groups, auto swap and size-aware zones are off until you tick them. Changes apply at your next login, or right away with:
+KWin Scripts → *KDE Snap Overlay* → **Configure** (the gear). The Meta+T card, Snap Assist, snap groups, auto swap and size-aware zones are off until you tick them. Only want Snap Assist with Meta+arrow or the screen edges? Untick *Show the popup when you drag a window to the top of the screen*. Changes apply at your next login, or right away with:
 
 ```sh
 qdbus6 org.kde.KWin /KWin reconfigure   # qdbus-qt6 on Fedora and its derivatives

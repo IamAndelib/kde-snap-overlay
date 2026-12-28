@@ -2,11 +2,11 @@
 
 Everything about using KDE Snap Overlay: every setting, how Snap Assist and snap groups behave, the edge-tiling highlight, uninstalling, how it works and troubleshooting. For a quick look and the install steps, see the [README](../README.md).
 
-- [Settings](#settings) · [Layout cards](#layout-cards) · [Snap Assist](#snap-assist) · [Snap groups](#snap-groups) · [Edge-tiling highlight](#edge-tiling-highlight) · [Uninstall](#uninstall) · [How it works](#how-it-works) · [Color scheme](#color-scheme) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations)
+- [Settings](#settings) · [Without the popup](#without-the-popup) · [Layout cards](#layout-cards) · [Snap Assist](#snap-assist) · [Snap groups](#snap-groups) · [Edge-tiling highlight](#edge-tiling-highlight) · [Uninstall](#uninstall) · [How it works](#how-it-works) · [Color scheme](#color-scheme) · [Troubleshooting](#troubleshooting) · [Limitations](#limitations)
 
 ## Settings
 
-Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The page has six groups in two columns, so it fits a normal-size dialog: the layout cards, the popup, the zone overlay, Snap Assist, snapping and troubleshooting. An option that only matters with another one, like Snap Assist's *Windows offered*, is greyed out while that one is off.
+Open **System Settings → Window Management → KWin Scripts**, find *KDE Snap Overlay* and press its **Configure** button (the gear). The popup's own check box comes first (see Without the popup). Below it, the page has six groups in two columns, so it fits a normal-size dialog: the layout cards, the popup, the zone overlay, Snap Assist, snapping and troubleshooting. An option that only matters with another one, like Snap Assist's *Windows offered*, is greyed out while that one is off.
 
 Changes take effect at your next login, or right away after reloading KWin's configuration:
 
@@ -52,6 +52,12 @@ qdbus6 org.kde.KWin /KWin reconfigure
 | `autoSwapFitCheck`   | false   | — | Don't swap a window into a zone too small for it: auto swap leaves the other window where it is when it can't be made small enough for the place you left (only matters with `autoSwap`) |
 | `sizeAwareZones`     | false   | — | Dim the zones a window is too big for: while you drag a window, the popup's zones it can't fit are dimmed and can't be picked; in Snap Assist its card is marked *Oversized* where it doesn't fit (see Size-aware zones) |
 | `debugLog`           | false   | — | Log diagnostics (grid source per drag/screen, overlay engage/switch/map, skipped snaps, and what Snap Assist offers, with window titles) to the journal: `journalctl --user -b \| grep kde-snap-overlay` |
+
+### Without the popup
+
+If you snap with **Meta+arrow** or the screen edges and only want Snap Assist, untick *Show the popup when you drag a window to the top of the screen* (or set `showPopup` to `false`). Dragging a window to the top then shows no popup and no zone preview. The *Layout cards*, *Popup* and *Zone overlay* settings are greyed out but kept, for when you turn it back on.
+
+Everything else works as before: KWin's own edge and corner snaps, the edge-tiling highlight, Snap Assist, snap groups and auto swap. Snap Assist is off by default, so tick *Suggest windows for the empty zones after a snap* too.
 
 ### Layout cards
 
@@ -201,7 +207,7 @@ The popup's panel is the Plasma dialog's default theme background (theme translu
 
 ## Troubleshooting
 
-- **Popup doesn't appear**: confirm it's enabled — `kreadconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled` should print `true` — then reconfigure. Check KWin's log: `journalctl --user -b | grep kwin_wayland`.
+- **Popup doesn't appear**: check that *Show the popup when you drag a window to the top of the screen* is ticked on the settings page, and confirm the script is enabled — `kreadconfig6 --file kwinrc --group Plugins --key kde-snap-overlayEnabled` should print `true` — then reconfigure. Check KWin's log: `journalctl --user -b | grep kwin_wayland`.
 - **Loaded?**: `qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.isScriptLoaded kde-snap-overlay` should print `true`.
 - **Config not applying**: settings changed on the page or with `kwriteconfig6` apply at the next login, or right after `qdbus6 org.kde.KWin /KWin reconfigure` (`qdbus-qt6` on Fedora and its derivatives such as Bazzite). If you edit `kwinrc` by hand, use the `Script-kde-snap-overlay` group (that's where KWin scripts read their config).
 
