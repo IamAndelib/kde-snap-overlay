@@ -2233,12 +2233,12 @@ def s_assist_drag_card_elsewhere(sb_factory):
         check(active_caption(sb) == "A", "%s became active after the drop" % active_caption(sb))
 
 
-def _escape_cancel(sb_factory, outputs, away):
+def _escape_cancel(sb_factory, outputs, away, **config):
     """A, quick-tiled left with Meta+Left (its assist shows another window
     could be offered), is dragged to `away` (screen 0's geometry in, a
     point out) and the drag is cancelled with Escape: KWin puts A back in
     its tile, and no assist may open for that."""
-    with sb_factory(outputs=outputs, script_config=ASSIST_ON) as sb:
+    with sb_factory(outputs=outputs, script_config={**ASSIST_ON, **config}) as sb:
         g = screen_of(sb, "Virtual-0")
         sb.open_window("B", 200, 150, 700, 450)
         sb.open_window("A", 300, 250, 700, 450)
@@ -2280,6 +2280,94 @@ def s_assist_escape_cancel_crossed(sb_factory):
         g1 = screen_of(sb, "Virtual-1")
         return (g1[0] + g1[2] / 2, g1[1] + 400)
     _escape_cancel(sb_factory, 2, away)
+
+
+POPUP_OFF = {"showPopup": "false"}
+
+
+def s_popup_off_drag(sb_factory):
+    """The popup turned off: a drag to the top maps no popup and no overlay,
+    and a drop where a card would be leaves the window floating. Turned on
+    again (a reconfigure), the same drag snaps; turned off in the middle of
+    a drag, over a card, the popup leaves the screen and the drop doesn't."""
+    with sb_factory(outputs=1, script_config=POPUP_OFF) as sb:
+        g = screen_of(sb, "Virtual-0")
+        mid = g[0] + g[2] / 2
+        sb.open_window("W", 300, 400, 800, 500)
+        grab = titlebar(sb, "W")
+        sb.drag([grab, (mid, 190), (mid, 40)], release=False)
+        for y in (40, 60, 80, 120):
+            sb.hover(mid - 170, y, ms=300)
+            check(not internal_windows(sb), "at y=%d with the popup off: %s" % (y, internal_windows(sb)))
+        shot(sb, "popup-off-drag")
+        check(sb.window("W")["move"], "setup: W is not being dragged")
+        sb.release()
+        time.sleep(0.4)
+        w = sb.window("W")
+        check(w["tile"] is None and near(rect(w["geo"])[2:], (800, 500)),
+              "dropped with the popup off: W at %s, tile %s" % (w["geo"], w["tile"]))
+
+        sb.set_script_config(showPopup="true")
+        sb.reconfigure()
+        sb.place("W", 300, 400, 800, 500)
+        _, _, w = snap_via_popup(sb, "W", titlebar(sb, "W"), (mid, 40), "left", "popup-on-again")
+        check(near(rect(w["geo"]), zone_rect(g, "left")), "turned on again: W not snapped left (at %s)" % w["geo"])
+
+        sb.open_window("V", 300, 400, 800, 500)
+        sb.drag([titlebar(sb, "V"), (mid, 190), (mid, 40)], release=False)
+        sb.hover(*zone_point(popup(sb), "right"), ms=450)
+        check(overlay(sb) is not None, "setup: no zone lit under V")
+        sb.set_script_config(showPopup="false")
+        sb.reconfigure()
+        time.sleep(0.4)
+        check(not popup_on_screen(sb) and overlay(sb) is None,
+              "turned off during a drag: popup on %s, overlay %s" % (popup_on_screen(sb), overlay(sb)))
+        sb.release()
+        time.sleep(0.4)
+        check(sb.window("V")["tile"] is None, "V snapped after the popup was turned off: %s" % sb.window("V"))
+
+
+def s_popup_off_meta_arrow(sb_factory):
+    """Snap Assist on its own (issue #33): the popup off and never shown
+    since KWin started, Meta+Left opens the assist and a click on its card
+    tiles that window beside the first."""
+    with sb_factory(outputs=1, script_config={**ASSIST_ON, **POPUP_OFF}) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 300, 250, 700, 450)
+        sb.shortcut(KEY_LEFTMETA, KEY_LEFT)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "left")), "setup: Meta+Left did not tile A left")
+        aw = assist_on(sb, ["right"])
+        check(aw is not None, "assist windows %s after Meta+Left, expected right" % sorted(assist_windows(sb)))
+        check(near(rect(aw["right"]["geo"]), lit_rect(g, "right")), "assist window right at %s" % aw["right"]["geo"])
+        pick_card(sb, ["A", "B"], ["A"], aw["right"], 1)
+        check(wait_for(lambda: near(rect(sb.window("B")["geo"]), zone_rect(g, "right"))),
+              "B not placed right (at %s)" % sb.window("B")["geo"])
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open once full")
+        check(not script_warnings(sb), "warnings: %s" % script_warnings(sb))
+
+
+def s_popup_off_edge_snap(sb_factory):
+    """The popup off: KWin's own edge tiling still opens the assist, as a
+    drag's snap, and a drag closes one that is open."""
+    with sb_factory(outputs=1, script_config={**ASSIST_ON, **POPUP_OFF}) as sb:
+        g = screen_of(sb, "Virtual-0")
+        sb.open_window("B", 200, 150, 700, 450)
+        sb.open_window("A", 700, 300, 800, 500)
+        sb.drag([titlebar(sb, "A"), (g[0] + 400, g[1] + 540), (g[0], g[1] + 540)], hold_ms=600)
+        check(near(rect(sb.window("A")["geo"]), zone_rect(g, "left")), "setup: KWin did not tile A left")
+        check(assist_on(sb, ["right"]) is not None, "assist windows %s after KWin's edge snap, expected right"
+              % sorted(assist_windows(sb)))
+        check(len(assist_opens(sb)) == 1, "opened %s, expected once" % assist_opens(sb))
+        sb.drag([titlebar(sb, "A"), (g[0] + 600, g[1] + 500)], release=False)
+        check(wait_for(lambda: not assist_windows(sb)), "the assist stayed open during a drag")
+        sb.release()
+
+
+def s_popup_off_escape_cancel(sb_factory):
+    """The popup off: an Escape cancel that puts a snapped window back in its
+    tile is no snap, so no assist opens."""
+    _escape_cancel(sb_factory, 1, lambda sb, g: (g[0] + 1300, g[1] + 400), **POPUP_OFF)
 
 
 def replaced(sb):
@@ -6138,6 +6226,10 @@ SCENARIOS = [
     s_minsize_off_by_default,
     s_minsize_assist_card,
     s_minsize_auto_swap_fit_check,
+    s_popup_off_drag,
+    s_popup_off_meta_arrow,
+    s_popup_off_edge_snap,
+    s_popup_off_escape_cancel,
 ]
 
 

@@ -27,6 +27,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 
 | Key                  | Default | Range | Meaning                                              |
 | -------------------- | ------- | ----- | ---------------------------------------------------- |
+| `showPopup`          | true    | — | Show the popup when you drag a window to the top of the screen. Off: no popup and no zone preview, everything else as before (see Without the popup) |
 | `layoutSlot1`        | 0       | 0–6 | The leftmost card: 0 columns, 1 rows, 2 quadrants, 3 left half + right quarters, 4 right half + left quarters, 5 top half + bottom quarters, 6 bottom half + top quarters (see Layout cards). Always a card: it has no None |
 | `layoutSlot2`        | 1       | 0–7 | The 2nd card from the left (same numbers, and 7 is None) |
 | `layoutSlot3`        | 2       | 0–7 | The 3rd card |

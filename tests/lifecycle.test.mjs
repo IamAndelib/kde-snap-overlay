@@ -44,7 +44,7 @@ const fns = extract(qml)
 // that changes without a reconfigure, the drag screen's work area and Meta+T
 // layout, so they are also re-evaluated whenever one of those is assigned. LIVE ones follow
 // the dialog's own size and are evaluated at every read.
-const SETTINGS = ['gap', 'pad', 'activationDistance', 'topGapWanted',
+const SETTINGS = ['showPopup', 'gap', 'pad', 'activationDistance', 'topGapWanted',
     'activationMargin', 'highlightDelay', 'overlayFadeIn', 'shadowClearance',
     'customCard', 'slotCards', 'snapAssist', 'snapAssistScope', 'snapAssistMinimized', 'snapGroups', 'snapGroupsRemember', 'remembersGroups', 'autoSwap', 'tracksSnaps',
     'autoSwapFitCheck', 'sizeAwareZones']
@@ -5082,4 +5082,118 @@ test('Meta+T card: a refused drop raises nothing', () => {
     fireCommit(env)
     assert.equal(w.tile, null)
     assert.deepEqual(env.raises, [])
+})
+
+// ---- The popup turned off (showPopup, issue #33) ----
+
+const popupOff = () => ({ showPopup: false })
+// Drag `w` over the middle of the left zone of the first card, wherever the
+// popup is (or would be), as hoverCard does.
+function dragOverCard(env, w) {
+    env.Workspace._active = w
+    startDrag(env, w)
+    w.x = 700
+    const target = overZone(env.rt, 0, 'left')
+    env.Workspace.cursorPos = { x: target.x, y: env.rt.get('screenArea').y + 10 }
+    env.rt.onTick()
+    env.Workspace.cursorPos = target
+    env.rt.onTick()
+    env.rt.onTick()
+}
+
+test('popup off: a drag to the top maps no popup, lights no zone and snaps nothing', () => {
+    const env = setup({ config: popupOff() })
+    const w = addWindow(env)
+    startDrag(env, w)
+    assert.equal(st(env, 'visible'), false, 'not mapped at the grab')
+    assert.equal(st(env, 'dragging'), true, 'the drag is still followed')
+    dragOverCard(env, w)
+    assert.equal(st(env, 'visible'), false, 'not mapped in the band')
+    assert.equal(st(env, 'retracted'), true)
+    assert.equal(st(env, 'highlightedZone'), '')
+    assert.equal(env.timers.dwell.running, false, 'no overlay on its way')
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [])
+    assert.equal(st(env, 'dragging'), false)
+    assert.equal(st(env, 'visible'), false)
+})
+
+test('popup off: a drag starting while the popup still flies out hides it', () => {
+    const env = setup()
+    const w = addWindow(env)
+    startDrag(env, w)
+    w.x = 700
+    finish(w)
+    assert.equal(st(env, 'visible'), true, 'setup: still flying out')
+    env.config.showPopup = false
+    env.rt.onSettingsChanged()
+    startDrag(env, w)
+    assert.equal(st(env, 'visible'), false)
+})
+
+test('popup turned off mid-drag over a card: it leaves and the drop does not snap', () => {
+    for (const dropBeforeTick of [true, false]) {
+        const env = setup()
+        const w = addWindow(env)
+        dragOverCard(env, w)
+        assert.equal(st(env, 'highlightedZone'), 'left', 'setup')
+        env.config.showPopup = false
+        env.rt.onSettingsChanged()
+        if (!dropBeforeTick) {
+            env.rt.onTick()
+            assert.equal(st(env, 'retracted'), true, 'off the screen')
+            assert.equal(st(env, 'highlightedZone'), '')
+        }
+        finish(w)
+        fireCommit(env)
+        assert.deepEqual(env.calls, [])
+    }
+})
+
+test('popup turned on mid-drag: it appears in the band and snaps', () => {
+    const env = setup({ config: popupOff() })
+    const w = addWindow(env)
+    dragOverCard(env, w)
+    assert.equal(st(env, 'visible'), false, 'setup')
+    env.config.showPopup = true
+    env.rt.onSettingsChanged()
+    env.Workspace.cursorPos = { x: env.Workspace.cursorPos.x, y: 10 }
+    env.rt.onTick()
+    hoverAt(env, overZone(env.rt, 0, 'left'))
+    assert.equal(st(env, 'visible'), true)
+    finish(w)
+    fireCommit(env)
+    assert.deepEqual(env.calls, [{ slot: 'Left', window: w }])
+})
+
+test('popup off: Meta+arrow and KWin\'s edge tiling still open the assist', () => {
+    for (const snap of [keySnap, edgeSnap]) {
+        const env = assistSetup({ config: popupOff() })
+        const [a, b] = [addWindow(env), addWindow(env)]
+        snap(env, a, 'left')
+        settle(env)
+        assert.equal(st(env, 'assistActive'), true, snap.name)
+        assert.deepEqual(emptyIds(env), ['right'], snap.name)
+        assert.deepEqual(st(env, 'assistWindows'), [b], snap.name)
+        assert.equal(st(env, 'visible'), false, snap.name)
+    }
+})
+
+test('popup off: a drag closes an open assist, and its Escape cancel opens none', () => {
+    const env = assistSetup({ config: popupOff() })
+    const [a] = [addWindow(env), addWindow(env)]
+    keySnap(env, a, 'left')
+    settle(env)
+    assert.equal(st(env, 'assistActive'), true, 'setup')
+    const tile = a.tile
+    startDrag(env, a)
+    assert.equal(st(env, 'assistActive'), false, 'closed as the drag starts')
+    env.placeInTile(a, null) // untiled on the first step, move still true
+    a.x += 300
+    env.Workspace.cursorPos = { x: 1200, y: 600 }
+    env.rt.onTick()
+    finish(a, () => env.placeInTile(a, tile))
+    settle(env)
+    assert.equal(st(env, 'assistActive'), false)
 })
